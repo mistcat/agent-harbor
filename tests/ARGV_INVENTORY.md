@@ -175,3 +175,16 @@ test_failure_after_session_creation_rolls_back, test_new_fails_when_fetch_fails,
 test_new_without_prompt_gives_claude_no_argument, test_new_refuses_existing_*, test_controller_warns_when_main_checkout_is_off_base,
 test_in_pane_* (REX_BLOCK/REX_SERVER set: the caller's session is unchanged), test_*_layout*.
 `test_repo_path_with_space` is a strict xfail (bash bug) that the Lua rewrite must make pass.
+
+## Intended deviations (accepted at the Task 6 review)
+
+Places where the rewrite knowingly differs from the bash, so no test should pin the old behaviour:
+
+- A failed Rex session listing (`rexids`) dies (`agent-session: can't list Rex sessions: …`) instead of reading as
+  "no session open", so a broken listing can't start a second controller or duplicate an agent session.
+- `util.is_file` treats an unreadable file as absent (bash `[[ -f ]]` would count it); this affects the config file,
+  the project practice doc and saved-ID files.
+- SIGTERM sent to the launcher's pid alone waits for `rex do` to finish before the launcher exits (its traps clean up
+  the temp file). Ctrl-C (the whole process group) and `inbox`, which `exec`s bash, are unaffected.
+- With no reachable Rex server every subcommand, usage included, fails with one `agent-session:` line and Rex's exit
+  status (4 for "no server, autostart disabled"); Rex is required (spec decision 7).

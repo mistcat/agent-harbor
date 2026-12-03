@@ -1,7 +1,8 @@
 """Run the real bin/agent-session inbox and bin/agent-stop-hook against a temp git repo.
 
-`world` is the outcome tests' fixture: a temp repo with a private Rex server's shim first on PATH (the
-launcher loads the config through `rex do`), so nothing here can reach the user's real Rex. The
+The inbox tests use the outcome tests' world: a temp repo with a private Rex server's shim first on
+PATH (the launcher loads the config through `rex do`), so nothing here can reach the user's real Rex.
+The Stop-hook tests never touch Rex: their `world` is a temp HOME with no rex on PATH at all. The
 tests that read back a fake rex's argv are gone; tests/ARGV_INVENTORY.md maps each to the outcome
 test in tests/test_outcomes.py that covers it.
 """
@@ -13,11 +14,28 @@ from pathlib import Path
 
 import pytest
 
-from tests.test_outcomes import world  # noqa: F401  (fixture)
+from tests.test_outcomes import make_world, tool_links
 
 BIN = Path(__file__).resolve().parent.parent / "bin"
 SESSION = BIN / "agent-session"
 HOOK = BIN / "agent-stop-hook"
+
+HOOK_TESTS = ("test_hook_", "test_one_report_", "test_mentions_")
+
+
+@pytest.fixture
+def world(request, tmp_path):
+    """The Stop-hook tests get a Rex-free world (no Rex binary or server needed); every other test,
+    the inbox ones, gets the outcome tests' private-server world."""
+    if request.node.originalname.startswith(HOOK_TESTS):
+        class W:
+            pass
+
+        w = W()
+        w.env = {"PATH": tool_links(tmp_path / "tools"), "HOME": str(tmp_path),
+                 "XDG_STATE_HOME": str(tmp_path / "state"), "SHELL": "/bin/sh", "LANG": "en_US.UTF-8"}
+        return w
+    return make_world(tmp_path, request.getfixturevalue("rex_server"), request.getfixturevalue("fakes"))
 
 
 def run(cmd, cwd, env=None, **kw):

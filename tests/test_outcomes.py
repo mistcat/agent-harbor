@@ -49,8 +49,25 @@ def _clean_server(rex_server):
     rex_server.kill_all()
 
 
+def tool_links(directory):
+    """System dirs plus `directory`, holding links to git and jq only: a PATH with no rex on it."""
+    directory.mkdir()
+    for tool in ("git", "jq"):
+        found = shutil.which(tool)
+        assert found, f"{tool} not installed"
+        (directory / tool).symlink_to(found)
+    path = ":".join([*SYSTEM_DIRS, str(directory)])
+    assert shutil.which("rex", path=path) is None
+    return path
+
+
 @pytest.fixture
 def world(tmp_path, rex_server, fakes):
+    return make_world(tmp_path, rex_server, fakes)
+
+
+def make_world(tmp_path, rex_server, fakes):
+    """The temp repo, env and helpers behind `world` (also used by tests/test_agent_session.py)."""
     origin = tmp_path / "origin.git"
     repo = tmp_path / "proj"
     run(["git", "init", "-q", "--bare", str(origin)], tmp_path)
@@ -451,15 +468,12 @@ def test_errors_are_one_line_no_traceback(world):
         assert not re.search(r"traceback|Error:|\.lua:\d", r.stderr, re.I), (args, r.stderr)
     assert not world.worktrees.exists() and world.fakes.recorded("claude") == []
 
-    # No rex at all. Only if none is left on that PATH (a real rex next to git or jq would be the
-    # user's own server).
-    env = {**world.env, "PATH": world.env["PATH"].replace(str(world.server.bin) + ":", "")}
-    if shutil.which("rex", path=env["PATH"]) is None:
-        r = run([str(SESSION), "ls"], world.repo, env)
-        assert (r.returncode, r.stdout, r.stderr) == (1, "", "agent-session: rex not found\n")
+    # No rex at all (git's and jq's own dirs could hold a real one, so only links to them).
+    r = run([str(SESSION), "ls"], world.repo, {**world.env, "PATH": tool_links(world.tmp / "tools")})
+    assert (r.returncode, r.stdout, r.stderr) == (1, "", "agent-session: rex not found\n")
 
 
-REXCLAUDE_HELP ="""Start Claude in a Rex session, with the agent-panel beside it.
+REXCLAUDE_HELP = """Start Claude in a Rex session, with the agent-panel beside it.
 
 rexclaude [prompt...]          in a git repo: open (or switch to) the agent-session controller
 rexclaude --solo [prompt...]   a normal working session "<dir>-solo" in the current directory
