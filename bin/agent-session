@@ -238,6 +238,7 @@ cmd_new() {
   valid_name "$name"
   command -v rex >/dev/null || die "rex not found"
   command -v jq >/dev/null || die "jq not found"
+  CLAUDE_BIN="$(command -v claude)" || die "claude not found"
 
   local wt="$WORKTREES/$name"
   [[ -e "$wt" ]] && die "$wt already exists"
@@ -273,7 +274,7 @@ cmd_new() {
 
   echo "== Opening Rex session '$PREFIX$name'"
   local sid out
-  local agent=("${CLAUDE_ENV[@]}" AGENT_SESSION_NAME="$name" AGENT_SESSION_INBOX="$INBOX" claude)
+  local agent=("${CLAUDE_ENV[@]}" AGENT_SESSION_NAME="$name" AGENT_SESSION_INBOX="$INBOX" "$CLAUDE_BIN")
   if [[ -n "$prompt" ]]; then
     out="$(rex new "$PREFIX$name" -c "$wt" --window Agent --json -- "${agent[@]}" "$(preamble "$wt" "$branch")
 $prompt")"
@@ -524,6 +525,7 @@ cmd_controller() { # cmd_controller [extra prompt words...], appended after the 
   local extra="$*"
   command -v rex >/dev/null || die "rex not found"
   command -v jq >/dev/null || die "jq not found"
+  CLAUDE_BIN="$(command -v claude)" || die "claude not found"
   local existing
   existing="$(controller_sid)"
   if [[ -n "$existing" ]]; then
@@ -536,7 +538,7 @@ cmd_controller() { # cmd_controller [extra prompt words...], appended after the 
   [[ "$current" == "$BASE" ]] || echo "warning: the main checkout is on '$current', not $BASE" >&2
 
   local sid out
-  out="$(rex new "$CONTROLLER" -c "$ROOT" --window Agent --json -- "${CLAUDE_ENV[@]}" claude --model "$CONTROLLER_MODEL" \
+  out="$(rex new "$CONTROLLER" -c "$ROOT" --window Agent --json -- "${CLAUDE_ENV[@]}" "$CLAUDE_BIN" --model "$CONTROLLER_MODEL" \
     --settings "{\"advisorModel\":\"$ADVISOR_MODEL\"}" "$(controller_prompt)${extra:+$'\n\n'$extra}")"
   sid="$(jq -er '.session_id' <<<"$out")"
   mkdir -p "$(dirname "$CONTROLLER_ID_FILE")"
@@ -557,12 +559,12 @@ cmd_panel() {
   fi
   command -v rex >/dev/null || die "rex not found"
   command -v jq >/dev/null || die "jq not found"
-  command -v agent-panel >/dev/null || die "agent-panel not on PATH"
+  panel_bin="$(command -v agent-panel)" || die "agent-panel not on PATH"
   if [[ -n "$name" ]]; then sid="$(agent_sid "$name")"; else sid="$(controller_sid)"; fi
   [[ -n "$sid" ]] || die "no Rex session named '$label' is open"
   block="$(rex window ls -s "$sid" --json | jq -r '[.windows[] | select(.label == "Agent") | .layers[].blocks[]?.block_id][0] // empty')"
   [[ -n "$block" ]] || die "no Agent tab in Rex session '$label'"
-  rex split -s "$sid" -b "$block" --split=right --ratio 35 --label Agents --focus=false -c "$dir" -- agent-panel >/dev/null ||
+  rex split -s "$sid" -b "$block" --split=right --ratio 35 --label Agents --focus=false -c "$dir" -- "$panel_bin" >/dev/null ||
     die "rex split failed"
   echo "Panel opened beside the Agent tab of '$label'."
 }

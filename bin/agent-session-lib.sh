@@ -12,7 +12,8 @@ rex_session_id() { # rex_session_id <label>
 # Open agent-panel in a split beside <block> of <session>, following the checkout <dir>.
 # Best effort: it never returns non-zero, so a panel problem can't fail (or roll back) a command.
 open_panel() { # open_panel <session> <block> <dir>
-  if ! command -v agent-panel >/dev/null; then
+  local panel_bin
+  if ! panel_bin="$(command -v agent-panel)"; then
     echo "$PROG: agent-panel not on PATH, skipping the panel" >&2
     return 0
   fi
@@ -20,7 +21,7 @@ open_panel() { # open_panel <session> <block> <dir>
     echo "$PROG: couldn't find the Agent pane, skipping the panel" >&2
     return 0
   fi
-  rex split -s "$1" -b "$2" --split=right --ratio 35 --label Agents --focus=false -c "$3" -- agent-panel >/dev/null ||
+  rex split -s "$1" -b "$2" --split=right --ratio 35 --label Agents --focus=false -c "$3" -- "$panel_bin" >/dev/null ||
     echo "$PROG: couldn't open the panel (rex split failed)" >&2
   return 0
 }

@@ -55,6 +55,7 @@ fi
 
 command -v rex >/dev/null || { echo "rexclaude: rex not found" >&2; exit 1; }
 command -v jq >/dev/null || { echo "rexclaude: jq not found" >&2; exit 1; }
+CLAUDE_BIN="$(command -v claude)" || { echo "rexclaude: claude not found" >&2; exit 1; }
 MODEL="${AGENT_SESSION_CONTROLLER_MODEL:-sonnet}"
 ADVISOR="${AGENT_SESSION_ADVISOR_MODEL:-fable}"
 check_model AGENT_SESSION_CONTROLLER_MODEL "$MODEL"
@@ -70,7 +71,7 @@ if [[ -n "$existing" ]]; then
 fi
 
 prompt="$*"
-out="$(rex new "$label" -c "$dir" --window Agent --json -- "${CLAUDE_ENV[@]}" claude --model "$MODEL" \
+out="$(rex new "$label" -c "$dir" --window Agent --json -- "${CLAUDE_ENV[@]}" "$CLAUDE_BIN" --model "$MODEL" \
   --settings "{\"advisorModel\":\"$ADVISOR\"}" ${prompt:+"$prompt"})"
 sid="$(jq -er '.session_id' <<<"$out")"
 [[ "${AGENT_SESSION_PANEL:-1}" == 0 ]] ||

@@ -52,7 +52,7 @@ def git(cwd, *args):
 def world(tmp_path):
     fake = tmp_path / "fakebin"
     fake.mkdir()
-    for name, body in (("rex", FAKE_REX), ("claude", "#!/bin/sh\nexit 0\n")):
+    for name, body in (("rex", FAKE_REX), ("claude", "#!/bin/sh\nexit 0\n"), ("agent-panel", "#!/bin/sh\nexit 0\n")):
         p = fake / name
         p.write_text(body)
         p.chmod(0o755)
@@ -281,7 +281,7 @@ def test_new_opens_panel_beside_agent_pane_in_worktree(world):
     assert flag(c, "-c") == wt
     assert "--focus=false" in c and "--split=right" in c
     assert flag(c, "--ratio") == "35" and flag(c, "--label") == "Agents"
-    assert agent_args(c) == ["agent-panel"]
+    assert agent_args(c) == [str(world.tmp / "fakebin" / "agent-panel")]
 
 
 def test_controller_opens_panel_in_main_checkout(world):
@@ -289,7 +289,7 @@ def test_controller_opens_panel_in_main_checkout(world):
     assert r.returncode == 0, r.stderr
     c = split_call(world)
     assert flag(c, "-c") == str(world.repo) and flag(c, "-b") == "agent-b"
-    assert agent_args(c) == ["agent-panel"]
+    assert agent_args(c) == [str(world.tmp / "fakebin" / "agent-panel")]
 
 
 @pytest.mark.parametrize("cmd", [("new", "alpha"), ("controller",)])
@@ -362,7 +362,7 @@ def test_panel_command_targets_controller_by_default(world):
     assert flag(c, "-s") == "sid-proj-controller"
     assert flag(c, "-b") == "agentblock-sid-proj-controller"
     assert flag(c, "-c") == str(world.repo)
-    assert agent_args(c) == ["agent-panel"]
+    assert agent_args(c) == [str(world.tmp / "fakebin" / "agent-panel")]
 
 
 def test_panel_command_targets_named_agent_worktree(world):
@@ -600,7 +600,7 @@ def test_rexclaude_solo_creates_labeled_session_with_panel(world):
     assert args[-1] == "fix the bug"
     c = split_call(world)
     assert flag(c, "-b") == "agent-b" and flag(c, "-c") == str(world.repo)
-    assert agent_args(c) == ["agent-panel"]
+    assert agent_args(c) == [str(world.tmp / "fakebin" / "agent-panel")]
 
 
 def test_rexclaude_solo_without_prompt_passes_none(world):
@@ -1259,3 +1259,40 @@ def test_the_id_is_saved_on_its_own_line_and_read_back_clean(world):
     (wt_of(world) / ".env").write_text('SECRET=1\r\nAGENT_SESSION_REX_ID="sess-1"\r\n')  # edited on another machine
     world.env["FAKE_SESSIONS"] = renamed(("sess-1", "renamed"))
     assert "rex open" in world.session("ls").stdout
+
+
+# --- absolute-path launches (Rex panes don't inherit the caller's PATH) --------
+
+def test_agent_claude_is_launched_by_absolute_path(world):
+    assert world.session("new", "alpha").returncode == 0
+    args = agent_args(world.rex_call("new"))
+    assert str(world.tmp / "fakebin" / "claude") in args
+    assert "claude" not in args
+
+
+def test_controller_claude_is_launched_by_absolute_path(world):
+    assert world.session("controller").returncode == 0
+    args = agent_args(world.rex_call("new"))
+    assert str(world.tmp / "fakebin" / "claude") in args
+    assert "claude" not in args
+
+
+def test_rexclaude_solo_claude_is_launched_by_absolute_path(world):
+    assert rexclaude(world, "--solo").returncode == 0
+    args = agent_args(world.rex_call("new"))
+    assert str(world.tmp / "fakebin" / "claude") in args
+    assert "claude" not in args
+
+
+def test_missing_claude_dies_before_opening_anything(world):
+    bare = world.tmp / "barebin"
+    bare.mkdir()
+    (bare / "rex").symlink_to(world.tmp / "fakebin" / "rex")
+    for tool in ("git", "jq", "env", "bash", "dirname", "basename", "readlink", "awk", "sed", "cat",
+                 "mkdir", "cp", "head", "sort", "cut", "tail", "python3"):
+        if shutil.which(tool):
+            (bare / tool).symlink_to(shutil.which(tool))
+    world.env["PATH"] = str(bare)
+    r = world.session("new", "alpha")
+    assert r.returncode != 0 and "claude not found" in r.stderr
+    assert not any(c[0] == "new" for c in world.calls())
