@@ -208,13 +208,13 @@ This spike is the one thing that can sink phase 2. Run it as early as practical 
 - [ ] **Step 2: Implement:** each interval, for each worktree with an open session, read its Agent block's `program_status`; root record with `state=="blocked"` and `updated_at` ≠ dedupe value → write report atomically (tmp + rename, as `bin/agent-stop-hook:57-64`), update dedupe.
 - [ ] **Step 3:** Suite green; commit.
 
-### Task 13: agent-panel shows blocked, rings for blocked ships
+### Task 13: agent-panel shows blocked; fleet sounds (blocked, check-in, task complete)
 
 **Files:** Create `agent_panel/rexstatus.py`; modify `agent_panel/model.py:14` (status Literal gains `"blocked"`, add `blocked_kind: str|None`, `blocked_msg: str|None`), `agent_panel/fleet.py` (map each ship path → Rex session via saved id in `<wt>/.env` or git-dir file, controller via `$STATE/controller-rex-id`), `agent_panel/sound.py:61-101`, `agent_panel/tree.py:31-76`, `agent_panel/harbor.py:79,107-110`, README "Read-only promise".
 
 **Interfaces:** `rexstatus.RexStatus(runner=subprocess.run)` with `.status(session_id) -> dict|None` (root record of the Agent window's first block: `{"state","kind","msg","updated_at"}`), cached per poll, returns None when `rex` is missing or errors (panel then behaves exactly as today).
 
-- [ ] **Step 1: Tests** (unit, with a fake runner): `test_blocked_overrides_transcript_status`; `test_rex_unavailable_keeps_transcript_status`; `test_only_blocked_comes_from_rex` (Rex `idle` while transcript says running → still running); `Attention`: `test_controller_panel_rings_when_another_ship_blocks`, `test_agent_panel_does_not_ring_for_other_ships`, `test_ship_turn_end_never_rings`, `test_blocked_ring_respects_gap_and_settle`; tree/harbor render a blocked mark (assert on text, e.g. `?` flag and the `kind`).
+- [ ] **Step 1: Tests** (unit, with a fake runner): `test_blocked_overrides_transcript_status`; `test_rex_unavailable_keeps_transcript_status`; `test_only_blocked_comes_from_rex` (Rex `idle` while transcript says running → still running); fleet sounds (spec decision 6): `test_controller_panel_deep_cannon_when_another_ship_blocks`, `test_controller_turn_end_still_deep_cannon_after_settle`, `test_controller_panel_cannon_when_another_ship_checks_in`, `test_controller_panel_ahoy_when_merged_worktree_disappears`, `test_forced_unmerged_teardown_is_silent`, `test_agent_panel_plays_no_fleet_sounds`, `test_each_sound_respects_its_gap`, `test_no_sound_silences_all`, `test_attention_sound_flag_removed` (cli rejects it with a clear message; update `tests/test_cli.py`/`tests/test_sound.py` that cover `--attention-sound`); tree/harbor render a blocked mark (assert on text, e.g. `?` flag and the `kind`).
 - [ ] **Step 2: Implement** per spec decisions 5 and 6. Visual design is the builder's call (pirate theme).
 - [ ] **Step 3:** Suite green; README read-only promise updated (read-only Rex API calls); commit.
 

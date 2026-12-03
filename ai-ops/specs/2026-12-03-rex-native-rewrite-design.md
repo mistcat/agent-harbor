@@ -160,10 +160,20 @@ Reference docs are stored locally: `ai-ops/local-library/rex-docs/` (notably `lu
 5. **Rex status only adds `blocked`.** The panel keeps its transcript running/idle rules, including
    keeping watch counting as running. Rex `blocked` overrides the status to `blocked`; nothing else
    from Rex changes status.
-6. **Who rings.** Only a panel whose flagship is the controller (main checkout) rings for another
-   ship, and only when that ship turns `blocked`. Ships' turn ends never ring, since the inbox already
-   carries them. A panel beside an agent rings only for its own flagship, as today. The existing rate
-   limit and quiet-period rules apply.
+6. **Who rings, and with what (Nate, 2026-12-03).** Only a panel whose flagship is the controller
+   (main checkout) plays fleet sounds. A panel beside an agent keeps today's behaviour for its own
+   flagship only. The controller's panel plays:
+   - **Blocked → deep cannon (`attention.wav`):** any ship's Rex status turns `blocked`, and the
+     controller's own turn ending while it waits on the user (today's attention call, same settle and
+     gap rules).
+   - **Checking in → regular cannon (`cannon.wav`):** another ship ends a turn (its transcript's
+     `turn_ended` goes False → True; the same event the Stop hook reports).
+   - **Task complete → "Ahoy, matey" (`ahoy.wav`):** an agent's work landed: its worktree disappears
+     from `git worktree list` while its branch is merged into base (what `agent-session done` does
+     after a merge). A forced teardown of unmerged work stays silent.
+   - Advisor calls keep the regular cannon with the visual shot, as now.
+   - `--attention-sound boom|ahoy|say|off` is replaced by this fixed mapping; `--no-sound` still
+     silences everything. Each sound keeps a minimum gap so a burst plays once.
 7. **Rex is required.** After phase 2, every subcommand needs `rex` (which autostarts a local
    server); agent-harbor already requires Rex. If the restore reproduction (decision 3) shows session
    ids change on restore, saved-id lookup falls back to the label when the saved id is gone.
