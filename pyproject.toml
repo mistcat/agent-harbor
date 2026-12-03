@@ -18,7 +18,7 @@ script-files = [
 ]
 
 [tool.setuptools.package-data]
-agent_panel = ["assets/*.wav", "assets/*.md"]
+agent_panel = ["assets/*.wav", "assets/*.md", "lua/*.lua", "lua/**/*.lua"]
 
 [build-system]
 requires = ["setuptools>=68"]

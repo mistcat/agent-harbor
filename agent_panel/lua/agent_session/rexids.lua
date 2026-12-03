@@ -1,0 +1,104 @@
+-- Finding Rex sessions by the IDs agent-session saved, since Rex and agents rename sessions. Same
+-- rules as the bash agent-session: a saved session that has closed is closed, whatever now holds
+-- its label; only a worktree (or controller) with no saved ID falls back to the label.
+local util = require("agent_session.util")
+
+local M = {}
+
+-- Every open session. A failed listing dies rather than look like "none open" (which could, for
+-- one, start a second controller).
+local function sessions()
+  local r, err = rex.call("session.list")
+  if not r then util.die("can't list Rex sessions: " .. tostring(err)) end
+  return r.sessions or {}
+end
+
+function M.session_open(id)
+  for _, s in ipairs(sessions()) do
+    if s.session_id == id then return true end
+  end
+  return false
+end
+
+-- The first open session with this label, or nil.
+function M.by_label(label)
+  for _, s in ipairs(sessions()) do
+    if s.label == label then return s.session_id end
+  end
+  return nil
+end
+
+-- The worktree's own git dir file for the ID (never shared with other worktrees), or nil.
+local function id_file(worktree)
+  local r = util.run({ "git", "-C", worktree, "rev-parse", "--absolute-git-dir" }, { stderr = false })
+  if not r.ok then return nil end
+  return util.strip_newlines(r.stdout) .. "/agent-session-rex-id"
+end
+
+-- The last AGENT_SESSION_REX_ID= value in a .env's text, without \r, quotes or spaces, or nil.
+function M.parse_env_id(text)
+  local id
+  for line in util.lines(text or "") do
+    local v = line:match("^AGENT_SESSION_REX_ID=(.*)$")
+    if v then id = v end
+  end
+  if id == nil then return nil end
+  id = id:gsub("[\r\"' ]", "")
+  if id == "" then return nil end
+  return id
+end
+
+-- The Rex session ID `new` saved for the worktree, or nil.
+function M.saved(worktree)
+  local id = M.parse_env_id(util.read(worktree .. "/.env"))
+  if id then return id end
+  local f = id_file(worktree)
+  local text = f and util.read(f)
+  if not text then return nil end
+  id = text:match("^([^\n]*)")
+  if id == "" then return nil end
+  return id
+end
+
+-- Save the ID: in the worktree's .env when git ignores it (appended in place, on a line of its
+-- own), else in the worktree's git dir, else warn that the label is all that is left.
+function M.save(worktree, id)
+  local env = worktree .. "/.env"
+  if util.run({ "git", "-C", worktree, "check-ignore", "-q", ".env" }).ok then
+    local old = util.read(env)
+    local f, err = io.open(env, "ab")
+    if not f then util.die(tostring(err)) end
+    local text = "AGENT_SESSION_REX_ID=" .. id .. "\n"
+    if old and old ~= "" and old:sub(-1) ~= "\n" then text = "\n" .. text end
+    local ok, werr = f:write(text)
+    local cok, cerr = f:close()
+    if not ok or not cok then util.die(tostring(werr or cerr)) end
+    return
+  end
+  local f = id_file(worktree)
+  if f then
+    local ok, err = util.write_atomic(f, id .. "\n")
+    if not ok then util.die(tostring(err)) end
+  else
+    util.warn("warning: couldn't save the Rex session ID; it will be found by its label")
+  end
+end
+
+-- The agent's open Rex session, by saved ID (else by label), or nil.
+function M.agent_sid(cfg, name)
+  local id = M.saved(cfg.worktrees .. "/" .. name)
+  if id == nil then return M.by_label(cfg.prefix .. name) end
+  if M.session_open(id) then return id end
+  return nil
+end
+
+-- The controller's Rex session: the ID `controller` recorded, while that session is open (it
+-- survives a rename), else the one labelled <prefix>controller.
+function M.controller_sid(cfg)
+  local id = util.read(cfg.controller_id_file)
+  id = id and util.strip_newlines(id) or ""
+  if id ~= "" and M.session_open(id) then return id end
+  return M.by_label(cfg.controller)
+end
+
+return M

@@ -1,0 +1,192 @@
+-- Shared helpers for the agent-session Lua scripts (run by `rex do`, Lua 5.1).
+--
+-- Errors: util.die raises a Die error that util.main turns into "<prog>: <msg>" on stderr and exit
+-- 1, so a caller can pcall a step, clean up, and re-raise. Any other error is reported the same way
+-- on one line, never as a traceback.
+--
+-- Pure helpers (no rex calls): die/warn/exit objects, getenv, read, is_file, write_atomic, lines,
+-- dirname/basename, strip_newlines. util.run and util.repo_root call rex.exec.
+local M = {}
+
+M.prog = "agent-session"
+
+-- The launcher's JSON: { argv = {...}, cwd = "<PWD>", env = { NAME = value, ... }, bin_dir = "..." }.
+-- util.main fills it from rex.args; tests set it directly.
+M.args = { argv = {}, env = {} }
+
+local Die = {}
+local Exit = {}
+
+function M.die(msg)
+  error(setmetatable({ msg = msg }, Die), 0)
+end
+
+-- Leave with this exit code, after whatever was printed (usage is printed, then exit 1).
+function M.exit(code)
+  error(setmetatable({ code = code }, Exit), 0)
+end
+
+function M.is_die(err)
+  return getmetatable(err) == Die
+end
+
+function M.die_message(err)
+  if getmetatable(err) == Die then return err.msg end
+  return nil
+end
+
+function M.warn(msg)
+  io.stderr:write(M.prog, ": ", msg, "\n")
+end
+
+-- An environment value from the launcher, with "" counting as unset (as `${VAR:-default}` does).
+function M.getenv(name)
+  local v = M.args.env and M.args.env[name]
+  if v == nil or v == "" then return nil end
+  return v
+end
+
+-- Report an error object on stderr and return the exit code for it. A die message is printed as
+-- given (some, like done's list of unmerged commits, are meant to span lines); anything else is
+-- a bug, said on one line.
+function M.report(err)
+  local mt = getmetatable(err)
+  if mt == Exit then return err.code end
+  local msg
+  if mt == Die then
+    msg = err.msg
+  else
+    msg = tostring(err):gsub("%s*\n%s*", " ")
+  end
+  io.stderr:write(M.prog, ": ", msg, "\n")
+  return 1
+end
+
+-- Run fn(args) and exit with its result (a number, or 0), or report its error.
+function M.main(fn)
+  M.args = rex.args or {}
+  M.args.argv = M.args.argv or {}
+  M.args.env = M.args.env or {}
+  local result
+  local ok, err = xpcall(function() result = fn(M.args) end, function(e) return e end)
+  local code = 0
+  if not ok then
+    code = M.report(err)
+  elseif type(result) == "number" then
+    code = result
+  end
+  io.stdout:flush()
+  io.stderr:flush()
+  os.exit(code)
+end
+
+-- rex.exec with cwd defaulting to the caller's directory. Never raises: a command that could not
+-- start comes back as code 127 with the reason in stderr.
+function M.run(argv, opts)
+  local o = {}
+  for k, v in pairs(opts or {}) do o[k] = v end
+  if o.cwd == nil then o.cwd = M.args.cwd end
+  local r, err = rex.exec(argv, o)
+  if not r then
+    return { ok = false, code = 127, stdout = "", stderr = tostring(err) }
+  end
+  return { ok = r.ok and true or false, code = r.code, signal = r.signal,
+           stdout = r.stdout or "", stderr = r.stderr or "" }
+end
+
+-- The main checkout of the repo the caller is in (first `git worktree list` entry), or nil.
+function M.repo_root()
+  local r = M.run({ "git", "worktree", "list", "--porcelain" }, { stderr = false })
+  if not r.ok then return nil end
+  local first = r.stdout:match("^([^\n]*)")
+  local root = first and first:match("^worktree (.+)$")
+  return root
+end
+
+-- A file's whole contents, or nil if it can't be read (missing, unreadable, a directory).
+function M.read(path)
+  local f = io.open(path, "rb")
+  if not f then return nil end
+  local text = f:read("*a")
+  f:close()
+  return text
+end
+
+-- `[[ -f path ]]`: a readable regular file (a directory opens but can't be read).
+function M.is_file(path)
+  local f = io.open(path, "rb")
+  if not f then return false end
+  local data, err = f:read(1)
+  f:close()
+  return data ~= nil or err == nil
+end
+
+-- Write text to path through a temp file and a rename. Returns true, or nil and an error.
+function M.write_atomic(path, text)
+  local tmp = string.format("%s.tmp.%d.%d", path, os.time(), math.random(1, 1000000000))
+  local f, err = io.open(tmp, "wb")
+  if not f then return nil, err end
+  local ok, werr = f:write(text)
+  local cok, cerr = f:close()
+  if not ok or not cok then
+    os.remove(tmp)
+    return nil, werr or cerr
+  end
+  local rok, rerr = os.rename(tmp, path)
+  if not rok then
+    os.remove(tmp)
+    return nil, rerr
+  end
+  return true
+end
+
+-- Each line of text, as `while read -r line || [[ -n $line ]]` sees them: split on \n, a final line
+-- without a newline included, no empty line after a final newline.
+function M.lines(text)
+  local list = {}
+  local pos = 1
+  local len = #text
+  while pos <= len do
+    local nl = text:find("\n", pos, true)
+    if not nl then
+      list[#list + 1] = text:sub(pos)
+      break
+    end
+    list[#list + 1] = text:sub(pos, nl - 1)
+    pos = nl + 1
+  end
+  local i = 0
+  return function()
+    i = i + 1
+    return list[i]
+  end
+end
+
+-- What `$(...)` does to output: drop every trailing newline.
+function M.strip_newlines(s)
+  return (s:gsub("\n+$", ""))
+end
+
+function M.dirname(path)
+  local p = path:gsub("/+$", "")
+  if p == "" then return "/" end
+  local d = p:match("^(.*)/[^/]*$")
+  if d == nil then return "." end
+  if d == "" then return "/" end
+  return (d:gsub("/+$", ""))
+end
+
+function M.basename(path)
+  local p = path:gsub("/+$", "")
+  if p == "" then return "/" end
+  return p:match("([^/]*)$")
+end
+
+-- The directory holding agent-session.lua (this file is in its agent_session/ subdirectory).
+function M.lua_dir()
+  local src = debug.getinfo(1, "S").source
+  src = src:gsub("^@", "")
+  return M.dirname(M.dirname(src))
+end
+
+return M
