@@ -145,6 +145,12 @@ This spike is the one thing that can sink phase 2. Run it as early as practical 
 - `config.load(root) -> cfg` with fields `prefix, copy_files, practice_doc, controller_model, advisor_model, panel, state, inbox, controller_id_file, worktrees, base, config_dir, controller` — same defaults and precedence as `load_config` (`bin/agent-session:128-152`); `config.text(cfg, name) -> string` (`config_text`, `:155`); `config.check_model(what, value)` (`bin/agent-session-lib.sh:4-6`).
 - `rexids.session_open(id) -> bool`, `rexids.by_label(label) -> id|nil`, `rexids.saved(worktree) -> id|nil`, `rexids.save(worktree, id)`, `rexids.agent_sid(cfg, name) -> id|nil`, `rexids.controller_sid(cfg) -> id|nil` — same rules as `bin/agent-session:187-225, 482-492`.
 
+**Checkpoint rulings (2026-12-03, binding for this task):**
+- `inbox`: the launcher first runs Lua to load config and print the resolved inbox path (same config errors as today), then `exec`s `bin/agent-session-inbox` with it, so SIGTERM from Monitor reaches bash. One config parser (Lua); no bash copy.
+- Lua resolves `claude`/`agent-panel` in the client environment (`rex.exec` runs client-side with the caller's full env, e.g. `rex.exec{"sh","-c","command -v claude"}`) and calls `rex` only by bare name (so the test shim keeps nested calls on the private server). Pass PATH through in the launcher JSON.
+- At the launcher swap, delete every fake-rex-dependent test in `tests/test_agent_session.py` listed in `tests/ARGV_INVENTORY.md` (not only the argv ones), and move the inbox/follow tests onto the private-server `world`. The file's own `world` builds PATH from `os.environ`; nothing left may resolve the user's real `rex`.
+- `session.attach` after `session.create` before other calls (rex-lua-notes); env via `/usr/bin/env K=V` in `command`; pass `rex do` the script's real path (no symlinks).
+
 - [ ] **Step 1:** Point the outcome tests at the new launcher (no test edits needed: same path `bin/agent-session`). Run `.venv/bin/pytest tests/test_outcomes.py tests/test_agent_session.py -k "config or usage or invalid or unknown" -v` → FAIL after the launcher swap until Lua lands.
 - [ ] **Step 2:** Implement launcher + `util`, `config`, `rexids`, and in `agent-session.lua` dispatch with not-yet-ported subcommands still delegating to a copy of the old bash body at `bin/agent-session-legacy` (deleted in Task 10), so the suite stays runnable mid-port.
 - [ ] **Step 3:** Add `test_errors_are_one_line_no_traceback` (Review Focus 2) and `test_lua_files_are_package_data` (build a wheel with `.venv/bin/python -m pip wheel . -w <tmp> --no-deps`, assert `agent_panel/lua/agent-session.lua` is inside).
@@ -182,7 +188,7 @@ This spike is the one thing that can sink phase 2. Run it as early as practical 
 
 ### Task 10: Remove the shell bodies (phase-2 gate)
 
-- [ ] **Step 1:** Delete `bin/agent-session-legacy`, `bin/agent-session-lib.sh` (and its entry in `pyproject.toml:13-18`), the 28 argv-dependent tests per `tests/ARGV_INVENTORY.md`, the fake-rex harness if no test uses it, and `tests/ARGV_INVENTORY.md`. Update `install.sh` if it links the lib.
+- [ ] **Step 1:** Delete `bin/agent-session-legacy`, `bin/agent-session-lib.sh` (and its entry in `pyproject.toml:13-18`), any fake-rex harness left after Task 6, and `tests/ARGV_INVENTORY.md`. Update `install.sh` if it links the lib.
 - [ ] **Step 2: Gate:** `.venv/bin/pytest -q` green; manual smoke in real Rex: `agent-session new smoke --prompt "say hi and stop"`, see the inbox report, `agent-session done smoke --force`.
 - [ ] **Step 3:** Update README (Install, rexclaude, agent-session sections) to say the commands run Lua through `rex do`. Commit.
 
