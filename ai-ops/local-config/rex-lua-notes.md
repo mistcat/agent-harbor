@@ -1,10 +1,10 @@
-DECISION: inbox in bash because `rex do` ends a Lua script instantly on SIGINT/SIGTERM (no pcall, finalizer or later line runs, even mid-CPU-loop) and dies of SIGPIPE on a write to a closed stdout, so a report claimed by `os.rename` but not yet printed would be lost.
+DECISION: inbox in bash because `rex do` ends a Lua script instantly on SIGINT/SIGTERM (no `pcall` exit or later line runs, even mid-CPU-loop), so a report claimed by `os.rename` but not yet printed would be lost. (Closed stdout alone would be workable: writing via `io.open("/dev/stdout")` returns an error instead of dying; see section 4.)
 
 # Rex Lua: verified behaviour for the agent-harbor rewrite
 
 Task 5 spike, 2026-12-03, Rex 0.1.0-preview.25 (`rex version`: commit b070aae, api revision 24), every probe
 against a **private** server. The Lua is **Lua 5.1** (`_VERSION` = "Lua 5.1", no `jit`): no `<close>`
-variables (syntax error), no `goto`-era features, no `__gc` on tables.
+variables (syntax error); tables don't run `__gc` in 5.1. (`goto` and other 5.2+ features not tested.)
 
 ## How the probes were run
 
@@ -91,7 +91,7 @@ run with `--all`; signal after 0.7 s.
 
 | Probe | Exit | stderr | Lua run after the signal |
 | --- | --- | --- | --- |
-| sleep loop, SIGINT | 130 | `Error: interrupted` | none: log ends at `tick 4`; no "after pcall", no finalizer |
+| sleep loop, SIGINT | 130 | `Error: interrupted` | none: log ends at `tick 4`; no "after pcall" |
 | sleep loop, SIGTERM | **130** (not 143) | `Error: interrupted` | none |
 | sleep loop, SIGHUP | killed by the signal (Popen rc -1) | (none) | none |
 | busy CPU loop, SIGINT / SIGTERM | 130 | `Error: interrupted` | none: **"busy done" never logged**, so the script is stopped mid-Lua, not at the next `rex.sleep`/API call |
@@ -156,8 +156,7 @@ Results:
   (`session.new_window`, `rex.block.call`, `session.view`) fails with
   `stream is not attached to session … (status=409 code=conflict)` until
   `rex.call("session.attach", { session_id = sid })`. A script run with `rex do -s <sid>` is already
-  attached. A plain `rex do -e 'return rex.call("session.list_blocks",{session_id=…})'` without `-s`
-  returns nil (prints nothing) for the same reason.
+  attached. A `rex do` without `-s` gets the same 409 (see the last bullet of this section).
 - `options.command` (argv list) works; programs run by absolute path.
 - `options.cwd = "/tmp"` works (`PWD=/tmp`). Without `cwd` the pane starts in `$HOME`.
 - **Keep-open:** `exit = { on_completion = false }` works: the `right` block stays listed after
@@ -169,10 +168,13 @@ Results:
 - **Screen text:** `rex.block.call("com.superlogical.terminal", "format", { session_id = sid, block_id = bid, trim = true })`
   returns `{ content = "<screen text>" }` (the key is `content`). `block_id` and `session_id` go in the
   args table.
-- **Blocks outlive the script.** `own2.lua`: a session with an initial window (no owner), plus a window
-  made by `session.new_window` after `session.attach` (`list_blocks` shows `owner = <script's client>`).
-  After `rex do` exits, `rex do -s <sid> -e 'return rex.session.list_blocks{}'` still lists all of them,
-  placed. A launcher script can create panes and exit.
+- **Blocks outlive the script.** `own3.lua`: `session.create` with an initial window running `/bin/sleep 60`
+  (no owner), then `session.attach` and `session.new_window` with another (`list_blocks` in the script:
+  `owner = <script's client>`), then return. After `rex do` exits,
+  `rex do -s <sid> -e 'return rex.session.list_blocks{}'` still lists both, and `owner` is now unset on the
+  second. A launcher script can create panes and exit.
+- Without `-s`, `rex do -e 'local r, e = rex.call("session.list_blocks", {session_id=…}); return {r=r, e=e}'`
+  returns `e = "… stream is not attached to session … (status=409 code=conflict)"` (exit 0).
 
 ## 6. Renaming and switching the app to a session
 
@@ -190,11 +192,14 @@ Results:
   - `rex.call("client.perform", { client_id = <unknown>, action = "session.select", args = { session_id = sid } })`
     returns nil + `client … not found (status=404 code=not_found)`; an all-zero UUID gives
     `client_id is required (status=400 code=bad_request)`.
-  - **Recommendation:** from Lua, find the app with `client.list{kinds={"app"}}` and call
-    `rex.call("client.perform", { client_id = id, action = "session.select", args = { session_id = sid } })`,
-    ignoring failure. `client.perform` is the API behind `rex -C <client> do session.select`
-    (per its schema: "Ask another client to perform one of its actions"), and needs no `-C`. Confirm once
-    against the real app by hand before relying on it.
+  - **Not answered: how a Lua script should switch the app.** Untested hypothesis: find the app with
+    `client.list{kinds={"app"}}`, then `rex.call("client.perform", { client_id = id, action = "session.select", … })`,
+    passing the session either as `args = { session_id = sid }` or as the top-level `session_id` field
+    (the schema has both). The schema describes `client.perform` as "Ask another client to perform one of its
+    actions", which sounds like what `rex -C <client> do session.select` does, but that link is not verified.
+    Known-working fallback: today's `rex -C <client> do session.select session_id=<sid>`
+    (`bin/agent-session-lib.sh:32-36`), via `rex.exec` or from the bash launcher. Try it once against the
+    real app by hand before Task 8 relies on either.
 
 ## 7. Small things
 
