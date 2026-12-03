@@ -325,25 +325,121 @@ def test_config_prefix_labels_session_and_names_inbox(world):
     assert c["env"]["AGENT_SESSION_INBOX"] == str(world.state / "agent-session" / "zz" / "inbox")
 
 
-def test_unknown_config_key_warns_but_runs(world):
+def write_config(world, name, text):
     cfg = world.repo / ".agent-session"
-    cfg.mkdir()
-    (cfg / "config").write_text("# comment\n\nBOGUS=1\nPREFIX='qq-'\n")
+    cfg.mkdir(exist_ok=True)
+    (cfg / name).write_text(text)
+    return cfg / name
+
+
+def test_unknown_config_key_warns_but_runs(world):
+    path = write_config(world, "config", "# comment\n\nBOGUS=1\nno equals sign here\nPREFIX='qq-'\n")
     r = new(world, "a1", "--prompt", "x")
-    assert "BOGUS" in r.stderr
+    assert r.stderr == (f"agent-session: ignoring unknown config key 'BOGUS' in {path}\n"
+                        "agent-session: ignoring config line without '=': no equals sign here\n")
     assert world.sid_of("qq-a1")
 
 
-@pytest.mark.parametrize("line", ["PRACTICE_DOC=/etc/passwd", "PRACTICE_DOC=../x.md", "PREFIX=Bad_Prefix",
-                                  'CONTROLLER_MODEL=a"b', 'ADVISOR_MODEL=x","y'])
-def test_invalid_config_values_are_refused(world, line):
-    cfg = world.repo / ".agent-session"
-    cfg.mkdir()
-    (cfg / "config").write_text(line + "\n")
-    r = world.session("controller")
-    assert r.returncode != 0
+BAD_CONFIG = [
+    ("PRACTICE_DOC=/etc/passwd",
+     "agent-session: config: PRACTICE_DOC entries must be relative paths without '..': '/etc/passwd'"),
+    ("PRACTICE_DOC=../x.md", "agent-session: config: PRACTICE_DOC entries must be relative paths without '..': '../x.md'"),
+    ("PREFIX=Bad_Prefix", "agent-session: config: PREFIX must match ^[a-z0-9][a-z0-9-]{0,20}$: 'Bad_Prefix'"),
+    ('CONTROLLER_MODEL=a"b', "agent-session: config: CONTROLLER_MODEL may only use a-z 0-9 . [ ] -: 'a\"b'"),
+    ('ADVISOR_MODEL=x","y', "agent-session: config: ADVISOR_MODEL may only use a-z 0-9 . [ ] -: 'x\",\"y'"),
+    ("PANEL=yes", "agent-session: config: PANEL must be 0 or 1: 'yes'"),
+    ("COPY_FILES=.env ../x", "agent-session: config: COPY_FILES entries must be relative paths without '..': '../x'"),
+    ("COPY_FILES=/etc/passwd", "agent-session: config: COPY_FILES entries must be relative paths without '..': '/etc/passwd'"),
+    ("COPY_FILES=a/../b", "agent-session: config: COPY_FILES entries must be relative paths without '..': 'a/../b'"),
+]
+
+
+@pytest.mark.parametrize("line,message", BAD_CONFIG, ids=[b[0] for b in BAD_CONFIG])
+def test_invalid_config_values_are_refused(world, line, message):
+    write_config(world, "config", line + "\n")
+    for cmd in (("controller",), ("new", "a1")):
+        r = world.session(*cmd)
+        assert (r.returncode, r.stdout, r.stderr) == (1, "", message + "\n"), cmd
     assert world.server.sessions() == []
     assert world.fakes.recorded("claude") == []
+    assert not world.wt("a1").exists()
+    assert not git(world.repo, "branch", "--list", "agent/a1")
+
+
+def test_config_is_never_executed(world):
+    # Each line would run `touch` if the file were sourced or eval'd; every value is otherwise valid.
+    write_config(world, "config", "COPY_FILES=$(touch pwned1)\nPRACTICE_DOC=`touch pwned2`\n$(touch pwned3)\n"
+                                  "BOGUS=x; touch pwned4\ntouch pwned5\nPREFIX=zz-$(touch pwned6)\n")
+    world.session("new", "a1", "--prompt", "x")
+    world.session("controller")
+    for d in (world.repo, world.tmp, world.wt("a1")):
+        assert not list(Path(d).glob("pwned*")), d
+    assert not list(world.tmp.rglob("pwned*"))
+
+
+def test_panel_command_ignores_panel_off(world):
+    # `panel` opens a panel by hand: PANEL=0 (config or env) only stops the automatic one.
+    write_config(world, "config", "PANEL=0\n")
+    sid = controller_sid_from(controller(world, extra_env={"AGENT_SESSION_PANEL": "0"}))
+    assert len(window_blocks(world, sid)["Agent"]) == 1
+    r = with_env(world, {"AGENT_SESSION_PANEL": "0"}, SESSION, "panel")
+    assert (r.returncode, r.stdout) == (0, "Panel opened beside the Agent tab of 'proj-controller'.\n"), r.stderr
+    assert window_blocks(world, sid)["Agent"].count("Agents") == 1
+    assert world.fakes.wait_recorded("agent-panel", 1)
+
+
+USAGE = """agent-session new <name> [--branch <existing-branch>] [--prompt <text> | --prompt-file <path>]
+agent-session done <name> [--force]
+agent-session ls
+agent-session peek <name> [lines]
+agent-session inbox [--wait [--timeout <seconds>] | --follow [--interval <seconds>] | --peek | --count]
+agent-session controller [extra prompt...]
+agent-session panel [name]
+"""
+
+
+@pytest.mark.parametrize("args", [(), ("bogus",), ("new",), ("new", "a1", "--bogus"), ("done",), ("peek",),
+                                  ("inbox", "--bogus")])
+def test_usage_text_and_exit_code(world, args):
+    r = world.session(*args)
+    assert (r.returncode, r.stdout, r.stderr) == (1, USAGE, "")
+    assert world.server.sessions() == [] and not world.worktrees.exists()
+
+
+def test_usage_outside_a_repo(world):
+    plain = world.tmp / "plain"
+    plain.mkdir()
+    for args in ((), ("bogus",)):
+        r = world.session(*args, cwd=plain)
+        assert (r.returncode, r.stdout, r.stderr) == (1, USAGE, "")
+    for sub in ("new", "done", "ls", "peek", "inbox", "controller", "panel"):
+        r = world.session(sub, cwd=plain)
+        assert (r.returncode, r.stdout, r.stderr) == (1, "", "agent-session: not inside a git repository\n"), sub
+
+
+REXCLAUDE_HELP = """Start Claude in a Rex session, with the agent-panel beside it.
+
+rexclaude [prompt...]          in a git repo: open (or switch to) the agent-session controller
+rexclaude --solo [prompt...]   a normal working session "<dir>-solo" in the current directory
+rexclaude -h | --help
+
+Outside a git repo the default behaves like --solo. Both run Claude on
+$AGENT_SESSION_CONTROLLER_MODEL (default sonnet) with the advisor on
+$AGENT_SESSION_ADVISOR_MODEL (default fable). The prompt words are appended to the
+controller's generated prompt, or are the solo session's opening prompt. A solo session
+that is already open is switched to, not duplicated (its prompt is then ignored).
+In a repo that opted in (git config --local agent-session.useProjectScript true), the
+controller is the repo's own bin/agent-session instead of the shared one.
+AGENT_SESSION_PANEL=0 skips the panel; a panel problem never fails the launch.
+"""
+
+
+@pytest.mark.parametrize("flag", ["-h", "--help"])
+def test_rexclaude_help(world, flag):
+    for cwd in (world.repo, world.tmp):
+        r = world.rexclaude(flag, cwd=cwd)
+        assert (r.returncode, r.stdout, r.stderr) == (0, REXCLAUDE_HELP, "")
+    assert world.server.sessions() == []
 
 
 def test_agent_prompt_includes_project_rules_and_task(world):
@@ -764,3 +860,122 @@ def test_repo_path_with_space(world):
     assert wt.is_dir() and world.sid_of("my proj-a1")
     c = claude_run(world, 2)
     assert real(c["cwd"]) == real(wt)
+
+
+@pytest.mark.parametrize("value", ["yes", "1", "True", "true "])
+def test_rexclaude_opt_in_must_be_exactly_true(world, value):
+    _, out = _project_script(world)
+    git(world.repo, "config", "--local", "agent-session.useProjectScript", value)
+    r = world.rexclaude()
+    assert r.returncode == 0, r.stderr
+    assert not out.exists() and "using this repo's" not in r.stdout
+    assert world.sid_of("proj-controller") == controller_sid_from(r)
+
+
+def test_stale_controller_id_falls_back_to_label(world):
+    sid = controller_sid_from(controller(world, extra_env={"AGENT_SESSION_PANEL": "0"}))
+    controller_id_file(world).write_text("session:00000000-0000-0000-0000-000000000000\n")
+    r = world.session("panel")
+    assert (r.returncode, r.stdout) == (0, "Panel opened beside the Agent tab of 'proj-controller'.\n"), r.stderr
+    assert "Agents" in window_blocks(world, sid)["Agent"]
+    r = controller(world)
+    assert r.stdout == f"Controller already open in Rex session {sid}; switched to it.\n"
+    assert len(world.server.sessions()) == 1
+
+
+# ---- the saved Rex session ID ----------------------------------------------------------------
+
+def impostor(world, label):
+    """A session someone else opened under `label` (with an Agent tab, like ours)."""
+    r = world.server.rex("new", label, "--window", "Agent", "--json", "--", "/bin/sleep", "600")
+    assert r.returncode == 0, r.stderr
+    return world.sid_of(label)
+
+
+def ls_line(name, branch, state):
+    return f"{name:<28} {branch:<36} rex {state}"
+
+
+def test_rex_id_saved_with_no_env_to_copy(world):
+    (world.repo / ".env").unlink()
+    r = new(world, "a1")
+    assert f"agent-session: warning: .env not found in {world.repo}, not copied\n" in r.stderr
+    sid = world.sid_of("proj-a1")
+    assert (world.wt("a1") / ".env").read_text() == f"AGENT_SESSION_REX_ID={sid}\n"
+    assert git(world.wt("a1"), "status", "--porcelain") == ""  # .env is ignored: the tree stays clean
+
+
+def test_rex_id_in_worktree_git_dir_when_env_not_ignored(world):
+    # A repo that doesn't ignore .env: a new .env would dirty the tree and block `done`.
+    (world.repo / ".gitignore").write_text(".agent-session/\n")
+    git(world.repo, "commit", "-qam", "track nothing")
+    git(world.repo, "push", "-q", "origin", "trunk")
+    (world.repo / ".env").unlink()
+    new(world, "a1")
+    wt = world.wt("a1")
+    sid = world.sid_of("proj-a1")
+    assert not (wt / ".env").exists()
+    assert git(wt, "status", "--porcelain") == ""
+    gitdir = Path(git(wt, "rev-parse", "--absolute-git-dir"))
+    assert (gitdir / "agent-session-rex-id").read_text() == sid + "\n"
+    # the saved ID is what finds it: rename the session away from its label
+    assert world.server.rex("do", "-s", sid, "-e", 'rex.session.set_label{label="renamed"}').returncode == 0
+    assert world.session("ls").stdout == ls_line("a1", "agent/a1", "open") + "\n"
+    r = world.session("done", "a1")
+    assert r.returncode == 0, r.stderr
+    assert world.server.sessions() == [] and not wt.exists()
+
+
+def test_saved_id_gone_while_label_taken(world):
+    new(world, "a1")
+    assert world.server.rex("kill", world.sid_of("proj-a1")).returncode == 0
+    other = impostor(world, "proj-a1")  # someone else's session took the label
+    assert world.session("ls").stdout == ls_line("a1", "agent/a1", "closed") + "\n"
+    r = world.session("peek", "a1")
+    assert (r.returncode, r.stdout) == (1, "")
+    assert r.stderr == "agent-session: no open Rex session for 'a1' (saved ID or label 'proj-a1')\n"
+    r = world.session("panel", "a1")
+    assert (r.returncode, r.stderr) == (1, "agent-session: no Rex session named 'proj-a1' is open\n")
+    assert len(window_blocks(world, other)["Agent"]) == 1  # no panel added to the impostor
+
+
+def test_done_never_kills_an_impostor(world):
+    new(world, "a1")
+    assert world.server.rex("kill", world.sid_of("proj-a1")).returncode == 0
+    other = impostor(world, "proj-a1")
+    r = world.session("done", "a1")
+    assert r.returncode == 0, r.stderr
+    assert r.stdout == "== Removing worktree\n== Deleted merged branch agent/a1\n"
+    assert [s["session_id"] for s in world.server.sessions()] == [other]
+    assert not world.wt("a1").exists()
+
+
+def test_done_on_detached_head_keeps_branch(world):
+    new(world, "a1")
+    sid = world.sid_of("proj-a1")
+    git(world.wt("a1"), "checkout", "-q", "--detach")
+    r = world.session("done", "a1")
+    assert r.returncode == 0, r.stderr
+    assert r.stdout == f"== Closing Rex session {sid}\n== Removing worktree\n"
+    assert git(world.repo, "branch", "--list", "agent/a1")
+    assert world.server.sessions() == [] and not world.wt("a1").exists()
+
+
+def test_rex_id_on_its_own_line_after_env_without_final_newline(world):
+    (world.repo / ".env").write_text("SECRET=1")
+    new(world, "a1")
+    sid = world.sid_of("proj-a1")
+    assert (world.wt("a1") / ".env").read_text() == f"SECRET=1\nAGENT_SESSION_REX_ID={sid}\n"
+
+
+@pytest.mark.parametrize("line", ['AGENT_SESSION_REX_ID="{sid}"\r\n', "AGENT_SESSION_REX_ID='{sid}'\r\n",
+                                  "AGENT_SESSION_REX_ID={sid} \r\n"])
+def test_crlf_and_quoted_rex_id_read_back_clean(world, line):
+    new(world, "a1")
+    sid = world.sid_of("proj-a1")
+    (world.wt("a1") / ".env").write_text("SECRET=1\r\n" + line.format(sid=sid))  # edited on another machine
+    assert world.server.rex("do", "-s", sid, "-e", 'rex.session.set_label{label="renamed"}').returncode == 0
+    assert world.session("ls").stdout == ls_line("a1", "agent/a1", "open") + "\n"
+    r = world.session("done", "a1", "--force")
+    assert r.returncode == 0, r.stderr
+    assert f"== Closing Rex session {sid}\n" in r.stdout and world.server.sessions() == []

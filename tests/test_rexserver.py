@@ -1,8 +1,8 @@
 """The private Rex server fixture: isolation from the real server, and the recording fakes."""
-import subprocess
+import os
 import uuid
 
-from tests.rexserver import real_server_sessions
+from tests.rexserver import leaked_sessions, real_server_sessions
 
 
 def test_private_server_is_isolated(rex_server):
@@ -27,3 +27,20 @@ def test_fake_claude_records_argv_and_env(rex_server, fakes):
     assert rec[0]["env"]["AGENT_SESSION_NAME"] == marker
     assert rec[0]["env"]["CLAUDE_CONFIG_DIR"] == "/tmp/cfg"
     assert rec[0]["cwd"]
+
+
+def test_tripwire_flags_only_new_real_sessions_with_test_labels():
+    before = [{"session_id": "s1", "label": "proj-a1"}]
+    after = before + [{"session_id": "s2", "label": "proj-a1"}, {"session_id": "s3", "label": "mine"}]
+    assert leaked_sessions(before, after, {"proj-a1"}) == [{"session_id": "s2", "label": "proj-a1"}]
+    assert leaked_sessions(before, before, {"proj-a1"}) == []  # already there before the run
+    assert leaked_sessions(None, after, {"proj-a1"}) == []  # real server not running at start
+    assert leaked_sessions(before, None, {"proj-a1"}) == []
+
+
+def test_fake_shell_records_cwd_and_exits(rex_server, fakes, tmp_path):
+    r = rex_server.rex("new", f"sh-{uuid.uuid4().hex[:8]}", "-c", str(tmp_path), "--keep-open", "--",
+                       str(fakes.dir / "shell"))
+    assert r.returncode == 0, r.stderr
+    assert [os.path.realpath(c) for c in fakes.shell_cwds(1)] == [os.path.realpath(tmp_path)]
+    rex_server.kill_all()

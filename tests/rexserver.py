@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 
 _HELPER = "Contents/Helpers/Rex Server.rex/Contents/MacOS/rex"
-_RECORD_ENV = ("AGENT_SESSION_NAME", "AGENT_SESSION_INBOX", "CLAUDE_CONFIG_DIR", "TEST_MARKER")
+_RECORD_ENV = ("AGENT_SESSION_NAME", "AGENT_SESSION_INBOX", "CLAUDE_CONFIG_DIR", "TEST_MARKER", "REX_BLOCK")
 
 
 def find_rex():
@@ -56,18 +56,30 @@ def real_server_sessions():
     return _items(_json(p), "sessions")
 
 
+def leaked_sessions(before, after, labels):
+    """Sessions in `after` (the real server's, at teardown) that were not in `before` (at startup)
+    and carry a label some test used on the private server: a test that reached the real server."""
+    if before is None or after is None:
+        return []
+    old = {s.get("session_id") for s in before}
+    return [s for s in after if s.get("session_id") not in old and s.get("label") in labels]
+
+
 class RexServer:
     def __init__(self, rex, root, proc):
         self.real, self.root, self.proc = rex, Path(root), proc
         self.sock = str(self.root / "s")
         self.bin = self.root / "bin"
+        self.labels = set()  # every session label seen on the private server (for the tripwire)
 
     def rex(self, *args, timeout=20):
         return subprocess.run([str(self.real), "-S", self.sock, "--autostart=false", *map(str, args)],
                               capture_output=True, text=True, timeout=timeout)
 
     def sessions(self):
-        return _items(_json(self.rex("ls", "--json")), "sessions")
+        found = _items(_json(self.rex("ls", "--json")), "sessions")
+        self.labels.update(s["label"] for s in found if s.get("label"))
+        return found
 
     def windows(self, session_id):
         return _items(_json(self.rex("window", "ls", "-s", session_id, "--json")), "windows")
@@ -102,6 +114,7 @@ def rex_server():
     real = find_rex()
     if real is None:
         pytest.skip("Rex binary not found (set AGENT_HARBOR_REX)")
+    real_before = real_server_sessions()
     root = tempfile.mkdtemp(prefix="rx.", dir="/tmp")
     (Path(root) / "init.lua").write_text("")
     (Path(root) / "bin").mkdir()
@@ -130,6 +143,10 @@ def rex_server():
     finally:
         server.stop()
         log.close()
+    # Tripwire: a test that bypassed the shim would have made its sessions on the user's real server.
+    leaked = leaked_sessions(real_before, real_server_sessions(), server.labels)
+    if leaked:
+        pytest.fail(f"tests created sessions on the REAL Rex server: {leaked}", pytrace=False)
 
 
 FAKE_BODY = '''#!{python}
@@ -142,6 +159,11 @@ os.execv("/bin/sleep", ["sleep", "600"])
 '''
 
 
+SHELL_BODY = '''#!/bin/sh
+pwd >> {log!r}
+'''
+
+
 class Fakes:
     def __init__(self, directory):
         self.dir = Path(directory)
@@ -151,6 +173,16 @@ class Fakes:
         if not log.exists():
             return []
         return [json.loads(line) for line in log.read_text().splitlines() if line.strip()]
+
+    def shell_cwds(self, count=1, timeout=5):
+        """The cwd of each run of the fake $SHELL, waiting up to `timeout` for `count` of them."""
+        log = self.dir / "shell.log"
+        deadline = time.monotonic() + timeout
+        while True:
+            cwds = log.read_text().splitlines() if log.exists() else []
+            if len(cwds) >= count or time.monotonic() > deadline:
+                return cwds
+            time.sleep(0.1)
 
     def wait_recorded(self, name, count=1, timeout=5):
         deadline = time.monotonic() + timeout
@@ -169,5 +201,8 @@ def fakes(tmp_path):
         script = d / name
         script.write_text(FAKE_BODY.format(python=sys.executable, keys=_RECORD_ENV, name=name, log=str(d / f"{name}.log")))
         script.chmod(0o755)
+    shell = d / "shell"  # a $SHELL that records its cwd (one line per run) and exits
+    shell.write_text(SHELL_BODY.format(log=str(d / "shell.log")))
+    shell.chmod(0o755)
     return Fakes(d)
 
