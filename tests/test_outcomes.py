@@ -290,3 +290,357 @@ def test_renamed_agent_found_by_saved_id(world):
     assert r.returncode == 0, r.stderr
     assert not [s for s in world.server.sessions() if s["session_id"] == sid]
     assert not world.wt("a1").exists()
+
+
+# ---- controller, panel, rexclaude ------------------------------------------------------------
+
+CONTROLLER_READY = re.compile(r"Controller ready in Rex session (session:[0-9a-f-]+) \(tabs: Agent, Shell\)\.")
+
+
+def with_env(world, extra, cmd, *args, cwd=None):
+    """Run `cmd` (a bin script) in the world with extra environment variables."""
+    return run([str(cmd), *args], cwd or world.repo, {**world.env, **extra})
+
+
+def controller(world, *args, extra_env=None, cwd=None):
+    r = with_env(world, extra_env or {}, SESSION, "controller", *args, cwd=cwd)
+    assert r.returncode == 0, r.stderr
+    return r
+
+
+def controller_sid_from(r):
+    m = CONTROLLER_READY.search(r.stdout)
+    assert m, r.stdout
+    return m.group(1)
+
+
+def controller_id_file(world):
+    return world.state / "agent-session" / "proj" / "controller-rex-id"
+
+
+def claude_run(world, count=1):
+    rec = world.fakes.wait_recorded("claude", count)
+    assert len(rec) >= count, "fake claude never ran"
+    return rec[count - 1]
+
+
+def no_panel_ran(world, settle=1.0):
+    time.sleep(settle)
+    return world.fakes.recorded("agent-panel") == []
+
+
+def test_controller_session_and_prompt(world):
+    r = controller(world)
+    sid = controller_sid_from(r)
+    assert world.sid_of("proj-controller") == sid
+    assert len(world.server.sessions()) == 1
+
+    blocks = window_blocks(world, sid)
+    assert set(blocks) == {"Agent", "Shell"}
+    assert len(blocks["Agent"]) == 2 and "Agents" in blocks["Agent"]  # claude pane + panel split
+
+    c = claude_run(world)
+    assert real(c["cwd"]) == real(world.repo)
+    assert c["env"]["CLAUDE_CONFIG_DIR"] == str(world.tmp / ".claude")
+    argv = c["argv"]
+    assert argv[1:5] == ["--model", "sonnet", "--settings", '{"advisorModel":"fable"}']
+    assert len(argv) == 6
+    prompt = argv[5]
+    assert prompt.startswith("You are the controller for parallel agent sessions on this repo.")
+    assert "controller-practice.md" in prompt
+    assert "Monitor" in prompt and "agent-session inbox --follow" in prompt
+    assert prompt.rstrip().endswith("whenever two agents' reports\nconflict.")
+
+    panel = world.fakes.wait_recorded("agent-panel", 1)
+    assert panel and real(panel[0]["cwd"]) == real(world.repo)
+    assert controller_id_file(world).read_text() == sid + "\n"
+
+
+def test_controller_uses_project_practice_doc(world):
+    doc = world.repo / "ai-ops" / "local-config" / "agent-sessions.md"
+    doc.parent.mkdir(parents=True)
+    doc.write_text("my practice\n")
+    controller(world)
+    prompt = claude_run(world)["argv"][-1]
+    assert "Read ai-ops/local-config/agent-sessions.md and follow it" in prompt
+
+
+def test_controller_models_from_config_and_env(world):
+    cfg = world.repo / ".agent-session"
+    cfg.mkdir()
+    (cfg / "config").write_text("CONTROLLER_MODEL=opus\nADVISOR_MODEL=haiku\n")
+    controller(world)
+    argv = claude_run(world)["argv"]
+    assert argv[1:5] == ["--model", "opus", "--settings", '{"advisorModel":"haiku"}']
+
+    world.server.kill_all()
+    controller(world, extra_env={"AGENT_SESSION_CONTROLLER_MODEL": "sonnet[1m]",
+                                 "AGENT_SESSION_ADVISOR_MODEL": "opus"})
+    argv = claude_run(world, 2)["argv"]
+    assert argv[1:5] == ["--model", "sonnet[1m]", "--settings", '{"advisorModel":"opus"}']
+
+
+def test_controller_rules_appended(world):
+    cfg = world.repo / ".agent-session"
+    cfg.mkdir()
+    (cfg / "controller-rules.md").write_text("PROJECT RULE: never merge on Fridays.\n")
+    controller(world, "and also", "check the CI")
+    prompt = claude_run(world)["argv"][-1]
+    rule, advisor = prompt.index("PROJECT RULE: never merge on Fridays."), prompt.index("Call the advisor")
+    assert rule < advisor
+    assert prompt.endswith("\n\nand also check the CI")
+
+
+def test_controller_reopen_switches_not_duplicates(world):
+    sid = controller_sid_from(controller(world))
+    claude_run(world)
+    r = controller(world)
+    assert r.stdout == f"Controller already open in Rex session {sid}; switched to it.\n"
+    assert len(world.server.sessions()) == 1
+    assert len(world.fakes.recorded("claude")) == 1
+
+
+def test_controller_found_by_saved_id_after_rename(world):
+    sid = controller_sid_from(controller(world))
+    r = world.server.rex("do", "-s", sid, "-e", 'rex.session.set_label{label="renamed-ctl"}')
+    assert r.returncode == 0, r.stderr
+    r = controller(world)
+    assert f"Controller already open in Rex session {sid}; switched to it." in r.stdout
+    assert len(world.server.sessions()) == 1
+
+
+def test_panel_command_beside_controller_and_named_agent(world):
+    off = {"AGENT_SESSION_PANEL": "0"}
+    csid = controller_sid_from(controller(world, extra_env=off))
+    new(world, "a1")  # opens its own panel too
+    asid = world.sid_of("proj-a1")
+    before = len(world.fakes.wait_recorded("agent-panel", 1))
+
+    r = world.session("panel")
+    assert r.returncode == 0, r.stderr
+    assert r.stdout == "Panel opened beside the Agent tab of 'proj-controller'.\n"
+    assert "Agents" in window_blocks(world, csid)["Agent"]
+    rec = world.fakes.wait_recorded("agent-panel", before + 1)
+    assert real(rec[-1]["cwd"]) == real(world.repo)
+
+    # a second panel beside the agent's Agent tab
+    wt = world.wt("a1")
+    r = world.session("panel", "a1")
+    assert r.returncode == 0, r.stderr
+    assert r.stdout == "Panel opened beside the Agent tab of 'proj-a1'.\n"
+    assert window_blocks(world, asid)["Agent"].count("Agents") == 2
+    rec = world.fakes.wait_recorded("agent-panel", before + 2)
+    assert real(rec[-1]["cwd"]) == real(wt)
+
+
+def test_panel_errors(world):
+    r = world.session("panel")
+    assert r.returncode == 1
+    assert r.stderr == "agent-session: no Rex session named 'proj-controller' is open\n"
+    r = world.session("panel", "nope")
+    assert r.returncode == 1
+    assert r.stderr == f"agent-session: no worktree at {world.wt('nope')}\n"
+    r = world.session("panel", "Bad Name")
+    assert r.returncode == 1
+    assert r.stderr == "agent-session: name must be lowercase letters, digits and dashes: 'Bad Name'\n"
+    new(world, "a1")
+    world.server.kill_all()
+    r = world.session("panel", "a1")
+    assert r.returncode == 1
+    assert r.stderr == "agent-session: no Rex session named 'proj-a1' is open\n"
+
+
+def test_panel_off_by_env_and_config(world):
+    sid = controller_sid_from(controller(world, extra_env={"AGENT_SESSION_PANEL": "0"}))
+    assert len(window_blocks(world, sid)["Agent"]) == 1
+    assert no_panel_ran(world)
+
+    world.server.kill_all()
+    cfg = world.repo / ".agent-session"
+    cfg.mkdir()
+    (cfg / "config").write_text("PANEL=0\n")
+    sid = controller_sid_from(controller(world))
+    assert len(window_blocks(world, sid)["Agent"]) == 1
+    assert no_panel_ran(world)
+
+    # the env var wins over the config file
+    world.server.kill_all()
+    sid = controller_sid_from(controller(world, extra_env={"AGENT_SESSION_PANEL": "1"}))
+    assert len(window_blocks(world, sid)["Agent"]) == 2
+    assert world.fakes.wait_recorded("agent-panel", 1)
+
+
+def _env_without_panel(world):
+    """PATH with the fake claude but no agent-panel."""
+    d = world.tmp / "claude-only"
+    d.mkdir()
+    (d / "claude").symlink_to(world.fakes.dir / "claude")
+    path = ":".join(str(d) if p == str(world.fakes.dir) else p for p in world.env["PATH"].split(":"))
+    return {**world.env, "PATH": path}
+
+
+def test_missing_agent_panel_never_fails(world):
+    env = _env_without_panel(world)
+    r = run([str(SESSION), "controller"], world.repo, env)
+    assert r.returncode == 0, r.stderr
+    sid = controller_sid_from(r)
+    assert "agent-session: agent-panel not on PATH, skipping the panel\n" in r.stderr
+    assert len(window_blocks(world, sid)["Agent"]) == 1
+    assert world.fakes.recorded("agent-panel") == []
+
+    r = run([str(SESSION), "panel"], world.repo, env)
+    assert r.returncode == 1
+    assert r.stderr == "agent-session: agent-panel not on PATH\n"
+
+    world.server.kill_all()
+    r = run([str(REXCLAUDE), "--solo"], world.repo, env)
+    assert r.returncode == 0, r.stderr
+    assert "rexclaude: agent-panel not on PATH, skipping the panel\n" in r.stderr
+    assert re.search(r"Solo session ready in Rex session session:[0-9a-f-]+\.", r.stdout)
+
+
+def test_rexclaude_in_repo_runs_controller(world):
+    r = world.rexclaude()
+    assert r.returncode == 0, r.stderr
+    sid = controller_sid_from(r)
+    assert world.sid_of("proj-controller") == sid
+    assert set(window_blocks(world, sid)) == {"Agent", "Shell"}
+    assert controller_id_file(world).read_text() == sid + "\n"
+    argv = claude_run(world)["argv"]
+    assert argv[1:5] == ["--model", "sonnet", "--settings", '{"advisorModel":"fable"}']
+    assert argv[5].startswith("You are the controller for parallel agent sessions")
+
+
+def test_rexclaude_prompt_words_extend_controller_prompt(world):
+    world.rexclaude("focus", "on", "the API")
+    assert claude_run(world)["argv"][-1].endswith("\n\nfocus on the API")
+
+
+def test_rexclaude_solo_session(world):
+    r = world.rexclaude("--solo", "fix the bug")
+    assert r.returncode == 0, r.stderr
+    sid = world.sid_of("proj-solo")
+    assert sid
+    assert r.stdout == f"Solo session ready in Rex session {sid}.\n"
+    assert set(window_blocks(world, sid)) == {"Agent"}
+    assert len(window_blocks(world, sid)["Agent"]) == 2 and "Agents" in window_blocks(world, sid)["Agent"]
+    c = claude_run(world)
+    assert real(c["cwd"]) == real(world.repo)
+    assert c["env"]["CLAUDE_CONFIG_DIR"] == str(world.tmp / ".claude")
+    assert c["argv"][1:] == ["--model", "sonnet", "--settings", '{"advisorModel":"fable"}', "fix the bug"]
+    panel = world.fakes.wait_recorded("agent-panel", 1)
+    assert panel and real(panel[0]["cwd"]) == real(world.repo)
+    assert world.sid_of("proj-controller") is None
+
+
+def test_rexclaude_solo_without_prompt_and_panel_off(world):
+    r = with_env(world, {"AGENT_SESSION_PANEL": "0", "AGENT_SESSION_CONTROLLER_MODEL": "opus",
+                         "AGENT_SESSION_ADVISOR_MODEL": "haiku"}, REXCLAUDE, "--solo")
+    assert r.returncode == 0, r.stderr
+    sid = world.sid_of("proj-solo")
+    assert len(window_blocks(world, sid)["Agent"]) == 1
+    assert claude_run(world)["argv"][1:] == ["--model", "opus", "--settings", '{"advisorModel":"haiku"}']
+    assert no_panel_ran(world)
+
+
+def test_rexclaude_solo_reopen_switches(world):
+    world.rexclaude("--solo", "first")
+    sid = world.sid_of("proj-solo")
+    claude_run(world)
+    r = world.rexclaude("--solo", "second")
+    assert r.returncode == 0, r.stderr
+    assert r.stdout == f"Solo session already open in Rex session {sid}; switched to it.\n"
+    assert len(world.server.sessions()) == 1
+    assert len(world.fakes.recorded("claude")) == 1
+
+
+def test_rexclaude_outside_repo_note(world):
+    plain = world.tmp / "plain"
+    plain.mkdir()
+    r = world.rexclaude("hello there", cwd=plain)
+    assert r.returncode == 0, r.stderr
+    assert r.stderr == "rexclaude: not in a git repo, starting a solo session\n"
+    sid = world.sid_of("plain-solo")
+    assert sid and r.stdout == f"Solo session ready in Rex session {sid}.\n"
+    c = claude_run(world)
+    assert real(c["cwd"]) == real(plain)
+    assert c["argv"][-1] == "hello there"
+
+
+def _project_script(world, body=None):
+    script = world.repo / "bin" / "agent-session"
+    script.parent.mkdir(exist_ok=True)
+    out = world.tmp / "project-script-argv"
+    script.write_text(body or f'#!/bin/sh\nprintf "%s\\n" "$@" > "{out}"\n')
+    script.chmod(0o755)
+    return script, out
+
+
+def test_rexclaude_opt_in_runs_project_script(world):
+    script, out = _project_script(world)
+    # Without the opt-in the shared controller runs, not the repo's own script.
+    r = world.rexclaude("hi")
+    assert r.returncode == 0, r.stderr
+    assert not out.exists() and "using this repo's" not in r.stdout
+    world.server.kill_all()
+
+    git(world.repo, "config", "--local", "agent-session.useProjectScript", "true")
+    r = world.rexclaude("some", "extra words")
+    assert r.returncode == 0, r.stderr
+    assert r.stdout == "rexclaude: using this repo's bin/agent-session\n"
+    assert out.read_text().split("\n")[:-1] == ["controller", "some", "extra words"]
+    assert world.server.sessions() == []
+
+
+def test_rexclaude_opt_in_refuses_unusable_script(world):
+    git(world.repo, "config", "--local", "agent-session.useProjectScript", "true")
+    script = world.repo / "bin" / "agent-session"
+    r = world.rexclaude()
+    assert r.returncode == 1
+    assert r.stderr == (f"rexclaude: agent-session.useProjectScript is true but {script} "
+                        f"is not an executable regular file\n")
+    script.parent.mkdir()
+    script.write_text("#!/bin/sh\n")  # present but not executable
+    r = world.rexclaude()
+    assert r.returncode == 1 and "is not an executable regular file" in r.stderr
+    assert world.server.sessions() == []
+
+
+def test_rexclaude_bad_model_env_refused(world):
+    bad = 'sonnet","x":"y'
+    r = with_env(world, {"AGENT_SESSION_CONTROLLER_MODEL": bad}, REXCLAUDE, "--solo")
+    assert r.returncode == 1
+    assert r.stderr == f"rexclaude: AGENT_SESSION_CONTROLLER_MODEL may only use a-z 0-9 . [ ] -: '{bad}'\n"
+    r = with_env(world, {"AGENT_SESSION_ADVISOR_MODEL": "a b"}, REXCLAUDE, "--solo")
+    assert r.returncode == 1
+    assert r.stderr == "rexclaude: AGENT_SESSION_ADVISOR_MODEL may only use a-z 0-9 . [ ] -: 'a b'\n"
+    r = with_env(world, {"AGENT_SESSION_CONTROLLER_MODEL": bad}, REXCLAUDE)
+    assert r.returncode == 1
+    assert r.stderr == f"agent-session: AGENT_SESSION_CONTROLLER_MODEL may only use a-z 0-9 . [ ] -: '{bad}'\n"
+    assert world.server.sessions() == []
+    assert world.fakes.recorded("claude") == []
+
+
+@pytest.mark.xfail(strict=True, reason="bash bug: ROOT/root come from `awk '{print $2}'` on `git worktree list "
+                   "--porcelain`, which truncates a repo path at its first space")
+def test_repo_path_with_space(world):
+    repo = world.tmp / "my proj"
+    run(["git", "init", "-q", "-b", "master", str(repo)], world.tmp)
+    for k, v in (("user.name", "t"), ("user.email", "t@example.com")):
+        git(repo, "config", k, v)
+    (repo / "README").write_text("hi\n")
+    git(repo, "add", ".")
+    git(repo, "commit", "-qm", "init")
+
+    r = world.rexclaude(cwd=repo)
+    assert r.returncode == 0, r.stderr
+    sid = controller_sid_from(r)
+    assert world.sid_of("my proj-controller") == sid
+    assert real(claude_run(world)["cwd"]) == real(repo)
+
+    r = world.session("new", "a1", cwd=repo)
+    assert r.returncode == 0, r.stderr
+    wt = world.tmp / "my proj-worktrees" / "a1"
+    assert wt.is_dir() and world.sid_of("my proj-a1")
+    c = claude_run(world, 2)
+    assert real(c["cwd"]) == real(wt)
