@@ -19,6 +19,9 @@
 - Never type into a Claude pane (`rex send`); `peek` reads only.
 - Lua ships as package data under `agent_panel/lua/`; add `"lua/*.lua", "lua/**/*.lua"` to `[tool.setuptools.package-data]` (`pyproject.toml:20-21`).
 - Commit with a trailing pathspec; tests: `.venv/bin/pytest -q`.
+- **Worktree setup:** a worktree has no `.venv`. Create one with `python3 -m venv .venv && .venv/bin/pip install -q -r requirements.txt -e . pytest`. **Never run `install.sh` in a worktree**: it re-points `~/.local/bin/{agent-panel,agent-session,agent-stop-hook,rexclaude}` at that checkout (`install.sh`, `ln -sf` lines), and those links are the live tools the controller and every agent run on (`LOCAL.md`).
+- **The fleet runs on the live install while it rewrites it.** Merges into the main checkout change the controller's own `agent-session`, `inbox --follow` and the Stop hook immediately. Before phase 2 merges begin, the controller asks Nate whether to pin `~/.local/bin` to a frozen copy for the duration; merge phase-2/3 tasks only after their gate passes.
+- **Rex panes do not inherit the caller's environment, or the server's** (verified 2026-12-03 on a private server: a client-side variable and a client-side PATH entry were both absent in the pane; the pane PATH is a fresh login PATH). Lua `new_window{… options={env={…}}}` also did not set the variable, and its `label=` was ignored. So: pass every variable on the command line (`env K=V … prog`, as `bin/agent-session-lib.sh:30` and `bin/agent-session:276` do today), and launch `claude` and `agent-panel` by absolute path resolved on the caller's side (Task 0).
 
 ## Review Focus
 
@@ -47,6 +50,16 @@
 
 ## Phase 1: outcome tests against the current shell
 
+### Task 0: Launch `claude` and `agent-panel` by absolute path (safety prerequisite)
+
+Today the pane resolves `claude` through its own login PATH (see Global Constraints), so an outcome test that puts a fake `claude` on the client's PATH would start the **real** Claude. Fix the shell first; this is also correct product behaviour (the agent runs the same `claude` the caller has).
+
+**Files:** Modify `bin/agent-session` (`:276` agent argv, `:539` controller argv), `bin/agent-session-lib.sh:14-27` (`open_panel`), `bin/rexclaude:73`; Test `tests/test_agent_session.py`.
+
+- [ ] **Step 1: Failing tests** (fake-rex harness): `test_agent_claude_is_launched_by_absolute_path` (the argv after `--` contains `<fakebin>/claude`, not bare `claude`), same for controller, rexclaude solo, and the panel split (`<fakebin>/agent-panel`).
+- [ ] **Step 2: Implement:** resolve once with `command -v claude` / `command -v agent-panel` (die "claude not found" if missing, as with rex at `:239`).
+- [ ] **Step 3:** Suite green; commit.
+
 ### Task 1: Private Rex server fixture
 
 **Files:**
@@ -58,7 +71,7 @@
 - Produces: fixture `fakes(tmp_path)` → dir with executable `claude` and `agent-panel` that append `{"argv":…, "env":{subset}, "cwd":…}` as one JSON line to `$FAKE_LOG` and then `exec sleep 600`; helper `recorded(name) -> list[dict]`.
 - Real binary lookup: `$AGENT_HARBOR_REX`, else first executable `/Applications/Rex*.app/Contents/Helpers/Rex Server.rex/Contents/MacOS/rex`, else `$HOME/Applications/...`; if none, `pytest.skip(..., allow_module_level=True)` in modules that use it.
 
-- [ ] **Step 1: Write failing tests** in `tests/test_rexserver.py`: `test_private_server_is_isolated` (create session label `iso-<uuid>` via shim; it appears in `rex_server.sessions()` and NOT in the real server's `rex ls --json` run without `-S`); `test_fake_claude_records_argv_and_env` (start `rex new` running the fake with an env var; poll `recorded("claude")` up to 5 s; argv and env match).
+- [ ] **Step 1: Write failing tests** in `tests/test_rexserver.py`: `test_private_server_is_isolated` (create session label `iso-<uuid>` via shim; it appears in `rex_server.sessions()`; if the real server is already running, `rex --autostart=false ls --json` without `-S` does not list it — never autostart the real server); `test_fake_claude_records_argv_and_env` (start `rex new` running the fake with an env var; poll `recorded("claude")` up to 5 s; argv and env match).
 - [ ] **Step 2: Run** `.venv/bin/pytest tests/test_rexserver.py -v` → FAIL (fixture missing).
 - [ ] **Step 3: Implement** the fixture: `rex server run --listen <dir>/s --state-dir <dir>/state --restore=false --config <dir>/init.lua` (empty init.lua), wait ≤5 s for the socket, shim script `#!/bin/sh\nexec "<real>" -S "<sock>" --autostart=false "$@"`; teardown `rex -S … server stop`, then kill the process if still alive, `shutil.rmtree`. Poll helpers use a deadline loop, never bare sleeps longer than 0.2 s.
 - [ ] **Step 4: Run** → PASS; also `.venv/bin/pytest -q` whole suite green.
@@ -109,6 +122,8 @@
 ### Task 5: Spike — launcher, signals, closed stdout (GATE)
 
 **Files:** Create `ai-ops/local-config/rex-lua-notes.md` (findings), throwaway scripts in the agent's scratch dir only.
+
+This spike is the one thing that can sink phase 2. Run it as early as practical (it needs only Task 1's fixture, not Tasks 2-4). Already found (2026-12-03): panes don't inherit env (see Global Constraints); `rex.exec{"ls","-1",dir}` is the directory-listing route since `io.popen` is unavailable. A first signal probe was invalid: SIGINT sent to a background job of a non-interactive shell is ignored by the job, so send signals to a process started with `setsid`/its own process group, or from Python `subprocess.Popen(..., start_new_session=True)`.
 
 - [ ] **Step 1:** Verify, against the private server, and record each answer with the exact command used:
   - `require` resolution: does `package.path` need setting from the script's own dir (`debug.getinfo(1,"S").source`)?
