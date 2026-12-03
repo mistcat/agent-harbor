@@ -1,0 +1,47 @@
+# Argv-test coverage inventory
+
+Every test in `tests/test_agent_session.py` that asserted the rex command lines the bash sent
+(`calls()`, `rex_call`, `agent_args`), mapped to the outcome test(s) in `tests/test_outcomes.py`
+that assert the same behaviour against a private Rex server. Deleted in Task 10 with the old tests.
+
+- test_invalid_values_are_refused → test_invalid_config_values_are_refused (no session, no claude run)
+- test_unknown_key_warns_but_runs → test_unknown_config_key_warns_but_runs
+- test_default_prefix_is_repo_dir_name_and_label_uses_it → test_new_opens_session_with_agent_tests_and_panel (session labeled `proj-a1`), test_new_output_block_unchanged
+- test_prefix_from_config_is_used_in_rex_label → test_config_prefix_labels_session_and_names_inbox (label `zz-a1`, `(zz-a1)` in output)
+- test_preamble_includes_agent_rules_and_task → test_agent_prompt_includes_project_rules_and_task, test_new_opens_session_with_agent_tests_and_panel, test_prompt_with_quotes_and_newlines_arrives_intact
+- test_agent_gets_name_and_xdg_inbox → test_config_prefix_labels_session_and_names_inbox (recorded env), test_new_opens_session_with_agent_tests_and_panel
+- test_controller_passes_model_advisor_and_rules → test_controller_session_and_prompt, test_controller_rules_appended
+- test_controller_models_from_config_and_env → test_controller_models_from_config_and_env
+- test_controller_practice_doc_defaults → test_controller_session_and_prompt (default doc path), test_controller_uses_project_practice_doc
+- test_new_opens_panel_beside_agent_pane_in_worktree → test_new_opens_session_with_agent_tests_and_panel (two blocks in Agent tab, panel ran in the worktree)
+- test_controller_opens_panel_in_main_checkout → test_controller_session_and_prompt
+- test_panel_command_targets_controller_by_default → test_panel_command_beside_controller_and_named_agent, test_panel_errors
+- test_rexclaude_default_in_repo_runs_controller → test_rexclaude_in_repo_runs_controller
+- test_rexclaude_extra_prompt_is_appended_to_controller_prompt → test_rexclaude_prompt_words_extend_controller_prompt
+- test_rexclaude_solo_creates_labeled_session_with_panel → test_rexclaude_solo_session, test_rexclaude_solo_passes_claude_config_dir_through
+- test_rexclaude_solo_without_prompt_passes_none → test_rexclaude_solo_without_prompt_and_panel_off
+- test_rexclaude_solo_honors_model_env → test_rexclaude_solo_without_prompt_and_panel_off
+- test_rexclaude_outside_repo_falls_back_to_solo_with_note → test_rexclaude_outside_repo_note
+- test_rexclaude_open_solo_session_is_switched_to_not_duplicated → test_rexclaude_solo_reopen_switches
+- test_rexclaude_bad_model_env_refused → test_rexclaude_bad_model_env_refused
+- test_rexclaude_works_through_a_symlink → test_rexclaude_works_through_a_symlink
+- test_rexclaude_opted_in_repo_uses_project_script → test_rexclaude_opt_in_runs_project_script
+- test_rexclaude_repo_script_ignored_without_opt_in → test_rexclaude_opt_in_runs_project_script (first half, no opt-in)
+- test_rexclaude_opted_in_without_executable_script_errors → test_rexclaude_opt_in_refuses_unusable_script
+- test_rexclaude_solo_ignores_opt_in → test_rexclaude_solo_ignores_opt_in
+- test_a_renamed_controller_is_found_by_its_recorded_id → test_controller_found_by_saved_id_after_rename
+- test_controller_is_told_to_watch_the_inbox_with_monitor → test_controller_session_and_prompt (Monitor, `inbox --follow`, `--peek`), test_rexclaude_prompt_words_extend_controller_prompt (no `inbox --wait`)
+- test_a_renamed_agent_session_is_found_by_its_id → test_renamed_agent_found_by_saved_id (ls, done), test_peek_prints_agent_screen_tail, test_panel_command_beside_controller_and_named_agent
+- test_a_worktree_with_no_saved_id_falls_back_to_the_label → test_agent_without_saved_id_falls_back_to_the_label
+
+Added in Task 0:
+
+- test_agent_claude_is_launched_by_absolute_path → test_claude_is_launched_by_absolute_path (recorded fake's argv[0] is its absolute path)
+- test_controller_claude_is_launched_by_absolute_path → test_claude_is_launched_by_absolute_path
+- test_rexclaude_solo_claude_is_launched_by_absolute_path → test_claude_is_launched_by_absolute_path
+- test_missing_claude_dies_before_opening_anything → test_missing_claude_dies_before_opening_anything (no session created, no worktree)
+
+Outcome tests with no argv ancestor (new coverage): test_failed_setup_rolls_back, test_branch_conflict_fails_without_leftovers,
+test_done_*, test_ls_shows_open_and_closed, test_peek_without_open_session_fails, test_panel_off_by_env_and_config,
+test_missing_agent_panel_never_fails, test_new_saves_rex_id_matching_live_session. `test_repo_path_with_space` is a strict xfail
+(bash bug) that the Lua rewrite must make pass.

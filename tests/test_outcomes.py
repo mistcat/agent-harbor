@@ -116,7 +116,7 @@ def real(p):
 
 
 def test_new_opens_session_with_agent_tests_and_panel(world):
-    r = new(world, "a1", "--prompt", "do the thing")
+    new(world, "a1", "--prompt", "do the thing")
     sid = world.sid_of("proj-a1")
     assert sid, world.server.sessions()
     blocks = window_blocks(world, sid)
@@ -170,6 +170,7 @@ def test_prompt_with_quotes_and_newlines_arrives_intact(world):
     assert last.endswith("Task:\n" + prompt)
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores chmod 0, so the cp would not fail")
 def test_failed_setup_rolls_back(world):
     # cp of the ignored .env fails after the worktree and branch exist, so rollback must undo them.
     (world.repo / ".env").chmod(0)
@@ -255,15 +256,25 @@ def test_ls_shows_open_and_closed(world):
     assert re.fullmatch(r"b2\s+agent/b2\s+rex closed", b), b
 
 
+def _agent_screen(world, label):
+    """The Agent tab's screen text as the private server reports it ('' if not readable yet)."""
+    sid = world.sid_of(label)
+    if not sid:
+        return ""
+    r = world.server.rex("capture", "-s", sid, "-w", "Agent")
+    return r.stdout if r.returncode == 0 else ""
+
+
 def test_peek_prints_agent_screen_tail(world):
     new(world, "a1")
     assert world.fakes.wait_recorded("claude", 1)
-    deadline = time.monotonic() + 10
-    while True:
-        r = world.session("peek", "a1", "5")
-        if "FAKE-AGENT-MARKER claude" in r.stdout or time.monotonic() > deadline:
-            break
+    # Wait until the marker is on the agent's screen (read straight from the private server) so a
+    # slow start under load cannot make `peek` run early; then peek must show it.
+    deadline = time.monotonic() + 30
+    while "FAKE-AGENT-MARKER claude" not in _agent_screen(world, "proj-a1") and time.monotonic() < deadline:
         time.sleep(0.2)
+    assert "FAKE-AGENT-MARKER claude" in _agent_screen(world, "proj-a1"), "marker never reached the screen"
+    r = world.session("peek", "a1", "5")
     assert r.returncode == 0, r.stderr
     assert "FAKE-AGENT-MARKER claude" in r.stdout
     assert len(r.stdout.splitlines()) <= 5
@@ -289,6 +300,85 @@ def test_renamed_agent_found_by_saved_id(world):
     r = world.session("done", "a1")
     assert r.returncode == 0, r.stderr
     assert not [s for s in world.server.sessions() if s["session_id"] == sid]
+    assert not world.wt("a1").exists()
+
+
+def test_agent_without_saved_id_falls_back_to_the_label(world):
+    new(world, "a1")
+    (world.wt("a1") / ".env").write_text("SECRET=1\n")  # a worktree made before IDs were saved
+    assert re.fullmatch(r"a1\s+agent/a1\s+rex open", _ls_line(world, "a1"))
+    r = world.session("peek", "a1")
+    assert r.returncode == 0, r.stderr
+    assert world.session("done", "a1").returncode == 0
+    assert world.sid_of("proj-a1") is None
+
+
+def test_config_prefix_labels_session_and_names_inbox(world):
+    cfg = world.repo / ".agent-session"
+    cfg.mkdir()
+    (cfg / "config").write_text('PREFIX="zz-"\n')
+    r = new(world, "a1", "--prompt", "x")
+    assert world.sid_of("zz-a1") and world.sid_of("proj-a1") is None
+    assert "(zz-a1)" in r.stdout
+    c = world.fakes.wait_recorded("claude", 1)[0]
+    assert c["env"]["AGENT_SESSION_NAME"] == "a1"
+    assert c["env"]["AGENT_SESSION_INBOX"] == str(world.state / "agent-session" / "zz" / "inbox")
+
+
+def test_unknown_config_key_warns_but_runs(world):
+    cfg = world.repo / ".agent-session"
+    cfg.mkdir()
+    (cfg / "config").write_text("# comment\n\nBOGUS=1\nPREFIX='qq-'\n")
+    r = new(world, "a1", "--prompt", "x")
+    assert "BOGUS" in r.stderr
+    assert world.sid_of("qq-a1")
+
+
+@pytest.mark.parametrize("line", ["PRACTICE_DOC=/etc/passwd", "PRACTICE_DOC=../x.md", "PREFIX=Bad_Prefix",
+                                  'CONTROLLER_MODEL=a"b', 'ADVISOR_MODEL=x","y'])
+def test_invalid_config_values_are_refused(world, line):
+    cfg = world.repo / ".agent-session"
+    cfg.mkdir()
+    (cfg / "config").write_text(line + "\n")
+    r = world.session("controller")
+    assert r.returncode != 0
+    assert world.server.sessions() == []
+    assert world.fakes.recorded("claude") == []
+
+
+def test_agent_prompt_includes_project_rules_and_task(world):
+    cfg = world.repo / ".agent-session"
+    cfg.mkdir()
+    (cfg / "agent-rules.md").write_text("- MARKER-RULE: never touch the moon.\n")
+    new(world, "a1", "--prompt", "build the thing")
+    prompt = claude_run(world)["argv"][-1]
+    assert "MARKER-RULE: never touch the moon." in prompt
+    assert "git branch --show-current" in prompt
+    assert prompt.rstrip().endswith("build the thing")
+    assert "master" not in prompt
+
+
+def test_claude_is_launched_by_absolute_path(world):
+    fake = str(world.fakes.dir / "claude")
+    new(world, "a1")
+    assert claude_run(world, 1)["argv"][0] == fake
+    controller(world)
+    assert claude_run(world, 2)["argv"][0] == fake
+    assert world.rexclaude("--solo").returncode == 0
+    assert claude_run(world, 3)["argv"][0] == fake
+
+
+def test_missing_claude_dies_before_opening_anything(world):
+    # git and jq may live next to claude (Homebrew), so link just those two into a claude-free dir.
+    tools = world.tmp / "tools-no-claude"
+    tools.mkdir()
+    for tool in ("git", "jq"):
+        (tools / tool).symlink_to(shutil.which(tool))
+    path = ":".join([str(world.server.bin), str(tools), *SYSTEM_DIRS])
+    assert shutil.which("claude", path=path) is None
+    r = run([str(SESSION), "new", "a1"], world.repo, {**world.env, "PATH": path})
+    assert r.returncode != 0 and "claude not found" in r.stderr
+    assert world.server.sessions() == []
     assert not world.wt("a1").exists()
 
 
@@ -347,8 +437,8 @@ def test_controller_session_and_prompt(world):
     assert len(argv) == 6
     prompt = argv[5]
     assert prompt.startswith("You are the controller for parallel agent sessions on this repo.")
-    assert "controller-practice.md" in prompt
-    assert "Monitor" in prompt and "agent-session inbox --follow" in prompt
+    assert str(BIN.parent / "agent_panel" / "assets" / "controller-practice.md") in prompt
+    assert "Monitor" in prompt and "agent-session inbox --follow" in prompt and "--peek" in prompt
     assert prompt.rstrip().endswith("whenever two agents' reports\nconflict.")
 
     panel = world.fakes.wait_recorded("agent-panel", 1)
@@ -388,6 +478,7 @@ def test_controller_rules_appended(world):
     prompt = claude_run(world)["argv"][-1]
     rule, advisor = prompt.index("PROJECT RULE: never merge on Fridays."), prompt.index("Call the advisor")
     assert rule < advisor
+    assert "inbox --wait" not in prompt and "bin/agent-session" not in prompt and "trunk" in prompt
     assert prompt.endswith("\n\nand also check the CI")
 
 
@@ -513,7 +604,10 @@ def test_rexclaude_in_repo_runs_controller(world):
 
 def test_rexclaude_prompt_words_extend_controller_prompt(world):
     world.rexclaude("focus", "on", "the API")
-    assert claude_run(world)["argv"][-1].endswith("\n\nfocus on the API")
+    prompt = claude_run(world)["argv"][-1]
+    assert prompt.endswith("\n\nfocus on the API")
+    assert "agent-session inbox --follow" in prompt and "inbox --wait" not in prompt
+    assert prompt.index("focus on the API") > prompt.index("Call the advisor")
 
 
 def test_rexclaude_solo_session(world):
@@ -606,6 +700,30 @@ def test_rexclaude_opt_in_refuses_unusable_script(world):
     assert world.server.sessions() == []
 
 
+def test_rexclaude_solo_passes_claude_config_dir_through(world):
+    r = with_env(world, {"CLAUDE_CONFIG_DIR": "/cfg/acct"}, REXCLAUDE, "--solo")
+    assert r.returncode == 0, r.stderr
+    assert claude_run(world)["env"]["CLAUDE_CONFIG_DIR"] == "/cfg/acct"
+
+
+def test_rexclaude_works_through_a_symlink(world):
+    link = world.tmp / "linkbin" / "rexclaude"
+    link.parent.mkdir()
+    link.symlink_to(REXCLAUDE)
+    r = run([str(link), "--solo"], world.repo, world.env)
+    assert r.returncode == 0, r.stderr
+    assert world.sid_of("proj-solo")
+    assert claude_run(world)["argv"][0] == str(world.fakes.dir / "claude")
+
+
+def test_rexclaude_solo_ignores_opt_in(world):
+    _, out = _project_script(world)
+    git(world.repo, "config", "--local", "agent-session.useProjectScript", "true")
+    r = world.rexclaude("--solo")
+    assert r.returncode == 0, r.stderr
+    assert not out.exists() and world.sid_of("proj-solo")
+
+
 def test_rexclaude_bad_model_env_refused(world):
     bad = 'sonnet","x":"y'
     r = with_env(world, {"AGENT_SESSION_CONTROLLER_MODEL": bad}, REXCLAUDE, "--solo")
@@ -624,6 +742,8 @@ def test_rexclaude_bad_model_env_refused(world):
 @pytest.mark.xfail(strict=True, reason="bash bug: ROOT/root come from `awk '{print $2}'` on `git worktree list "
                    "--porcelain`, which truncates a repo path at its first space")
 def test_repo_path_with_space(world):
+    # NOTE: the steps after the first failing one (controller session, then `new`) have never run
+    # green against the bash; they are unverified until the Lua rewrite makes this test pass.
     repo = world.tmp / "my proj"
     run(["git", "init", "-q", "-b", "master", str(repo)], world.tmp)
     for k, v in (("user.name", "t"), ("user.email", "t@example.com")):
