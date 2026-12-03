@@ -14,7 +14,7 @@ Config and usage:
 - test_new_branches_from_detected_base_and_copies_files → test_copy_files_several_entries_and_subdirectory
   (several entries, subdirectory, exact "not found" warning), test_new_starts_from_origin_base_not_the_stale_local_one
   (HEAD == origin/trunk while local trunk lags), test_new_saves_rex_id_matching_live_session
-- test_config_is_never_executed → test_config_is_never_executed
+- test_config_is_never_executed → test_config_is_never_executed, test_config_with_command_substitution_in_prefix_is_refused_not_run
 - test_copy_files_rejects_escaping_paths → test_invalid_config_values_are_refused[COPY_FILES=…] (exact message, no worktree)
 - test_invalid_values_are_refused → test_invalid_config_values_are_refused (exact stderr per case, `controller` and `new`)
 - test_unknown_key_warns_but_runs → test_unknown_config_key_warns_but_runs (exact unknown-key and no-`=` warnings)
@@ -134,7 +134,7 @@ config (test_inbox_with_invalid_config_refuses).
 
 ## Stop hook (no rex)
 
-`bin/agent-stop-hook` is not part of the rewrite and never calls rex; these move to their own module in Task 10.
+`bin/agent-stop-hook` is not part of the rewrite and these never call rex. They must survive the deletion of `test_agent_session.py` (where they go is not settled here).
 
 - test_hook_writes_report_only_when_both_vars_set
 - test_hook_defers_to_a_project_that_wires_its_own_copy

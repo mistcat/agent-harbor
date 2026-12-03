@@ -373,13 +373,24 @@ def test_invalid_config_values_are_refused(world, line, message):
 
 
 def test_config_is_never_executed(world):
-    # Each line would run `touch` if the file were sourced or eval'd; every value is otherwise valid.
-    write_config(world, "config", "COPY_FILES=$(touch pwned1)\nPRACTICE_DOC=`touch pwned2`\n$(touch pwned3)\n"
-                                  "BOGUS=x; touch pwned4\ntouch pwned5\nPREFIX=zz-$(touch pwned6)\n")
-    world.session("new", "a1", "--prompt", "x")
-    world.session("controller")
-    for d in (world.repo, world.tmp, world.wt("a1")):
-        assert not list(Path(d).glob("pwned*")), d
+    # Each line would run `touch` if the file were sourced or eval'd; each value passes validation.
+    write_config(world, "config", "COPY_FILES=.env $(touch pwned1)\nPRACTICE_DOC=`touch pwned2`\n$(touch pwned3)\n"
+                                  "BOGUS=x; touch pwned4\ntouch pwned5\n")
+    r = world.session("new", "a1", "--prompt", "x")
+    assert r.returncode == 0, r.stderr
+    assert (world.wt("a1") / ".env").exists()  # the copy loop ran over the parsed entries
+    r = world.session("controller")
+    assert r.returncode == 0, r.stderr
+    assert "Read `touch pwned2` and follow it" in claude_run(world, 2)["argv"][-1]  # kept as text
+    assert not list(world.tmp.rglob("pwned*"))
+
+
+def test_config_with_command_substitution_in_prefix_is_refused_not_run(world):
+    write_config(world, "config", "PREFIX=zz-$(touch pwned)\n")
+    for cmd in (("new", "a1"), ("controller",)):
+        r = world.session(*cmd)
+        assert (r.returncode, r.stdout) == (1, ""), cmd
+    assert world.server.sessions() == []
     assert not list(world.tmp.rglob("pwned*"))
 
 
@@ -1290,14 +1301,11 @@ GOLDEN = Path(__file__).resolve().parent / "golden"
 
 
 def assert_golden(name, text, subs):
-    """Compare `text` with tests/golden/<name> after replacing each path in `subs` (longest first) by
-    its {PLACEHOLDER}. UPDATE_GOLDEN=1 rewrites the file instead (only while bash is the reference)."""
+    """Compare `text` with tests/golden/<name> (captured from the bash) after replacing each path in
+    `subs` (longest first) by its {PLACEHOLDER}. The file holds the exact text, with no added newline."""
     for path, placeholder in sorted(subs.items(), key=lambda kv: -len(kv[0])):
         text = text.replace(path, placeholder)
-    f = GOLDEN / name
-    if os.environ.get("UPDATE_GOLDEN") == "1":
-        f.write_text(text)
-    assert text == f.read_text()
+    assert text == (GOLDEN / name).read_text()
 
 
 def test_golden_agent_prompt(world):

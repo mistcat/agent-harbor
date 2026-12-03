@@ -56,13 +56,18 @@ def real_server_sessions():
     return _items(_json(p), "sessions")
 
 
+# Label prefixes the outcome tests' sessions use (repo dirs proj, plain, "my proj"; config PREFIXes zz-, qq-).
+TEST_LABEL_PREFIXES = ("proj-", "zz-", "qq-", "plain-", "my proj-")
+
+
 def leaked_sessions(before, after, labels):
-    """Sessions in `after` (the real server's, at teardown) that were not in `before` (at startup)
-    and carry a label some test used on the private server: a test that reached the real server."""
+    """Sessions in `after` (the real server's, at teardown) that were not in `before` (at startup) and
+    look like a test's: a label with a test prefix, or one some test used on the private server."""
     if before is None or after is None:
         return []
     old = {s.get("session_id") for s in before}
-    return [s for s in after if s.get("session_id") not in old and s.get("label") in labels]
+    return [s for s in after if s.get("session_id") not in old
+            and (s.get("label") in labels or str(s.get("label", "")).startswith(TEST_LABEL_PREFIXES))]
 
 
 class RexServer:

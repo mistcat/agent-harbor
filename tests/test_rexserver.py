@@ -33,6 +33,9 @@ def test_tripwire_flags_only_new_real_sessions_with_test_labels():
     before = [{"session_id": "s1", "label": "proj-a1"}]
     after = before + [{"session_id": "s2", "label": "proj-a1"}, {"session_id": "s3", "label": "mine"}]
     assert leaked_sessions(before, after, {"proj-a1"}) == [{"session_id": "s2", "label": "proj-a1"}]
+    # a test prefix counts even if the label never appeared on the private server
+    bypass = [{"session_id": "s4", "label": "proj-controller"}, {"session_id": "s5", "label": "zz-a1"}]
+    assert leaked_sessions(before, before + bypass, set()) == bypass
     assert leaked_sessions(before, before, {"proj-a1"}) == []  # already there before the run
     assert leaked_sessions(None, after, {"proj-a1"}) == []  # real server not running at start
     assert leaked_sessions(before, None, {"proj-a1"}) == []
