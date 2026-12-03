@@ -6,7 +6,7 @@
 
 **Architecture:** Phase 1 adds a pytest fixture that runs a private Rex server and outcome tests against the current shell scripts. Phase 2 replaces the bash bodies with Lua modules shipped as package data, launched by thin bash launchers that keep the same commands. Phase 3 reads Claude's OSC 7501 program status from Rex in agent-panel and `inbox --follow`, and makes agent identity survive a Rex restore.
 
-**Tech Stack:** Rex 0.1.0-preview.25 (`rex do` Lua 5.4 API), bash, Python 3.11 + Textual, pytest.
+**Tech Stack:** Rex 0.1.0-preview.25 (`rex do` Lua 5.4 API), bash, Python 3.11 + Textual, pytest, luaunit (vendored) for pure Lua modules.
 
 **Spec:** `ai-ops/specs/2026-12-03-rex-native-rewrite-design.md` (read it first; its "Verified facts" and "Decisions from the builder check" sections are binding).
 
@@ -148,6 +148,7 @@ This spike is the one thing that can sink phase 2. Run it as early as practical 
 - [ ] **Step 1:** Point the outcome tests at the new launcher (no test edits needed: same path `bin/agent-session`). Run `.venv/bin/pytest tests/test_outcomes.py tests/test_agent_session.py -k "config or usage or invalid or unknown" -v` → FAIL after the launcher swap until Lua lands.
 - [ ] **Step 2:** Implement launcher + `util`, `config`, `rexids`, and in `agent-session.lua` dispatch with not-yet-ported subcommands still delegating to a copy of the old bash body at `bin/agent-session-legacy` (deleted in Task 10), so the suite stays runnable mid-port.
 - [ ] **Step 3:** Add `test_errors_are_one_line_no_traceback` (Review Focus 2) and `test_lua_files_are_package_data` (build a wheel with `.venv/bin/python -m pip wheel . -w <tmp> --no-deps`, assert `agent_panel/lua/agent-session.lua` is inside).
+- [ ] **Step 3b: Lua unit tests (Nate, 2026-12-03).** Vendor luaunit as one file at `tests/lua/luaunit.lua` (record its version and upstream URL in a header comment; MIT licence kept). Add `tests/lua/test_config.lua` covering `config.load`'s parsing and every validation message (same cases as `bin/agent-session:96-126`: blank/comment lines, no `=`, quotes, unknown key warning, PREFIX/COPY_FILES/PRACTICE_DOC/model/PANEL validation), run by plain `lua` 5.4 (`/opt/homebrew/bin/lua`, or `lua` on PATH) with a stub `rex` table for anything a module touches. Pure modules only: `util` helpers that don't call `rex`, `config`, and later `prompts` (Task 7 adds `tests/lua/test_prompts.lua`). A pytest test `tests/test_lua_units.py::test_lua_unit_suites` runs each `tests/lua/test_*.lua` and fails on a non-zero exit; it skips if no `lua` 5.4 is found. Keep Rex-calling code out of these modules' pure functions so they stay testable.
 - [ ] **Step 4: Run** `.venv/bin/pytest -q` → green.
 - [ ] **Step 5: Commit** with pathspec.
 
