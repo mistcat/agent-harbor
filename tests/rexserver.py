@@ -8,6 +8,7 @@ import json
 import os
 import shutil
 import signal
+import sys
 import subprocess
 import tempfile
 import time
@@ -131,12 +132,13 @@ def rex_server():
         log.close()
 
 
-FAKE_BODY = '''#!/usr/bin/env python3
+FAKE_BODY = '''#!{python}
 import json, os, sys
 env = {{k: os.environ[k] for k in {keys!r} if k in os.environ}}
 with open({log!r}, "a") as f:
     f.write(json.dumps({{"argv": sys.argv, "env": env, "cwd": os.getcwd()}}) + "\\n")
-os.execvp("sleep", ["sleep", "600"])
+print("FAKE-AGENT-MARKER {name}", flush=True)
+os.execv("/bin/sleep", ["sleep", "600"])
 '''
 
 
@@ -165,7 +167,7 @@ def fakes(tmp_path):
     d.mkdir()
     for name in ("claude", "agent-panel"):
         script = d / name
-        script.write_text(FAKE_BODY.format(keys=_RECORD_ENV, log=str(d / f"{name}.log")))
+        script.write_text(FAKE_BODY.format(python=sys.executable, keys=_RECORD_ENV, name=name, log=str(d / f"{name}.log")))
         script.chmod(0o755)
     return Fakes(d)
 

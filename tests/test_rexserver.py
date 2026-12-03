@@ -22,6 +22,7 @@ def test_fake_claude_records_argv_and_env(rex_server, fakes):
                        "CLAUDE_CONFIG_DIR=/tmp/cfg", str(fake), "--flag", "value")
     assert r.returncode == 0, r.stderr
     rec = fakes.wait_recorded("claude", 1)
+    assert rec, "fake claude never ran"
     assert rec[0]["argv"][1:] == ["--flag", "value"]
     assert rec[0]["env"]["AGENT_SESSION_NAME"] == marker
     assert rec[0]["env"]["CLAUDE_CONFIG_DIR"] == "/tmp/cfg"
