@@ -109,6 +109,16 @@ function TestUtil:test_files()
   H.rmtree(dir)
 end
 
+function TestUtil:test_tmp_names_never_repeat()
+  local seen = {}
+  for _ = 1, 1000 do
+    local n = util.tmp_name("/x/f")
+    lu.assertNil(seen[n])
+    lu.assertStrMatches(n, "/x/f%.tmp%..+")
+    seen[n] = true
+  end
+end
+
 TestRexIds = {}
 
 function TestRexIds:test_parse_env_id()

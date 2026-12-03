@@ -163,7 +163,7 @@ local root, parent
 function TestLoad:setUp()
   parent = H.tmpdir()
   root = parent .. "/proj"
-  os.execute("mkdir -p '" .. root .. "/.agent-session'")
+  H.mkdir(root .. "/.agent-session")
   H.reset({ HOME = "/home/u" })
   H.exec_handler = function(argv)
     if argv[1] == "git" and argv[4] == "symbolic-ref" then
@@ -222,7 +222,7 @@ function TestLoad:test_config_values_and_derived_names()
 end
 
 function TestLoad:test_project_practice_doc_beats_the_shipped_one_and_config_beats_both()
-  os.execute("mkdir -p '" .. root .. "/ai-ops/local-config'")
+  H.mkdir(root .. "/ai-ops/local-config")
   H.write(root .. "/ai-ops/local-config/agent-sessions.md", "mine\n")
   lu.assertEquals(load().practice_doc, "ai-ops/local-config/agent-sessions.md")
   H.write(root .. "/.agent-session/config", "PRACTICE_DOC=other.md\n")

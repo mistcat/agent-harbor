@@ -1,8 +1,10 @@
-"""Run the Lua unit suites (tests/lua/test_*.lua, luaunit) with a plain `lua` 5.4 or later.
+"""Run the Lua unit suites (tests/lua/test_*.lua, luaunit) twice: with a plain host `lua` 5.4 or
+later, and inside `rex do` on the private test server, which is the Lua 5.1 the modules really run on.
 
-They cover the pure Lua modules (config parsing, util helpers) without a Rex server. Rex itself
-runs Lua 5.1, so the modules stick to 5.1 syntax; the suites only need a `lua` to run them.
+They cover the pure Lua modules (config parsing, util helpers); in both runs `rex` is the suites'
+stub, so no Rex API is called.
 """
+import os
 import re
 import shutil
 import subprocess
@@ -36,6 +38,14 @@ def test_lua_unit_suites():
     for suite in SUITES:
         r = subprocess.run([lua, str(suite)], cwd=ROOT, capture_output=True, text=True, timeout=60)
         assert r.returncode == 0, f"{suite.name} failed:\n{r.stdout}\n{r.stderr}"
+
+
+def test_lua_unit_suites_under_rex(rex_server):
+    assert SUITES, "no tests/lua/test_*.lua suites"
+    for suite in SUITES:
+        r = rex_server.rex("do", os.path.realpath(suite), timeout=60)
+        assert r.returncode == 0, f"{suite.name} failed under rex do:\n{r.stdout}\n{r.stderr}"
+        assert "OK" in r.stdout, r.stdout
 
 
 def test_lua_files_are_package_data(tmp_path):

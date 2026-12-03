@@ -121,9 +121,20 @@ function M.is_file(path)
   return data ~= nil or err == nil
 end
 
+local tmp_count = 0
+
+-- A temp name beside path that no other write (in this process or another) picks: a per-process
+-- counter, the time and CPU clock, and a fresh table's address (unique while it lives), with no
+-- reliance on how math.random is seeded.
+function M.tmp_name(path)
+  tmp_count = tmp_count + 1
+  local addr = tostring({}):match("0x(%x+)") or tostring({}):gsub("%W", "")
+  return string.format("%s.tmp.%d.%d.%d.%s", path, os.time(), math.floor(os.clock() * 1000000), tmp_count, addr)
+end
+
 -- Write text to path through a temp file and a rename. Returns true, or nil and an error.
 function M.write_atomic(path, text)
-  local tmp = string.format("%s.tmp.%d.%d", path, os.time(), math.random(1, 1000000000))
+  local tmp = M.tmp_name(path)
   local f, err = io.open(tmp, "wb")
   if not f then return nil, err end
   local ok, werr = f:write(text)

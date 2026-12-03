@@ -1,12 +1,32 @@
--- Shared setup for the Lua unit tests, run by plain `lua` (5.4 or later), not `rex do`:
---   lua tests/lua/test_<x>.lua
--- Puts agent_panel/lua on package.path, installs a stub `rex` global (no server), and gives helpers
--- for catching util.die and capturing warnings. Only modules whose code paths here don't need a real
--- Rex are tested this way.
+-- Shared setup for the Lua unit tests, run both by plain `lua` (5.4 or later) and inside `rex do`
+-- (Rex's Lua 5.1):
+--   lua tests/lua/test_<x>.lua        rex do /abs/path/tests/lua/test_<x>.lua
+-- Puts agent_panel/lua on package.path, installs a stub `rex` global (no server calls), and gives
+-- helpers for catching util.die and capturing warnings. Only modules whose code paths here don't
+-- need a real Rex are tested this way.
 local here = debug.getinfo(1, "S").source:gsub("^@", ""):match("^(.*)/[^/]*$") or "."
 package.path = here .. "/../../agent_panel/lua/?.lua;" .. here .. "/?.lua;" .. package.path
 
 local H = {}
+
+-- Under `rex do`, the real API (kept for shelling out: os.execute raises there).
+local real_rex = rex
+
+-- Rex's os.date refuses a nil format (Lua's default is "%c"); luaunit passes one.
+local os_date = os.date
+os.date = function(fmt, t)
+  if t == nil then return os_date(fmt or "%c") end
+  return os_date(fmt or "%c", t)
+end
+
+local function sh(cmd)
+  if real_rex and real_rex.exec then
+    local r = real_rex.exec({ "/bin/sh", "-c", cmd })
+    assert(r and r.ok, cmd)
+  else
+    assert(os.execute(cmd))
+  end
+end
 
 -- Every rex.exec call, and the canned answer for it: tests set H.exec_handler(argv, opts) -> result.
 H.exec_calls = {}
@@ -55,10 +75,12 @@ function H.stderr_of(fn)
 end
 
 -- A new empty directory (plain Lua can't make one, so this shells out).
+function H.mkdir(path) sh("mkdir -p '" .. path .. "'") end
+
 function H.tmpdir()
   local p = os.tmpname()
   os.remove(p)
-  assert(os.execute("mkdir -p '" .. p .. "'"))
+  sh("mkdir -p '" .. p .. "'")
   return p
 end
 
@@ -69,7 +91,7 @@ function H.write(path, text)
 end
 
 function H.rmtree(path)
-  if path:match("^/") and #path > 5 then os.execute("rm -rf '" .. path .. "'") end
+  if path:match("^/") and #path > 5 then sh("rm -rf '" .. path .. "'") end
 end
 
 return H
