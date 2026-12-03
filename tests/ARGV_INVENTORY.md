@@ -155,6 +155,16 @@ config (test_inbox_with_invalid_config_refuses).
 Induced, so not manual: a failure after the session is created (`test_failure_after_session_creation_rolls_back`:
 a read-only `.env` is copied read-only, so saving the Rex ID fails after `rex new`).
 
+## Trigger assumptions for the rewrite
+
+Some outcome tests induce their condition through today's mechanics; the rewrite must keep these:
+
+- test_failure_after_session_creation_rolls_back makes the repo `.env` mode 0444 and relies on the copied `.env`
+  keeping that mode and on the Rex ID being appended to it in place (not written via a new file and rename). The
+  rewrite must preserve the copied file's mode and append in place, as the bash does today.
+- test_new_layout_and_tests_tab and test_controller_layout_and_shell_tab set `$SHELL` to a recording fake: the
+  Tests/Shell tabs must exec the caller's `$SHELL` explicitly (bin/agent-session:287, :546), not Rex's default shell.
+
 ## Outcome tests with no fake-rex ancestor (new coverage)
 
 test_failed_setup_rolls_back, test_branch_conflict_fails_without_leftovers, test_done_*, test_ls_shows_open_and_closed,

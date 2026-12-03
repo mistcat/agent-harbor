@@ -389,7 +389,8 @@ def test_config_with_command_substitution_in_prefix_is_refused_not_run(world):
     write_config(world, "config", "PREFIX=zz-$(touch pwned)\n")
     for cmd in (("new", "a1"), ("controller",)):
         r = world.session(*cmd)
-        assert (r.returncode, r.stdout) == (1, ""), cmd
+        assert (r.returncode, r.stdout, r.stderr) == (
+            1, "", "agent-session: config: PREFIX must match ^[a-z0-9][a-z0-9-]{0,20}$: 'zz-$(touch pwned)'\n"), cmd
     assert world.server.sessions() == []
     assert not list(world.tmp.rglob("pwned*"))
 
