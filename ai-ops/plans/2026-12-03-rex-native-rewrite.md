@@ -229,6 +229,8 @@ This spike is the one thing that can sink phase 2. Run it as early as practical 
 
 ## OPEN QUESTIONS (verify before relying on them)
 
+- Partly answered 2026-12-03 by the live API schema in `ai-ops/local-library/rex-api/` (see its README): `session.create` takes `label` + `initial_windows[{window_label, layout}]` in one call; layouts are all-or-nothing; terminal block `options` are not in the schema.
+
 - Lua: session rename method; creating a labeled session with its first window from Lua; `require` path resolution; signal and closed-stdout behaviour of `rex do` (Task 5).
 - Whether Program Resume can be exercised against the private server with a fake program (Task 11).
 - Whether `kind=permission` is what Claude sends for a permission prompt (seen live only `kind=question`; Task 12/13 tests use synthetic OSC so they don't depend on it).
