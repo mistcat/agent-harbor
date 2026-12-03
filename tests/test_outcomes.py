@@ -435,7 +435,29 @@ def test_usage_outside_a_repo(world):
         assert (r.returncode, r.stdout, r.stderr) == (1, "", "agent-session: not inside a git repository\n"), sub
 
 
-REXCLAUDE_HELP = """Start Claude in a Rex session, with the agent-panel beside it.
+def test_errors_are_one_line_no_traceback(world):
+    # No Rex server to talk to (and autostart off): one `agent-session:` line, never Rex's own
+    # wording or a Lua trace, and nothing done.
+    dead = world.tmp / "deadrex"
+    dead.mkdir()
+    (dead / "rex").write_text(f'#!/bin/sh\nexec "{world.server.real}" -S /tmp/rx.no-such-server/s --autostart=false "$@"\n')
+    (dead / "rex").chmod(0o755)
+    env = {**world.env, "PATH": world.env["PATH"].replace(str(world.server.bin), str(dead))}
+    for args in ((), ("ls",), ("inbox",), ("inbox", "--follow"), ("new", "a1"), ("controller",), ("panel",)):
+        r = run([str(SESSION), *args], world.repo, env)
+        assert r.returncode != 0 and r.stdout == "", args
+        assert r.stderr.startswith("agent-session: ") and r.stderr.count("\n") == 1, (args, r.stderr)
+        assert "no Rex server is running" in r.stderr, (args, r.stderr)
+        assert not re.search(r"traceback|Error:|\.lua:\d", r.stderr, re.I), (args, r.stderr)
+    assert not world.worktrees.exists() and world.fakes.recorded("claude") == []
+
+    # No rex at all.
+    env = {**world.env, "PATH": world.env["PATH"].replace(str(world.server.bin) + ":", "")}
+    r = run([str(SESSION), "ls"], world.repo, env)
+    assert (r.returncode, r.stdout, r.stderr) == (1, "", "agent-session: rex not found\n")
+
+
+REXCLAUDE_HELP ="""Start Claude in a Rex session, with the agent-panel beside it.
 
 rexclaude [prompt...]          in a git repo: open (or switch to) the agent-session controller
 rexclaude --solo [prompt...]   a normal working session "<dir>-solo" in the current directory

@@ -12,6 +12,8 @@ agent-panel = "agent_panel.cli:main"
 packages = ["agent_panel"]
 script-files = [
   "bin/agent-session",
+  "bin/agent-session-inbox",
+  "bin/agent-session-legacy",
   "bin/agent-session-lib.sh",
   "bin/agent-stop-hook",
   "bin/rexclaude",

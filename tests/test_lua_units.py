@@ -50,3 +50,5 @@ def test_lua_files_are_package_data(tmp_path):
         assert f"agent_panel/lua/{f.relative_to(lua).as_posix()}" in names
     assert "agent_panel/lua/agent-session.lua" in names
     assert "agent_panel/lua/agent_session/util.lua" in names
+    scripts = {n.split("/")[-1] for n in names if ".data/scripts/" in n}
+    assert {"agent-session", "agent-session-inbox", "agent-session-legacy", "agent-session-lib.sh"} <= scripts

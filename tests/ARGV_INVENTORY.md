@@ -2,12 +2,13 @@
 
 Every test in `tests/test_agent_session.py`, mapped to the outcome test(s) in `tests/test_outcomes.py`
 that assert the same behaviour against a private Rex server (or to the section that says why it needs
-none). `test_agent_session.py` is deleted in Task 10; nothing in it may be lost without a line here.
+none). Nothing in it may be lost without a line here.
 
 ## Tests that ran a command against the fake rex
 
 Any test whose command calls `rex` (canned ids `sess-1`/`agent-b`, `FAKE_SESSIONS`, `split_call`,
-`calls()`/`rex_call`/`agent_args`), or that dies in the same command before reaching it.
+`calls()`/`rex_call`/`agent_args`), or that dies in the same command before reaching it. Deleted from
+`tests/test_agent_session.py` in Task 6, with the fake rex, when `bin/agent-session` became the `rex do` launcher.
 
 Config and usage:
 
@@ -99,10 +100,10 @@ Absolute-path launches and missing tools:
 - test_rexclaude_solo_claude_is_launched_by_absolute_path → test_claude_is_launched_by_absolute_path
 - test_missing_claude_dies_before_opening_anything → test_missing_claude_dies_before_opening_anything
 
-## Inbox (moves to the private-server world in Task 6)
+## Inbox (on the private-server world since Task 6)
 
-These never call rex: they run `agent-session inbox` against a temp inbox. They stay as they are until Task 6
-moves them onto the private-server `world`. Outcome tests already cover which inbox is read
+These run `agent-session inbox` against a temp inbox. Since Task 6 the launcher loads the config through
+`rex do`, so they use the outcome tests' private-server `world` (bodies unchanged). Outcome tests already cover which inbox is read
 (test_inbox_uses_the_config_prefix), the outside-a-repo error (test_inbox_outside_a_repo) and a bad
 config (test_inbox_with_invalid_config_refuses).
 

@@ -1,0 +1,160 @@
+#!/usr/bin/env bash
+# `agent-session inbox`, kept in bash: a `rex do` script stops dead on SIGINT/SIGTERM, so it could
+# lose a report it had claimed but not yet printed (ai-ops/local-config/rex-lua-notes.md). Run only by
+# bin/agent-session, which loads the project config in Lua (same config errors as every subcommand)
+# and execs this with the resolved inbox path:
+#
+#   agent-session-inbox <inbox> [--wait [--timeout <seconds>] | --follow [--interval <seconds>] | --peek | --count]
+#
+# Unread reports are the files in the inbox, oldest first; reading one moves it to inbox/read/.
+set -euo pipefail
+
+die() { echo "agent-session: $*" >&2; exit 1; }
+
+usage() {
+  cat <<'USAGE'
+agent-session new <name> [--branch <existing-branch>] [--prompt <text> | --prompt-file <path>]
+agent-session done <name> [--force]
+agent-session ls
+agent-session peek <name> [lines]
+agent-session inbox [--wait [--timeout <seconds>] | --follow [--interval <seconds>] | --peek | --count]
+agent-session controller [extra prompt...]
+agent-session panel [name]
+USAGE
+  exit 1
+}
+
+[[ $# -ge 1 && -n "$1" ]] || die "agent-session-inbox needs the inbox path (run agent-session inbox)"
+INBOX="$1"
+shift
+
+inbox_entries() { # unread reports, oldest first (by the <epoch> suffix the hook writes)
+  local f
+  for f in "$INBOX"/*; do
+    if [[ -f "$f" ]]; then echo "${f##*-} $f"; fi
+  done | sort -n | cut -d' ' -f2-
+}
+
+WARNED=$'\n' # reports already warned about, one per line, so a stuck one warns only once
+PRINTED=0    # reports the last print_inbox actually printed
+
+print_reports() { # print_reports <entries>: claim each report by moving it to read/, then print it
+  local f name dest n body
+  PRINTED=0
+  mkdir -p "$INBOX/read"
+  while IFS= read -r f; do
+    name="$(basename "$f")"
+    if [[ ! -r "$f" ]]; then # gone (another reader got it) or unreadable: leave it, skip it
+      if [[ -e "$f" && "$WARNED" != *$'\n'"$f"$'\n'* ]]; then
+        echo "agent-session: can't read $f; leaving it in the inbox" >&2
+        WARNED+="$f"$'\n'
+      fi
+      continue
+    fi
+    # Never overwrite an archived report (the same agent can stop twice in one second).
+    dest="$INBOX/read/$name"; n=1
+    while [[ -e "$dest" ]]; do dest="$INBOX/read/$name.$n"; n=$((n + 1)); done
+    # The move is the claim: if another reader moved it first, it prints there, not here.
+    mv "$f" "$dest" 2>/dev/null || continue
+    if ! body="$(cat "$dest" && echo .)"; then
+      echo "agent-session: can't read $dest" >&2
+      continue
+    fi
+    # cmd_inbox ignores SIGPIPE, so a write to a reader that has already gone fails here instead
+    # of killing us with the report archived: put that report back unread and stop. This can't
+    # save reports the pipe buffer already accepted before the reader went (`inbox | head`
+    # archives everything it wrote); only a reader that stays alive sees every report.
+    if ! printf '== %s\n%s\n' "$name" "${body%.}" 2>/dev/null; then
+      mv "$dest" "$f" 2>/dev/null || true
+      echo "agent-session: output closed; left $name in the inbox" >&2
+      exit 1
+    fi
+    PRINTED=$((PRINTED + 1))
+  done <<<"$1"
+}
+
+print_inbox() { # print every unread report it can; PRINTED says how many it did
+  local entries
+  PRINTED=0
+  entries="$(inbox_entries)"
+  if [[ -n "$entries" ]]; then print_reports "$entries"; fi # not `||`: that would switch off set -e in it
+}
+
+follow_inbox() { # follow_inbox <interval>: print reports as they land until SIGINT/SIGTERM
+  local interval="$1" stop=0 sleeper=""
+  # The trap only sets a flag (and cuts the sleep short), so a report being printed is
+  # always finished before we exit. print_reports claims each report before printing it,
+  # so one running alongside a plain `inbox` never prints a report twice.
+  trap 'stop=1; [[ -z "$sleeper" ]] || kill "$sleeper" 2>/dev/null || true' INT TERM
+  while [[ "$stop" == 0 ]]; do
+    print_inbox
+    [[ "$stop" == 0 ]] || break
+    sleep "$interval" &
+    sleeper=$!
+    [[ "$stop" == 0 ]] || kill "$sleeper" 2>/dev/null || true # a signal that beat $! being set
+    wait "$sleeper" 2>/dev/null || true
+    sleeper=""
+  done
+}
+
+peek_inbox() { # print every readable unread report without claiming it
+  local entries f n=0 body
+  entries="$(inbox_entries)"
+  if [[ -n "$entries" ]]; then
+    while IFS= read -r f; do
+      body="$(cat "$f" 2>/dev/null && echo .)" || continue
+      printf '== %s\n%s\n' "$(basename "$f")" "${body%.}"
+      n=$((n + 1))
+    done <<<"$entries"
+  fi
+  if ((n == 0)); then echo "no new agent reports"; fi
+}
+
+cmd_inbox() {
+  local wait=0 follow=0 timeout="" interval="" waited=0 only="" options=0
+  while [[ $# -gt 0 ]]; do
+    options=$((options + 1))
+    case "$1" in
+      --wait) wait=1; shift ;;
+      --follow) follow=1; shift ;;
+      --peek|--count) only="${only:-$1}"; shift ;;
+      --timeout) [[ "${2:-}" =~ ^[0-9]+$ ]] || die "--timeout needs a number of seconds"; timeout="$2"; shift 2 ;;
+      --interval)
+        [[ "${2:-}" =~ ^[0-9]*\.?[0-9]+$ && ! "$2" =~ ^[0.]+$ ]] || die "--interval needs a number of seconds above 0"
+        interval="$2"; shift 2 ;;
+      *) usage ;;
+    esac
+  done
+  if [[ -n "$only" ]]; then
+    ((options == 1)) || die "$only doesn't go with other inbox options"
+    if [[ "$only" == --count ]]; then inbox_entries | grep -c . || true; else peek_inbox; fi
+    return
+  fi
+  [[ "$follow$wait" != 11 ]] || die "--follow and --wait can't be used together: --follow keeps printing reports, --wait prints one batch and exits"
+  [[ -z "$interval" || "$follow" == 1 ]] || die "--interval only goes with --follow"
+  [[ -z "$timeout" || "$follow" == 0 ]] || die "--timeout doesn't go with --follow, which runs until stopped"
+  timeout="${timeout:-3600}"
+  trap '' PIPE # see print_reports
+  if [[ "$follow" == 1 ]]; then
+    follow_inbox "${interval:-2}"
+    return
+  fi
+  # Decide by what was printed, not what was listed: a report can be unreadable, or another
+  # reader can claim it first.
+  if [[ "$wait" == 1 ]]; then
+    while true; do # not `while print_inbox`: a while condition switches off set -e in it
+      print_inbox
+      if ((PRINTED > 0)); then return; fi
+      if ((waited >= timeout)); then
+        echo "agent-session: no agent reports after ${timeout}s" >&2
+        exit 2
+      fi
+      sleep 3
+      waited=$((waited + 3))
+    done
+  fi
+  print_inbox
+  if ((PRINTED == 0)); then echo "no new agent reports"; fi
+}
+
+cmd_inbox "$@"
