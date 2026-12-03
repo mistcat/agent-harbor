@@ -298,6 +298,11 @@ def test_renamed_agent_found_by_saved_id(world):
 
     line = _ls_line(world, "a1")
     assert re.fullmatch(r"a1\s+agent/a1\s+rex open", line), line
+    r = world.session("peek", "a1")
+    assert r.returncode == 0, r.stderr
+    r = world.session("panel", "a1")
+    assert (r.returncode, r.stdout) == (0, "Panel opened beside the Agent tab of 'proj-a1'.\n"), r.stderr
+    assert window_blocks(world, sid)["Agent"].count("Agents") == 2
     r = world.session("done", "a1")
     assert r.returncode == 0, r.stderr
     assert not [s for s in world.server.sessions() if s["session_id"] == sid]
@@ -595,6 +600,9 @@ def test_controller_found_by_saved_id_after_rename(world):
     r = controller(world)
     assert f"Controller already open in Rex session {sid}; switched to it." in r.stdout
     assert len(world.server.sessions()) == 1
+    r = world.session("panel")
+    assert (r.returncode, r.stdout) == (0, "Panel opened beside the Agent tab of 'proj-controller'.\n"), r.stderr
+    assert window_blocks(world, sid)["Agent"].count("Agents") == 2
 
 
 def test_panel_command_beside_controller_and_named_agent(world):
@@ -685,6 +693,25 @@ def test_missing_agent_panel_never_fails(world):
     assert r.returncode == 0, r.stderr
     assert "rexclaude: agent-panel not on PATH, skipping the panel\n" in r.stderr
     assert re.search(r"Solo session ready in Rex session session:[0-9a-f-]+\.", r.stdout)
+
+
+def test_new_panel_off_by_config_and_env(world):
+    write_config(world, "config", "PANEL=0\n")
+    new(world, "a1")  # off by the config
+    (world.repo / ".agent-session" / "config").unlink()
+    r = with_env(world, {"AGENT_SESSION_PANEL": "0"}, SESSION, "new", "b2")  # off by the env
+    assert r.returncode == 0, r.stderr
+    for name in ("a1", "b2"):
+        assert len(window_blocks(world, world.sid_of(f"proj-{name}"))["Agent"]) == 1, name
+    assert no_panel_ran(world)
+
+
+def test_new_without_agent_panel(world):
+    r = run([str(SESSION), "new", "a1"], world.repo, _env_without_panel(world))
+    assert r.returncode == 0, r.stderr
+    assert r.stderr == "agent-session: agent-panel not on PATH, skipping the panel\n"
+    assert len(window_blocks(world, world.sid_of("proj-a1"))["Agent"]) == 1
+    assert world.fakes.recorded("agent-panel") == []
 
 
 def test_rexclaude_in_repo_runs_controller(world):
@@ -832,6 +859,9 @@ def test_rexclaude_bad_model_env_refused(world):
     r = with_env(world, {"AGENT_SESSION_CONTROLLER_MODEL": bad}, REXCLAUDE)
     assert r.returncode == 1
     assert r.stderr == f"agent-session: AGENT_SESSION_CONTROLLER_MODEL may only use a-z 0-9 . [ ] -: '{bad}'\n"
+    r = with_env(world, {"AGENT_SESSION_ADVISOR_MODEL": "a b"}, REXCLAUDE)
+    assert r.returncode == 1
+    assert r.stderr == "agent-session: AGENT_SESSION_ADVISOR_MODEL may only use a-z 0-9 . [ ] -: 'a b'\n"
     assert world.server.sessions() == []
     assert world.fakes.recorded("claude") == []
 
