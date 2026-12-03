@@ -1,9 +1,10 @@
-"""Outcome tests for bin/agent-session (new, done, ls, peek) against a real private Rex server.
+"""Outcome tests for bin/agent-session and bin/rexclaude against a real private Rex server.
 
 They assert outcomes only (Rex state, git state, files, stdout/stderr, exit codes), never the rex
 command lines the script sent, so they must pass unchanged against any implementation. The
 `world` fixture is shared with the other outcome-test modules.
 """
+import json
 import os
 import re
 import shutil
@@ -1319,3 +1320,93 @@ def test_peek_default_line_count_and_unwrapped_lines(world):
     r = world.session("peek", "a1")
     assert (r.returncode, r.stderr) == (0, "")
     assert r.stdout == "".join(f"line-{i}\n" for i in range(23, 61)) + "W" * 500 + "\nEND\n"
+
+
+# ---- inbox: which inbox, and when it can't run ------------------------------------------------
+
+def drop_report(inbox, name, text):
+    inbox.mkdir(parents=True, exist_ok=True)
+    (inbox / name).write_text(text)
+
+
+def test_inbox_uses_the_config_prefix(world):
+    write_config(world, "config", "PREFIX=zz-\n")
+    zz = world.state / "agent-session" / "zz" / "inbox"
+    drop_report(zz, "a1-100", "from zz\n")
+    drop_report(world.inbox, "b2-100", "from the default prefix\n")
+    r = world.session("inbox")
+    assert (r.returncode, r.stdout, r.stderr) == (0, "== a1-100\nfrom zz\n\n", "")
+    assert (zz / "read" / "a1-100").exists()
+    assert (world.inbox / "b2-100").exists()
+
+
+def test_inbox_outside_a_repo(world):
+    drop_report(world.inbox, "a1-100", "report\n")
+    plain = world.tmp / "plain"
+    plain.mkdir()
+    for args in (("inbox",), ("inbox", "--count"), ("inbox", "--peek")):
+        r = world.session(*args, cwd=plain)
+        assert (r.returncode, r.stdout, r.stderr) == (1, "", "agent-session: not inside a git repository\n")
+    assert (world.inbox / "a1-100").exists()
+
+
+def test_inbox_with_invalid_config_refuses(world):
+    write_config(world, "config", 'CONTROLLER_MODEL=a"b\n')
+    drop_report(world.inbox, "a1-100", "report\n")
+    for args in (("inbox",), ("inbox", "--count")):
+        r = world.session(*args)
+        assert (r.returncode, r.stdout, r.stderr) == (
+            1, "", "agent-session: config: CONTROLLER_MODEL may only use a-z 0-9 . [ ] -: 'a\"b'\n")
+    assert (world.inbox / "a1-100").exists() and not (world.inbox / "read").exists()
+
+
+# ---- run from inside a Rex pane (REX_BLOCK/REX_SERVER set): the caller's session is untouched ---
+
+def caller_pane(world):
+    """A session standing in for the terminal the command is typed in; returns (sid, env, shape)."""
+    r = world.server.rex("new", "caller", "--json", "--", "/bin/sh", "-c", "echo CALLER-SCREEN; exec sleep 600")
+    assert r.returncode == 0, r.stderr
+    out = json.loads(r.stdout)
+    sid, block = out["session_id"], out["initial_windows"][0]["block_ids"][0]
+    env = {**world.env, "REX_BLOCK": block, "REX_SERVER": world.server.sock}
+    return sid, env, window_blocks(world, sid)
+
+
+def test_in_pane_new_peek_and_panel(world):
+    caller, env, shape = caller_pane(world)
+    r = run([str(SESSION), "new", "a1"], world.repo, env)
+    assert r.returncode == 0, r.stderr
+    sid = world.sid_of("proj-a1")
+    assert sid and sid != caller
+    assert set(window_blocks(world, sid)) == {"Agent", "Tests"}
+    assert window_blocks(world, caller) == shape
+
+    deadline = time.monotonic() + 30
+    while "FAKE-AGENT-MARKER claude" not in _agent_screen(world, "proj-a1") and time.monotonic() < deadline:
+        time.sleep(0.2)
+    r = run([str(SESSION), "peek", "a1"], world.repo, env)
+    assert r.returncode == 0, r.stderr
+    assert "FAKE-AGENT-MARKER claude" in r.stdout and "CALLER-SCREEN" not in r.stdout
+
+    r = run([str(SESSION), "panel", "a1"], world.repo, env)
+    assert r.returncode == 0, r.stderr
+    assert window_blocks(world, sid)["Agent"].count("Agents") == 2
+    assert window_blocks(world, caller) == shape
+    assert len(world.server.sessions()) == 2
+
+
+def test_in_pane_controller_open_reopen_and_panel(world):
+    caller, env, shape = caller_pane(world)
+    r = run([str(SESSION), "controller"], world.repo, {**env, "AGENT_SESSION_PANEL": "0"})
+    assert r.returncode == 0, r.stderr
+    sid = controller_sid_from(r)
+    assert sid != caller and set(window_blocks(world, sid)) == {"Agent", "Shell"}
+    assert window_blocks(world, caller) == shape
+
+    r = run([str(SESSION), "controller"], world.repo, env)
+    assert (r.returncode, r.stdout) == (0, f"Controller already open in Rex session {sid}; switched to it.\n")
+    r = run([str(SESSION), "panel"], world.repo, env)
+    assert r.returncode == 0, r.stderr
+    assert window_blocks(world, sid)["Agent"].count("Agents") == 1
+    assert window_blocks(world, caller) == shape
+    assert len(world.server.sessions()) == 2
