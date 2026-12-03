@@ -451,10 +451,12 @@ def test_errors_are_one_line_no_traceback(world):
         assert not re.search(r"traceback|Error:|\.lua:\d", r.stderr, re.I), (args, r.stderr)
     assert not world.worktrees.exists() and world.fakes.recorded("claude") == []
 
-    # No rex at all.
+    # No rex at all. Only if none is left on that PATH (a real rex next to git or jq would be the
+    # user's own server).
     env = {**world.env, "PATH": world.env["PATH"].replace(str(world.server.bin) + ":", "")}
-    r = run([str(SESSION), "ls"], world.repo, env)
-    assert (r.returncode, r.stdout, r.stderr) == (1, "", "agent-session: rex not found\n")
+    if shutil.which("rex", path=env["PATH"]) is None:
+        r = run([str(SESSION), "ls"], world.repo, env)
+        assert (r.returncode, r.stdout, r.stderr) == (1, "", "agent-session: rex not found\n")
 
 
 REXCLAUDE_HELP ="""Start Claude in a Rex session, with the agent-panel beside it.
