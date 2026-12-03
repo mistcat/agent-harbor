@@ -1159,3 +1159,163 @@ def test_new_refuses_existing_session_label(world):
         1, "", "agent-session: a Rex session named 'proj-a1' already exists\n")
     assert [s["session_id"] for s in world.server.sessions()] == [other]
     assert not world.wt("a1").exists() and not git(world.repo, "branch", "--list", "agent/a1")
+
+
+# ---- layout: panel geometry, focus, active tab, the shell tab ---------------------------------
+
+def _rect_of(node, block_id):
+    if not isinstance(node, dict):
+        return None
+    if node.get("block_id") == block_id:
+        return node.get("rect")
+    split = node.get("split") or {}
+    return _rect_of(split.get("before"), block_id) or _rect_of(split.get("after"), block_id)
+
+
+def assert_agent_layout(world, sid, claude_block, panel_block):
+    """The Agent tab is active and focused on Claude, with the panel on its right 35%."""
+    view = world.server.view(sid)
+    agent = next(w for w in view["windows"] if w["label"] == "Agent")
+    assert view["active_window_id"] == agent["window_id"]
+    assert agent["focused_block_id"] == claude_block
+    rect = next((r for layer in agent["layers"] if (r := _rect_of(layer.get("layout"), panel_block))), None)
+    assert rect, agent
+    x, _, width, _ = rect
+    assert abs(x - 0.65) <= 0.02 and abs(width - 0.35) <= 0.02, rect
+
+
+def blocks_of(world, sid, window):
+    return [b["block_id"] for w in world.server.windows(sid) if w["label"] == window
+            for layer in w.get("layers", []) for b in layer.get("blocks", [])]
+
+
+def test_new_layout_and_tests_tab(world):
+    shell = str(world.fakes.dir / "shell")
+    r = with_env(world, {"SHELL": shell}, SESSION, "new", "a1")
+    assert r.returncode == 0, r.stderr
+    sid = world.sid_of("proj-a1")
+    claude = claude_run(world)["env"]["REX_BLOCK"]
+    panel = world.fakes.wait_recorded("agent-panel", 1)[0]["env"]["REX_BLOCK"]
+    assert_agent_layout(world, sid, claude, panel)
+    assert [real(c) for c in world.fakes.shell_cwds(1)] == [real(world.wt("a1"))]
+    time.sleep(1)  # the shell has exited; its tab stays open
+    assert len(blocks_of(world, sid, "Tests")) == 1
+
+
+def test_controller_layout_and_shell_tab(world):
+    shell = str(world.fakes.dir / "shell")
+    sid = controller_sid_from(controller(world, extra_env={"SHELL": shell}))
+    claude = claude_run(world)["env"]["REX_BLOCK"]
+    panel = world.fakes.wait_recorded("agent-panel", 1)[0]["env"]["REX_BLOCK"]
+    assert_agent_layout(world, sid, claude, panel)
+    assert [real(c) for c in world.fakes.shell_cwds(1)] == [real(world.repo)]
+    time.sleep(1)
+    assert len(blocks_of(world, sid, "Shell")) == 1
+
+
+def test_rexclaude_solo_layout(world):
+    assert world.rexclaude("--solo").returncode == 0
+    sid = world.sid_of("proj-solo")
+    claude = claude_run(world)["env"]["REX_BLOCK"]
+    panel = world.fakes.wait_recorded("agent-panel", 1)[0]["env"]["REX_BLOCK"]
+    assert_agent_layout(world, sid, claude, panel)
+
+
+def test_panel_command_layout(world):
+    sid = controller_sid_from(controller(world, extra_env={"AGENT_SESSION_PANEL": "0"}))
+    claude = claude_run(world)["env"]["REX_BLOCK"]
+    assert world.session("panel").returncode == 0
+    panel = world.fakes.wait_recorded("agent-panel", 1)[0]["env"]["REX_BLOCK"]
+    assert_agent_layout(world, sid, claude, panel)
+
+
+# ---- exact output: ls, the controller's branch warning, prompts (golden files) ----------------
+
+def test_ls_exact_lines(world):
+    r = world.session("ls")
+    assert (r.returncode, r.stdout, r.stderr) == (0, "", "")  # no worktrees dir yet
+    new(world, "b2")
+    new(world, "a1")
+    git(world.wt("b2"), "checkout", "-q", "-b", "agent/b2-renamed-to-a-much-longer-branch-name")
+    assert world.server.rex("kill", world.sid_of("proj-b2")).returncode == 0
+    r = world.session("ls")
+    assert (r.returncode, r.stderr) == (0, "")
+    assert r.stdout == (ls_line("a1", "agent/a1", "open") + "\n"
+                        + ls_line("b2", "agent/b2-renamed-to-a-much-longer-branch-name", "closed") + "\n")
+    assert world.session("done", "a1").returncode == 0
+    assert world.session("done", "b2", "--force").returncode == 0
+    r = world.session("ls")
+    assert (r.returncode, r.stdout, r.stderr) == (0, "", "")  # an empty worktrees dir
+
+
+def test_controller_warns_when_main_checkout_is_off_base(world):
+    git(world.repo, "checkout", "-q", "-b", "feat")
+    r = controller(world)
+    assert r.stderr == "warning: the main checkout is on 'feat', not trunk\n"
+    controller_sid_from(r)
+
+
+GOLDEN = Path(__file__).resolve().parent / "golden"
+
+
+def assert_golden(name, text, subs):
+    """Compare `text` with tests/golden/<name> after replacing each path in `subs` (longest first) by
+    its {PLACEHOLDER}. UPDATE_GOLDEN=1 rewrites the file instead (only while bash is the reference)."""
+    for path, placeholder in sorted(subs.items(), key=lambda kv: -len(kv[0])):
+        text = text.replace(path, placeholder)
+    f = GOLDEN / name
+    if os.environ.get("UPDATE_GOLDEN") == "1":
+        f.write_text(text)
+    assert text == f.read_text()
+
+
+def test_golden_agent_prompt(world):
+    new(world, "a1", "--prompt", "GOLDEN-TASK: do the thing.\nSecond line.")
+    subs = {str(world.wt("a1")): "{WORKTREE}", str(world.repo): "{ROOT}"}
+    assert_golden("agent-prompt.txt", claude_run(world)["argv"][-1], subs)
+
+
+def test_golden_agent_prompt_with_rules(world):
+    write_config(world, "agent-rules.md", "- RULE ONE: never touch the moon.\n- RULE TWO: or the sun.\n")
+    new(world, "a1", "--prompt", "GOLDEN-TASK")
+    subs = {str(world.wt("a1")): "{WORKTREE}", str(world.repo): "{ROOT}"}
+    assert_golden("agent-prompt-with-rules.txt", claude_run(world)["argv"][-1], subs)
+
+
+def test_golden_controller_prompt(world):
+    controller(world)
+    doc = str(BIN.parent / "agent_panel" / "assets" / "controller-practice.md")
+    assert_golden("controller-prompt.txt", claude_run(world)["argv"][-1],
+                  {str(world.repo): "{ROOT}", doc: "{PRACTICE_DOC}"})
+
+
+def test_golden_controller_prompt_with_rules_and_extra(world):
+    write_config(world, "controller-rules.md", "PROJECT RULE: never merge on Fridays.\n")
+    controller(world, "and also", "check the CI")
+    doc = str(BIN.parent / "agent_panel" / "assets" / "controller-practice.md")
+    assert_golden("controller-prompt-with-rules-and-extra.txt", claude_run(world)["argv"][-1],
+                  {str(world.repo): "{ROOT}", doc: "{PRACTICE_DOC}"})
+
+
+# ---- peek -----------------------------------------------------------------------------------
+
+def test_peek_default_line_count_and_unwrapped_lines(world):
+    # A claude that prints 60 numbered lines, then one line far wider than the pane, then END.
+    d = world.tmp / "wide-claude"
+    d.mkdir()
+    fake = d / "claude"
+    fake.write_text("#!/bin/sh\nfor i in $(seq 1 60); do echo line-$i; done\n"
+                    "printf 'W%.0s' $(seq 1 500); echo; echo END\nexec sleep 600\n")
+    fake.chmod(0o755)
+    env = {**world.env, "PATH": f"{d}:{world.env['PATH']}"}
+    r = run([str(SESSION), "new", "a1"], world.repo, env)
+    assert r.returncode == 0, r.stderr
+    deadline = time.monotonic() + 30
+    while "END" not in _agent_screen(world, "proj-a1") and time.monotonic() < deadline:
+        time.sleep(0.2)
+    raw = _agent_screen(world, "proj-a1")
+    assert "END" in raw, "the wide claude never finished printing"
+    assert "W" * 500 not in raw  # the server really wrapped it
+    r = world.session("peek", "a1")
+    assert (r.returncode, r.stderr) == (0, "")
+    assert r.stdout == "".join(f"line-{i}\n" for i in range(23, 61)) + "W" * 500 + "\nEND\n"
