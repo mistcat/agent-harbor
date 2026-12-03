@@ -841,12 +841,17 @@ def test_repo_path_with_space(world):
     # NOTE: the steps after the first failing one (controller session, then `new`) have never run
     # green against the bash; they are unverified until the Lua rewrite makes this test pass.
     repo = world.tmp / "my proj"
+    origin = world.tmp / "my origin.git"
+    run(["git", "init", "-q", "--bare", str(origin)], world.tmp)
     run(["git", "init", "-q", "-b", "master", str(repo)], world.tmp)
     for k, v in (("user.name", "t"), ("user.email", "t@example.com")):
         git(repo, "config", k, v)
     (repo / "README").write_text("hi\n")
     git(repo, "add", ".")
     git(repo, "commit", "-qm", "init")
+    git(repo, "remote", "add", "origin", str(origin))
+    git(repo, "push", "-q", "-u", "origin", "master")
+    git(repo, "remote", "set-head", "origin", "master")
 
     r = world.rexclaude(cwd=repo)
     assert r.returncode == 0, r.stderr
@@ -979,3 +984,178 @@ def test_crlf_and_quoted_rex_id_read_back_clean(world, line):
     r = world.session("done", "a1", "--force")
     assert r.returncode == 0, r.stderr
     assert f"== Closing Rex session {sid}\n" in r.stdout and world.server.sessions() == []
+
+
+# ---- new: base branch, copied files, options, refusals, rollback ------------------------------
+
+def push_from_elsewhere(world, branch, name="upstream.txt"):
+    """Commit on origin/<branch> from another clone, so the local branch lags origin."""
+    other = world.tmp / f"other-{branch}"
+    if not other.exists():
+        run(["git", "clone", "-q", str(world.tmp / "origin.git"), str(other)], world.tmp)
+        for k, v in (("user.name", "u"), ("user.email", "u@example.com")):
+            git(other, "config", k, v)
+    git(other, "fetch", "-q", "origin")
+    git(other, "checkout", "-q", "-B", branch, f"origin/{branch}")
+    (other / name).write_text("from elsewhere\n")
+    git(other, "add", name)
+    git(other, "commit", "-qm", "upstream work")
+    git(other, "push", "-q", "origin", branch)
+    return git(other, "rev-parse", "HEAD")
+
+
+def test_new_full_output(world):
+    r = new(world, "a1")
+    wt, sid = world.wt("a1"), world.sid_of("proj-a1")
+    assert r.stdout == (f"== Creating worktree {wt}\n"
+                        "== Copying git-ignored files\n"
+                        "== Opening Rex session 'proj-a1'\n"
+                        "\n"
+                        "Ready.\n"
+                        f"  worktree:  {wt}\n"
+                        "  branch:    agent/a1\n"
+                        f"  rex:       {sid} (proj-a1)\n"
+                        "Tear down with: agent-session done a1\n")
+    assert r.stderr == ""
+
+
+def test_new_starts_from_origin_base_not_the_stale_local_one(world):
+    upstream = push_from_elsewhere(world, "trunk")
+    local = git(world.repo, "rev-parse", "trunk")
+    new(world, "a1")
+    head = git(world.wt("a1"), "rev-parse", "HEAD")
+    assert head == upstream != local
+    assert git(world.wt("a1"), "branch", "--show-current") == "agent/a1"
+
+
+def test_new_falls_back_to_master_without_origin_head(world):
+    git(world.repo, "remote", "set-head", "origin", "-d")
+    git(world.repo, "push", "-q", "origin", "trunk:master")
+    upstream = push_from_elsewhere(world, "master")
+    new(world, "a1")
+    assert git(world.wt("a1"), "rev-parse", "HEAD") == upstream
+
+
+def test_new_no_track(world):
+    new(world, "a1")
+    r = run(["git", "rev-parse", "--abbrev-ref", "agent/a1@{u}"], world.wt("a1"))
+    assert r.returncode != 0
+
+
+def test_copy_files_several_entries_and_subdirectory(world):
+    write_config(world, "config", "COPY_FILES=.env worker/.dev.vars missing.txt\n")
+    (world.repo / "worker").mkdir()
+    (world.repo / "worker" / ".dev.vars").write_text("X=1\n")
+    r = new(world, "a1")
+    wt = world.wt("a1")
+    assert r.stderr == f"agent-session: warning: missing.txt not found in {world.repo}, not copied\n"
+    assert (wt / ".env").read_text().startswith("SECRET=1\n")
+    assert (wt / "worker" / ".dev.vars").read_text() == "X=1\n"
+    assert not (wt / "missing.txt").exists()
+
+
+def test_new_on_existing_branch(world):
+    git(world.repo, "branch", "feature")
+    git(world.repo, "checkout", "-q", "feature")
+    (world.repo / "f.txt").write_text("f\n")
+    git(world.repo, "add", "f.txt")
+    git(world.repo, "commit", "-qm", "feature work")
+    sha = git(world.repo, "rev-parse", "HEAD")
+    git(world.repo, "checkout", "-q", "trunk")
+    # feature is not on origin, so the fetch fails: that is fine for --branch
+    r = new(world, "a1", "--branch", "feature")
+    wt = world.wt("a1")
+    assert git(wt, "branch", "--show-current") == "feature"
+    assert git(wt, "rev-parse", "HEAD") == sha
+    assert "  branch:    feature\n" in r.stdout and r.stderr == ""
+    assert not git(world.repo, "branch", "--list", "agent/a1")
+    assert world.sid_of("proj-a1")
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores chmod 0, so the cp would not fail")
+def test_branch_option_rollback_keeps_user_branch(world):
+    git(world.repo, "branch", "feature")
+    sha = git(world.repo, "rev-parse", "feature")
+    (world.repo / ".env").chmod(0)
+    try:
+        r = world.session("new", "a1", "--branch", "feature")
+    finally:
+        (world.repo / ".env").chmod(0o644)
+    assert r.returncode != 0
+    assert "== Setup failed; rolling back\n" in r.stderr
+    assert git(world.repo, "rev-parse", "feature") == sha  # the user's branch survives the rollback
+    assert not world.wt("a1").exists() and world.server.sessions() == []
+    assert "proj-worktrees" not in git(world.repo, "worktree", "list")
+
+
+def test_failure_after_session_creation_rolls_back(world):
+    # A read-only .env is copied read-only, so saving the Rex ID into it fails after the session opened.
+    (world.repo / ".env").chmod(0o444)
+    try:
+        r = world.session("new", "a1")
+    finally:
+        (world.repo / ".env").chmod(0o644)
+    assert r.returncode != 0
+    assert "== Opening Rex session 'proj-a1'\n" in r.stdout and "Ready." not in r.stdout
+    assert "== Setup failed; rolling back\n" in r.stderr
+    assert world.server.sessions() == []
+    assert not world.wt("a1").exists()
+    assert not git(world.repo, "branch", "--list", "agent/a1")
+    assert "proj-worktrees" not in git(world.repo, "worktree", "list")
+
+
+def test_new_fails_when_fetch_fails(world):
+    git(world.repo, "remote", "remove", "origin")
+    r = world.session("new", "a1")
+    assert r.returncode == 128  # git fetch's own status, passed through
+    assert r.stdout == f"== Creating worktree {world.wt('a1')}\n"
+    assert r.stderr.startswith("fatal: 'origin' does not appear to be a git repository\n")
+    assert "rolling back" not in r.stderr
+    assert not world.wt("a1").exists()
+    assert not git(world.repo, "branch", "--list", "agent/a1")
+    assert "proj-worktrees" not in git(world.repo, "worktree", "list")
+    assert world.server.sessions() == []
+    assert world.fakes.recorded("claude") == []
+
+
+def test_new_prompt_file(world):
+    text = "line one \"double\" 'single'\n$HOME `ls` \\ back\n\nlast line"
+    f = world.tmp / "brief.md"
+    f.write_text(text + "\n")
+    new(world, "a1", "--prompt-file", str(f))
+    prompt = claude_run(world)["argv"][-1]
+    assert prompt.startswith(PREAMBLE_FIRST_LINE)
+    assert prompt.endswith("Task:\n" + text)  # the file's final newline is dropped
+
+
+def test_new_prompt_file_missing_or_empty(world):
+    missing = world.tmp / "nope.md"
+    empty = world.tmp / "empty.md"
+    empty.write_text("")
+    for f in (missing, empty):
+        r = world.session("new", "a1", "--prompt-file", str(f))
+        assert (r.returncode, r.stdout, r.stderr) == (1, "", f"agent-session: prompt file missing or empty: {f}\n")
+    assert world.server.sessions() == [] and not world.wt("a1").exists()
+    assert not git(world.repo, "branch", "--list", "agent/a1")
+
+
+def test_new_without_prompt_gives_claude_no_argument(world):
+    new(world, "a1")
+    assert claude_run(world)["argv"] == [str(world.fakes.dir / "claude")]
+
+
+def test_new_refuses_existing_worktree_path(world):
+    wt = world.wt("a1")
+    wt.mkdir(parents=True)
+    r = world.session("new", "a1")
+    assert (r.returncode, r.stdout, r.stderr) == (1, "", f"agent-session: {wt} already exists\n")
+    assert world.server.sessions() == [] and not git(world.repo, "branch", "--list", "agent/a1")
+
+
+def test_new_refuses_existing_session_label(world):
+    other = impostor(world, "proj-a1")
+    r = world.session("new", "a1")
+    assert (r.returncode, r.stdout, r.stderr) == (
+        1, "", "agent-session: a Rex session named 'proj-a1' already exists\n")
+    assert [s["session_id"] for s in world.server.sessions()] == [other]
+    assert not world.wt("a1").exists() and not git(world.repo, "branch", "--list", "agent/a1")
