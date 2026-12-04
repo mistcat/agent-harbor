@@ -11,8 +11,6 @@ local worktree = require("agent_session.worktree")
 
 local M = {}
 
-local FLAVOR = "com.superlogical.terminal.shell"
-
 -- The words after the command, joined as bash's "$*" joins them.
 local function words(argv, from)
   local list = {}
@@ -23,8 +21,7 @@ end
 -- `claude --model <model> --settings {"advisorModel":"<advisor>"} [prompt]`, by absolute path, with
 -- the caller's CLAUDE_CONFIG_DIR (Rex panes don't see the caller's environment).
 local function claude_argv(claude, model, advisor, prompt)
-  local home = util.args.env.HOME or ""
-  local argv = { "/usr/bin/env", "CLAUDE_CONFIG_DIR=" .. (util.getenv("CLAUDE_CONFIG_DIR") or (home .. "/.claude")),
+  local argv = { "/usr/bin/env", util.claude_config_env(),
                  claude, "--model", model, "--settings", '{"advisorModel":"' .. advisor .. '"}' }
   if prompt ~= "" then argv[#argv + 1] = prompt end
   return argv
@@ -40,7 +37,7 @@ local function open_session(label, dir, command, with_panel)
     panel_bin = util.which("agent-panel")
     panel_missing = panel_bin == nil
   end
-  local layout = { block = { flavor = FLAVOR, options = { command = command, cwd = dir } } }
+  local layout = { block = { flavor = panel.FLAVOR, options = { command = command, cwd = dir } } }
   if panel_bin then layout = panel.beside(layout, panel_bin, dir) end
   local s, err = rex.call("session.create", { label = label,
                                                initial_windows = { { window_label = "Agent", layout = layout } } })
@@ -78,7 +75,7 @@ function M.controller(args, cfg)
   if not ok then util.die(tostring(err)) end
   local w, werr = rex.call("session.new_window", {
     session_id = sid, window_label = "Shell", focus = false,
-    layout = { block = { flavor = FLAVOR, options = { command = { shell }, cwd = cfg.root,
+    layout = { block = { flavor = panel.FLAVOR, options = { command = { shell }, cwd = cfg.root,
                                                        exit = { on_completion = false } } } },
   })
   if not w then util.die("couldn't open the Shell tab: " .. tostring(werr)) end

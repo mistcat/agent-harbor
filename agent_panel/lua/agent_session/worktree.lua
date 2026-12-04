@@ -42,8 +42,7 @@ local function open_session(cfg, made, name, wt, branch, prompt, claude)
     panel_bin = util.which("agent-panel")
     panel_missing = panel_bin == nil
   end
-  local home = util.args.env.HOME or ""
-  local agent = { "/usr/bin/env", "CLAUDE_CONFIG_DIR=" .. (util.getenv("CLAUDE_CONFIG_DIR") or (home .. "/.claude")),
+  local agent = { "/usr/bin/env", util.claude_config_env(),
                   "AGENT_SESSION_NAME=" .. name, "AGENT_SESSION_INBOX=" .. cfg.inbox, claude }
   if prompt ~= "" then agent[#agent + 1] = prompts.preamble(cfg, wt, branch) .. "\n" .. prompt end
   local layout = { block = { flavor = FLAVOR, options = { command = agent, cwd = wt } } }

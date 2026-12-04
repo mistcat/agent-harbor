@@ -62,6 +62,8 @@ rexclaude [prompt...]         # in a git repo: open (or switch to) the agent-ses
 rexclaude --solo [prompt...]  # a normal session "<dir>-solo" in the current directory
 ```
 
+`rexclaude` is a small launcher: the work runs as Lua through `rex do`, so Rex is required for both forms.
+
 Both run Claude on `AGENT_SESSION_CONTROLLER_MODEL` (default sonnet) with the advisor on
 `AGENT_SESSION_ADVISOR_MODEL` (default fable), under the same `CLAUDE_CONFIG_DIR`, and open `agent-panel` beside
 it (`AGENT_SESSION_PANEL=0` skips that). In controller mode the prompt words are appended to the controller's
@@ -107,7 +109,8 @@ uv tool upgrade agent-harbor   # later, to update
 
 This puts `agent-panel`, `agent-session`, `rexclaude` and `agent-stop-hook` on your PATH (via uv's tool bin
 directory; `uv tool update-shell` adds it to your PATH if needed). `agent-session-inbox`, a helper `agent-session`
-runs, is linked there too; ignore it.
+runs, is linked there too; ignore it. `agent-session` and `rexclaude` run as Lua through `rex do`, so Rex must be
+installed and running. The Lua files ship inside the package.
 
 **To hack on it:**
 
@@ -116,7 +119,8 @@ git clone https://github.com/mistcat/agent-harbor && cd agent-harbor
 ./install.sh   # makes .venv, installs editable, links the four commands into ~/.local/bin
 ```
 
-Edits to the clone take effect immediately. Dependencies: textual, rich (pytest for tests).
+Edits to the clone take effect immediately. Run `install.sh` from the main clone, never from a worktree: the links
+in `~/.local/bin` point at wherever you run it, and a worktree gets deleted. Dependencies: textual, rich (pytest for tests).
 
 ## Launch beside a Claude session
 
@@ -203,6 +207,9 @@ Fixtures are synthetic; no real transcript content is committed. The cannon and 
 Run parallel Claude agents on one repo from any git repo. Each agent gets its own worktree
 (`../<repo>-worktrees/<name>`, branch `agent/<name>` off origin's default branch) and Rex session; a
 controller session coordinates them.
+
+Every subcommand runs as Lua through `rex do`, so Rex must be running. Only `inbox` is still bash. For where the
+Lua differs from the old bash version, see `ai-ops/local-config/agent-session-lua.md`.
 
 ```bash
 agent-session new <name> [--branch B] [--prompt TEXT | --prompt-file FILE]

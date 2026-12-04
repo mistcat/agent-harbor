@@ -3,8 +3,7 @@
 The inbox tests use the outcome tests' world: a temp repo with a private Rex server's shim first on
 PATH (the launcher loads the config through `rex do`), so nothing here can reach the user's real Rex.
 The Stop-hook tests never touch Rex: their `world` is a temp HOME with no rex on PATH at all. The
-tests that read back a fake rex's argv are gone; tests/ARGV_INVENTORY.md maps each to the outcome
-test in tests/test_outcomes.py that covers it.
+argv-level checks live as outcome tests in tests/test_outcomes.py.
 """
 import json
 import os

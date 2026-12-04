@@ -1,0 +1,59 @@
+# agent-session in Lua: differences from the old bash
+
+`agent-session` and `rexclaude` now run as Lua through `rex do` (`agent_panel/lua/`); the bash bodies are gone.
+This file records where the Lua knowingly differs from the old bash, and what the tests assume about it.
+
+## Intended deviations (accepted at the Task 6 review)
+
+Places where the rewrite knowingly differs from the bash, so no test should pin the old behaviour:
+
+- A failed Rex session listing (`rexids`) dies (`agent-session: can't list Rex sessions: …`) instead of reading as
+  "no session open", so a broken listing can't start a second controller or duplicate an agent session.
+- `util.is_file` treats an unreadable file as absent (bash `[[ -f ]]` would count it); this affects the config file,
+  the project practice doc and saved-ID files.
+- SIGTERM sent to the launcher's pid alone waits for `rex do` to finish before the launcher exits (its traps clean up
+  the temp file). Ctrl-C (the whole process group) and `inbox`, which `exec`s bash, are unaffected.
+- With no reachable Rex server every subcommand, usage included, fails with one `agent-session:` line and Rex's exit
+  status (4 for "no server, autostart disabled"); Rex is required (spec decision 7).
+
+Accepted at the Task 7 review (`new`, `done`, `ls`, `peek` in Lua):
+
+- A failed Rex call made from Lua (session create, attach, Tests window, view, format) exits 1 with an
+  `agent-session:` message in our words. Lua Rex calls have no CLI exit status to pass on.
+- An option given without its value (`--branch`, `--prompt`, `--prompt-file` as the last argument) prints usage and
+  exits 1. Bash died with "unbound variable".
+- With `SHELL` unset, `new` dies cleanly (`agent-session: SHELL is not set`) and rolls back.
+- `jq` is no longer required by `new`, `done`, `ls` or `peek`.
+- The Claude block in the Agent tab has no label of its own; the server names it `shell`.
+- `done`: a failing `git status --porcelain` in the worktree is now fatal (git's error, git's status). Bash ignored it.
+- An interrupted `new` (SIGINT/SIGTERM) rolls back from the launcher's journal, as bash's EXIT trap did. Rex's own
+  `Error: interrupted` line from `rex do` comes before the `== Setup failed; rolling back` notice on stderr.
+
+Task 9 (`controller`, `panel`, `rexclaude --solo` in Lua):
+
+- `controller` and `rexclaude --solo` look up `claude` only when they are about to open a session, so switching to
+  an open controller or solo session works with no `claude` on PATH (tests/test_switch_without_claude.py). Bash
+  checked for `claude` first.
+- `controller` with `SHELL` unset dies cleanly (`agent-session: SHELL is not set`) before opening anything. Bash
+  opened the session, then died with "SHELL: unbound variable".
+- `jq` is no longer required by `controller`, `panel` or `rexclaude`.
+- The app switch (`show_in_app`) is the same CLI form (`rex client ls --json`, then `rex -C <app> do
+  session.select`), silent and best effort: it never prints or fails the command. It can't be exercised on the
+  private server (no app client); the Lua unit suite covers the choice of app with a canned listing.
+- `rexclaude --solo` (or outside a repo) with no reachable Rex server fails with one `rexclaude:` line and Rex's
+  exit status, as `agent-session` does. In a repo, rexclaude still hands off to `agent-session controller`.
+
+Accepted at the Task 9 review (`rexclaude --solo`):
+
+- Model checks now run before the `claude` lookup, so a bad model name is reported even when `claude` is missing.
+- The server preflight runs before the model checks, so with no reachable Rex server that error comes first.
+
+## Trigger assumptions for the rewrite
+
+Some outcome tests induce their condition through today's mechanics; the rewrite must keep these:
+
+- test_failure_after_session_creation_rolls_back makes the repo `.env` mode 0444 and relies on the copied `.env`
+  keeping that mode and on the Rex ID being appended to it in place (not written via a new file and rename). The
+  rewrite must preserve the copied file's mode and append in place, as the bash does today.
+- test_new_layout_and_tests_tab and test_controller_layout_and_shell_tab set `$SHELL` to a recording fake: the
+  Tests/Shell tabs must exec the caller's `$SHELL` explicitly (bin/agent-session:287, :546), not Rex's default shell.

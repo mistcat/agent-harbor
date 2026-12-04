@@ -46,6 +46,13 @@ function M.getenv(name)
   return v
 end
 
+-- `CLAUDE_CONFIG_DIR=<dir>` for an `env` argv: the caller's value, else ~/.claude. Rex panes don't see
+-- the caller's environment, so it goes on the command line.
+function M.claude_config_env()
+  local home = M.args.env.HOME or ""
+  return "CLAUDE_CONFIG_DIR=" .. (M.getenv("CLAUDE_CONFIG_DIR") or (home .. "/.claude"))
+end
+
 -- Report an error object on stderr and return the exit code for it. A die message is printed as
 -- given (some, like done's list of unmerged commits, are meant to span lines); anything else is
 -- a bug, said on one line.
