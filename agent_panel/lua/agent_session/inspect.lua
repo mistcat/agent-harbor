@@ -9,15 +9,16 @@ local M = {}
 local MAX_BYTES = 983040
 
 -- The worktree names under cfg.worktrees, as `"$WORKTREES"/*/` lists them: directories (or links
--- to them), no dotfiles, sorted.
+-- to them), no dotfiles, sorted. find, NUL-separated, not `ls`: nothing in the caller's environment
+-- (CLICOLOR_FORCE, LS_COLORS) dresses up its output, and a name can hold any character.
 function M.worktree_names(cfg)
-  local r = util.run({ "ls", "-1", cfg.worktrees }, { stderr = false })
+  local r = util.run({ "find", "-L", cfg.worktrees, "-mindepth", "1", "-maxdepth", "1", "-type", "d", "-print0" },
+                     { stderr = false })
   local names = {}
-  if not r.ok then return names end
-  for name in util.lines(r.stdout) do
-    if name ~= "" and name:sub(1, 1) ~= "." and util.test("-d", cfg.worktrees .. "/" .. name) then
-      names[#names + 1] = name
-    end
+  -- Not r.ok: find also fails over an entry it can't follow (a link loop), after listing the rest.
+  for path in r.stdout:gmatch("([^%z]+)%z") do
+    local name = path:match("([^/]*)$")
+    if name ~= "" and name:sub(1, 1) ~= "." then names[#names + 1] = name end
   end
   table.sort(names)
   return names
