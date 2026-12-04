@@ -1,0 +1,56 @@
+-- The text Claude starts with: the agent preamble (`new`) and the controller prompt (`controller`).
+-- Word for word the bash preamble and controller_prompt (tests/golden/ holds the captured text),
+-- including what `$(...)` does to it: the trailing newlines are dropped.
+local util = require("agent_session.util")
+local config = require("agent_session.config")
+
+local M = {}
+
+-- The preamble put before an agent's task; the caller adds "\n" and the task.
+function M.preamble(cfg, wt, branch)
+  return util.strip_newlines(table.concat({
+    "You are working in an isolated git worktree. Before anything else, run `pwd` and\n",
+    "`git branch --show-current` and confirm they are ", wt, " and ", branch, ". Every edit,\n",
+    "command and commit happens in this directory, never in ", cfg.root, ".\n",
+    "\n",
+    config.text(cfg, "agent-rules.md"),
+    "- Commit with a trailing pathspec. Don't push.\n",
+    "- When you stop, end with your report as your last message: a Stop hook delivers it to the\n",
+    "  controller. Never type into another Rex session or pane (the controller's included).\n",
+    "\n",
+    "Task:\n",
+  }))
+end
+
+-- The controller's prompt, with `extra` (the words given after `controller`) after a blank line.
+function M.controller(cfg, extra)
+  local text = util.strip_newlines(table.concat({
+    "You are the controller for parallel agent sessions on this repo. You run in the main\n",
+    "checkout (", cfg.root, ") on ", cfg.base, ". Before anything else:\n",
+    "\n",
+    "1. Read ", cfg.practice_doc, " and follow it for the whole session.\n",
+    "2. Run `git status` and `agent-session ls`, then `agent-session peek <name> 15`\n",
+    "   for each open session.\n",
+    "3. Report a short board: each session, its branch, what it is doing or waiting on, and any\n",
+    "   overlap between sessions in the files they touch. Then wait for instructions.\n",
+    "\n",
+    "Watch the inbox with the Monitor tool: start one `agent-session inbox --follow` under Monitor\n",
+    "for the whole session (not one per agent, and never a second one). It prints each agent report\n",
+    "as it arrives, and each report wakes you; a plain background command would only wake you when\n",
+    "it exits, which --follow never does. A monitor expires (30 minutes at most): give it the longest\n",
+    "timeout and start it again each time it expires. Peek the agent(s) each report names.\n",
+    "Anything else that only looks at the inbox uses `agent-session inbox --peek` or `--count`,\n",
+    "which leave the reports unread; plain `inbox` marks them read.\n",
+    "\n",
+    "You don't write feature or fix code here; you start agents for that.\n",
+    "\n",
+    config.text(cfg, "controller-rules.md"),
+    "Call the advisor before you write a brief or split work between agents, before you merge an\n",
+    "agent's branch, before you put a live write to the user, and whenever two agents' reports\n",
+    "conflict.\n",
+  }))
+  if extra and extra ~= "" then text = text .. "\n\n" .. extra end
+  return text
+end
+
+return M
