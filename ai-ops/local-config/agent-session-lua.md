@@ -70,6 +70,33 @@ Accepted at the Task 9 review (`rexclaude --solo`):
 - Model checks now run before the `claude` lookup, so a bad model name is reported even when `claude` is missing.
 - The server preflight runs before the model checks, so with no reachable Rex server that error comes first.
 
+## Phase 3: restore-safe identity (Task 11)
+
+Reproduction and commands: rex-lua-notes.md, "Restore reproduction".
+
+- **Decision-4 storage (controller's ruling, supersedes the spec's ".env when git-ignored" wording):** `new`
+  always saves the resolved inbox path (`cfg.inbox`, so an `AGENT_SESSION_INBOX` override at `new` time is
+  what's saved) in the worktree's own git dir, `<git-dir>/agent-session-inbox`, one line, written like
+  `agent-session-rex-id` (`util.write_atomic`). Never in `.env`: the outcome tests pin the worktree `.env`'s
+  exact content, an inbox path can hold spaces, and direnv would export it. A failed write only warns (the
+  launch env carries the inbox; only a restored agent needs the file).
+- **The hook (bash, Rex-free) uses path identity** only when `AGENT_SESSION_NAME`/`AGENT_SESSION_INBOX` aren't
+  both set, and only if `CLAUDE_PROJECT_DIR` is a linked worktree (`.git` is a file) named
+  `<something>-worktrees/<name>` (valid agent name) holding a saved Rex ID (`.env` or git dir, same rules as
+  `rexids.saved`) AND `agent-session-inbox`. The saved ID alone isn't enough: the main checkout's git dir holds
+  the controller's ID. The hook never reads `.agent-session/config`. Env vars, when both set, win.
+- **Decision 7:** session, window and block IDs and labels survive a server restart, so `agent_sid` keeps today's
+  rule (a closed saved ID is closed; no label fallback).
+- **Known limit (decision 3): the Claude profile isn't restored.** A resumed program runs under the account's
+  login shell, so a restored Claude gets the `CLAUDE_CONFIG_DIR` the login shell sets (e.g. `~/.zshrc`), not
+  the launch value. Rex's `claude` rule rebuilds `claude --resume <uuid>` plus kept flags, none of which sets a
+  config dir, and a wrapper under another name would need a trust rule in the user's `init.lua`; so no wrapper.
+  Practical consequence: a restored agent's Stop hook fires only if the login shell's profile wires
+  `agent-stop-hook`. Wire it in every Claude profile agents run under (README says so). An agent started under a
+  non-default profile may also fail to find its conversation on `--resume` in the other profile.
+- **Manual case:** whether Rex trusts the resume report of a real Claude launched as `/usr/bin/env K=V … claude
+  "<prompt>"` (the built-in `claude` rule) is unverified; one-time check in rex-lua-notes.md.
+
 ## Trigger assumptions for the rewrite
 
 Some outcome tests induce their condition through today's mechanics; the rewrite must keep these:

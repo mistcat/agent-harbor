@@ -257,7 +257,7 @@ are closed; a config or session-listing error is one `agent-session:` line on st
 - Controller first, then agents in `ls` order. `session_id` is what `rexids.controller_sid` / `agent_sid`
   return, so it is `null` for a closed ship, never a stale ID. They differ when a saved ID's session has
   closed: `controller_sid` then falls back to the label, `agent_sid` does not (only an agent with no saved ID
-  falls back). Pre-existing; phase 3 Task 11 decides the restore case.
+  falls back). Task 11 kept this: IDs survive a server restart (see "Restore reproduction").
 - **Phase-3 consumers (the bash inbox follower, the Python panel) read ship identity from
   `agent-session __ships --json`; they never re-derive it.** A path-only reader would also get it wrong: a stray
   `AGENT_SESSION_REX_ID=` in the main checkout's `.env` would shadow the controller's git-dir file.
@@ -328,7 +328,8 @@ A Python harness (`.venv/bin/python repro.py`, run from the worktree root so it 
   `CLAUDE_CONFIG_DIR` was whatever the real `~/.zshrc` exports (here `~/.claude-personal`), not the
   `.claude-agent-profile` the agent was launched with. The stand-in `.zshrc`/`.profile` written into the server's
   temp `HOME` were not read. In short: **the launch value of `CLAUDE_CONFIG_DIR` is lost; a resumed Claude gets the
-  login shell's.** (This run did execute the user's real `~/.zshrc` once, in a private-server pane.)
+  login shell's.** (This run did execute the user's real `~/.zshrc` once, in a private-server pane; harmless, but expect it from any
+  restore test that resumes a program.)
 - `OSC7577_TOKEN` was present again after the restart (a fresh one), and the resumed fake's own report was
   accepted (`program resume record set … pid=<new pid>`).
 

@@ -261,6 +261,19 @@ started the Claude, so wire it once in your user-level Claude settings:
 }
 ```
 
+Agents restored by Rex keep reporting. After a Rex server restart, Rex's resume rule for Claude brings an
+agent's Claude back in the same conversation (`claude --resume <id>`), but in a fresh login environment: the `AGENT_SESSION_NAME` and
+`AGENT_SESSION_INBOX` that `new` launched it with are gone. So `new` also saves the resolved inbox path in the
+worktree's git dir (`agent-session-inbox`), and when the env vars are missing the hook takes the name from the
+worktree (`<repo>-worktrees/<name>`) and the inbox from that file. It does this only in a worktree `new` made:
+one holding a saved Rex ID and a saved inbox. Env vars, when set, still win.
+
+One thing a restore can't keep is the Claude profile. A resumed Claude gets the `CLAUDE_CONFIG_DIR` your
+login shell sets (e.g. in `~/.zshrc`), not the one the agent was started with; Rex's resume rule for Claude
+has no way to carry it. An agent started under another profile comes back under the login shell's, and its
+Stop hook only fires if that profile's settings wire `agent-stop-hook`. Wire the hook in every Claude profile
+you run agents under.
+
 A project whose `.claude/settings.json` or `.claude/settings.local.json` runs its own copy of the hook from
 its `hooks` keeps it: the user-level hook stands down there, so each stop reports once. Only commands under
 `hooks` count, and only ones that run a different file: a bare `agent-stop-hook`, `~/.local/bin/agent-stop-hook`
