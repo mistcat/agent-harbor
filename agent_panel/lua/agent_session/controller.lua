@@ -54,6 +54,8 @@ function M.controller(args, cfg)
   local extra = words(args.argv, 2)
   local existing = rexids.controller_sid(cfg)
   if existing then
+    -- Best effort, silent: gives a controller opened before the git-dir copy existed its copy.
+    pcall(rexids.save_in_git_dir, cfg.root, existing)
     rexids.show_in_app(existing)
     io.stdout:write("Controller already open in Rex session ", existing, "; switched to it.\n")
     return 0
@@ -75,9 +77,13 @@ function M.controller(args, cfg)
   local ok, err = util.write_atomic(cfg.controller_id_file, sid .. "\n")
   if not ok then util.die(tostring(err)) end
   -- Also by path, in the main checkout's git dir, so a reader that knows only the checkout (the
-  -- panel) finds the controller the way it finds an agent. Never .env: worktrees copy it.
+  -- panel) finds the controller the way it finds an agent. Never .env: worktrees copy it. Only a
+  -- warning on failure: the session already exists, and the state file above still finds it.
   local gok, gerr = rexids.save_in_git_dir(cfg.root, sid)
-  if not gok then util.die(gerr or ("can't find the git dir of " .. cfg.root)) end
+  if not gok then
+    util.warn("warning: couldn't save the Rex session ID in " .. cfg.root .. "'s git dir: "
+              .. (gerr or "no git dir found"))
+  end
   local w, werr = rex.call("session.new_window", {
     session_id = sid, window_label = "Shell", focus = false,
     layout = { block = { flavor = panel.FLAVOR, options = { command = { shell }, cwd = cfg.root,

@@ -125,3 +125,26 @@ def test_controller_saves_its_id_in_the_main_git_dir(world):
     gitdir = Path(git(world.repo, "rev-parse", "--absolute-git-dir"))
     assert (gitdir / "agent-session-rex-id").read_text() == sid + "\n"
     assert git(world.repo, "status", "--porcelain") == ""
+
+
+def test_controller_git_dir_id_failure_only_warns(world):
+    gitdir = Path(git(world.repo, "rev-parse", "--absolute-git-dir"))
+    gitdir.chmod(0o555)
+    try:
+        r = world.session("controller")
+    finally:
+        gitdir.chmod(0o755)
+    assert r.returncode == 0, r.stderr
+    assert "Controller ready in Rex session" in r.stdout
+    assert "agent-session: warning: couldn't save the Rex session ID in " in r.stderr
+    assert not (gitdir / "agent-session-rex-id").exists()
+
+
+def test_switching_to_the_controller_heals_its_git_dir_id(world):
+    sid = controller_sid_from(controller(world))
+    id_file = Path(git(world.repo, "rev-parse", "--absolute-git-dir")) / "agent-session-rex-id"
+    id_file.unlink()  # as for a controller opened before the git-dir copy existed
+    r = controller(world)
+    assert r.stdout == f"Controller already open in Rex session {sid}; switched to it.\n"
+    assert r.stderr == ""
+    assert id_file.read_text() == sid + "\n"

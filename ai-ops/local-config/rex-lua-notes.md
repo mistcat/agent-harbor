@@ -255,7 +255,12 @@ are closed; a config or session-listing error is one `agent-session:` line on st
 ```
 
 - Controller first, then agents in `ls` order. `session_id` is what `rexids.controller_sid` / `agent_sid`
-  return (saved ID while open, else the label fallback), so it is `null` for a closed ship, never a stale ID.
+  return, so it is `null` for a closed ship, never a stale ID. They differ when a saved ID's session has
+  closed: `controller_sid` then falls back to the label, `agent_sid` does not (only an agent with no saved ID
+  falls back). Pre-existing; phase 3 Task 11 decides the restore case.
+- **Phase-3 consumers (the bash inbox follower, the Python panel) read ship identity from
+  `agent-session __ships --json`; they never re-derive it.** A path-only reader would also get it wrong: a stray
+  `AGENT_SESSION_REX_ID=` in the main checkout's `.env` would shadow the controller's git-dir file.
 - `claude_block` is the rule above. `status` is that block's root `program_status` record (the one with no
   `id`); Rex returns `msg` already base64-decoded. A session that closes mid-read leaves `claude_block` and
   `status` null instead of failing the snapshot.
@@ -263,7 +268,9 @@ are closed; a config or session-listing error is one `agent-session:` line on st
   input (tests/test_ships.py checks session, block counts and focus are unchanged).
 - The controller's ID is also saved by path in the main checkout's git dir (`<git-dir>/agent-session-rex-id`,
   same format as an agent's), besides `$STATE/controller-rex-id`, so a reader knowing only a checkout path finds
-  any ship's saved ID with `rexids.saved`'s rule. Controllers opened before this change only have the state file.
+  any ship's saved ID with `rexids.saved`'s rule. A failed write there only warns (the session already exists).
+  `controller` switching to an open controller writes the copy too (silently, best effort), which heals
+  controllers opened before this change.
 - For the bash follower calling it each interval: discard its stderr (a group SIGTERM makes `rex do` print
   `Error: interrupted`, see section 3), and write the report (tmp + rename) **before** the dedupe marker, so an
   interrupt costs a duplicate report, not a lost one.
