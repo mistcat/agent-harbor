@@ -106,8 +106,8 @@ uv tool upgrade agent-harbor   # later, to update
 ```
 
 This puts `agent-panel`, `agent-session`, `rexclaude` and `agent-stop-hook` on your PATH (via uv's tool bin
-directory; `uv tool update-shell` adds it to your PATH if needed). `agent-session-lib.sh`, the helper the scripts
-source, is linked there too; ignore it.
+directory; `uv tool update-shell` adds it to your PATH if needed). `agent-session-inbox`, a helper `agent-session`
+runs, is linked there too; ignore it.
 
 **To hack on it:**
 

@@ -1,5 +1,5 @@
 -- `ls` and `peek`: look at the agents without changing anything. Same output as cmd_ls/cmd_peek
--- in bin/agent-session-legacy.
+-- in the bash agent-session they replace.
 local util = require("agent_session.util")
 local rexids = require("agent_session.rexids")
 
