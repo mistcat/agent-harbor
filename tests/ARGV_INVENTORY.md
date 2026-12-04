@@ -174,7 +174,7 @@ test_new_full_output, test_new_no_track, test_new_on_existing_branch, test_branc
 test_failure_after_session_creation_rolls_back, test_new_fails_when_fetch_fails, test_new_prompt_file*,
 test_new_without_prompt_gives_claude_no_argument, test_new_refuses_existing_*, test_controller_warns_when_main_checkout_is_off_base,
 test_in_pane_* (REX_BLOCK/REX_SERVER set: the caller's session is unchanged), test_*_layout*.
-`test_repo_path_with_space` is a strict xfail (bash bug) that the Lua rewrite must make pass.
+`test_repo_path_with_space` was a strict xfail (bash bug: the main checkout root was cut at its first space); Task 7 fixed the root lookup (Lua `util.repo_root`, and `sed` instead of `awk` in `bin/agent-session-legacy` and `bin/rexclaude`) and it now passes.
 
 ## Intended deviations (accepted at the Task 6 review)
 

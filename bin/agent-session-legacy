@@ -79,7 +79,7 @@ find_practice_doc() {
   return 1
 }
 
-ROOT="$(git worktree list --porcelain 2>/dev/null | awk 'NR==1 {print $2}' || true)"
+ROOT="$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p' || true)"
 
 PROG=agent-session
 # shellcheck source=agent-session-lib.sh

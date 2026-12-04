@@ -916,11 +916,7 @@ def test_rexclaude_bad_model_env_refused(world):
     assert world.fakes.recorded("claude") == []
 
 
-@pytest.mark.xfail(strict=True, reason="bash bug: ROOT/root come from `awk '{print $2}'` on `git worktree list "
-                   "--porcelain`, which truncates a repo path at its first space")
 def test_repo_path_with_space(world):
-    # NOTE: the steps after the first failing one (controller session, then `new`) have never run
-    # green against the bash; they are unverified until the Lua rewrite makes this test pass.
     repo = world.tmp / "my proj"
     origin = world.tmp / "my origin.git"
     run(["git", "init", "-q", "--bare", str(origin)], world.tmp)

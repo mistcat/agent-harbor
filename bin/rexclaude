@@ -38,7 +38,7 @@ if [[ "$solo" == 0 ]]; then
     # A repo with its own bin/agent-session can have rexclaude run that instead, but only if
     # the user opted in with LOCAL git config (.git/config never comes from a clone, so a
     # repo can't opt itself in): git config agent-session.useProjectScript true
-    root="$(git worktree list --porcelain 2>/dev/null | awk 'NR==1 {print $2}')"
+    root="$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')"
     if [[ -n "$root" && "$(git -C "$root" config --local --get agent-session.useProjectScript 2>/dev/null || true)" == true ]]; then
       script="$root/bin/agent-session"
       if [[ ! -f "$script" || -L "$script" || ! -x "$script" ]]; then
