@@ -1913,3 +1913,11 @@ def test_follower_never_overwrites_another_writers_report(world, status, followe
     time.sleep(1)
     assert len(all_reports(world.inbox)) == 2  # and the episode isn't reported again
     f.stop()
+
+
+def test_practice_doc_explains_blocked_reports():
+    """The controller learns what a follower's blocked report is and that it relays it, never answers it."""
+    doc = (BIN.parent / "agent_panel" / "assets" / "controller-practice.md").read_text()
+    assert "`blocked (<kind>): <msg>`" in doc
+    para = " ".join(doc[doc.index("`blocked (<kind>): <msg>`"):][:700].split())
+    assert "tell the user" in para and "never" in para
