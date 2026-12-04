@@ -11,7 +11,7 @@ class Agent:
     agent_type: str
     model: str  # short form, e.g. "sonnet 5.5"
     effort: str | None
-    status: Literal["running", "done", "idle"]
+    status: Literal["running", "done", "idle", "blocked"]  # blocked: from Rex, a ship's root only
     burn: int
     cache_read: int
     advisor_calls: int
@@ -22,6 +22,10 @@ class Agent:
     watching: bool = False
     controller: bool = False
     worktree: str = ""
+    turn_ended: bool = False  # a ship's root: its session's last turn is over (the flagship's is on the Snapshot)
+    blocked_kind: str | None = None  # with status "blocked": Rex's kind (permission, question, auth), if it gave one
+    blocked_msg: str | None = None
+    blocked_at: str | None = None  # the blocked record's updated_at: one per episode
 
     @property
     def flagship(self) -> bool:

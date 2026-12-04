@@ -1,5 +1,6 @@
 import asyncio
 import subprocess
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -62,7 +63,9 @@ def test_lone_main_checkout_is_one_ship(tmp_path):
     root, _ = repo_with_worktrees(tmp_path, names=())
     cfg = tmp_path / "cfg"
     proj = flotilla(cfg, root, "s1")
-    assert Fleet(root, cfg).poll() == Watcher(proj).poll()
+    snap = Fleet(root, cfg).poll()
+    assert snap.controller  # the one difference: the fleet knows its flagship is the controller
+    assert replace(snap, controller=False) == Watcher(proj).poll()
 
 
 def test_multi_worktree_fleet(tmp_path):

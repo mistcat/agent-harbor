@@ -916,3 +916,33 @@ def test_labels_are_never_empty_or_cut(names):
     boats, _ = layout(ags, 200, 60, {})
     assert boats and all(b.label and "…" not in b.label for b in boats.values()), {k: b.label for k, b in boats.items()}
     assert all("…" not in v and v for v in ship_labels(ags).values())
+
+
+def test_a_blocked_ship_flies_a_flag_with_its_kind_instead_of_zzz():
+    from agent_panel.harbor import FLAG
+    ags = [ag("main", None, 0, "main", status="idle"),
+           ag("w/main", None, 0, "alpha", burn=1, status="blocked", blocked_kind="question", ship="w")]
+    boats, _ = layout(ags, 60, 14, {})
+    text = render_harbor(ags, boats, 60, 14, 0).plain
+    assert f"{FLAG}question" in text and text.count("zzz") == 1  # the idle flagship still sleeps
+    for w, h in ((20, 8), (9, 8)):
+        b, _ = layout(ags, w, h, {})
+        render_harbor(ags, b, w, h, 0)
+
+
+def test_a_blocked_flagship_captain_calls_the_kind():
+    from agent_panel.harbor import FLAG
+    ags = [ag("main", None, 0, "main", status="blocked", blocked_kind="permission")]
+    boats, _ = layout(ags, 60, 14, {})
+    assert f"{FLAG}permission" in render_harbor(ags, boats, 60, 14, 0).plain
+    assert f"{FLAG}permission" in render_harbor(ags, boats, 60, 14, 0, captain=False).plain
+    assert "zzz" not in render_harbor(ags, boats, 60, 14, 0).plain
+
+
+def test_a_blocked_flagship_keeps_its_flag_when_the_kind_does_not_fit():
+    from agent_panel.harbor import FLAG
+    ags = [ag("main", None, 0, "main", status="blocked", blocked_kind="permission")]
+    boats, _ = layout(ags, 14, 10, {})
+    boats["main"].x, boats["main"].direction = 14 - footprint(True, boats["main"].tier), -1  # captain at the stern, right
+    text = render_harbor(ags, boats, 14, 10, 0).plain
+    assert FLAG in text and "permission" not in text
