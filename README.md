@@ -112,6 +112,13 @@ directory; `uv tool update-shell` adds it to your PATH if needed). `agent-sessio
 runs, is linked there too; ignore it. `agent-session` and `rexclaude` run as Lua through `rex do`, so Rex must be
 installed and running. The Lua files ship inside the package.
 
+To install from a local checkout instead, clear setuptools' build cache first, or install from a fresh clone:
+a leftover `build/` dir can put scripts that have since been deleted on your PATH.
+
+```bash
+rm -rf build && uv tool install .
+```
+
 **To hack on it:**
 
 ```bash

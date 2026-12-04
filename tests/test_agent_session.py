@@ -601,3 +601,13 @@ def test_hook_skips_when_the_transcript_has_no_text_either(world, tmp_path):
               str(tmp_path / "missing.jsonl")):
         hook(world.env, json.dumps({"transcript_path": t}), AGENT_SESSION_NAME="a", AGENT_SESSION_INBOX=str(inbox))
     assert not inbox.exists() or not list(inbox.iterdir())
+
+
+def test_inbox_usage_text_matches_the_lua_usage():
+    """bin/agent-session-inbox prints its own copy of the usage (it runs without Rex); it must stay the Lua's."""
+    lua = (BIN.parent / "agent_panel" / "lua" / "agent-session.lua").read_text()
+    lua_usage = lua.split("local USAGE = [[\n", 1)[1].split("]]", 1)[0]
+    inbox = (BIN / "agent-session-inbox").read_text()
+    inbox_usage = inbox.split("cat <<'USAGE'\n", 1)[1].split("\nUSAGE\n", 1)[0] + "\n"
+    assert "agent-session inbox [" in lua_usage
+    assert inbox_usage == lua_usage

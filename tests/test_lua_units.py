@@ -9,6 +9,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tomllib
 import zipfile
 from pathlib import Path
 
@@ -48,13 +49,29 @@ def test_lua_unit_suites_under_rex(rex_server):
         assert "OK" in r.stdout, r.stdout
 
 
-def test_lua_files_are_package_data(tmp_path):
-    """A `uv tool install` gets the Lua next to the installed package and the launcher's helpers in bin/."""
-    r = subprocess.run([sys.executable, "-m", "pip", "wheel", str(ROOT), "-w", str(tmp_path), "--no-deps", "-q"],
+@pytest.fixture(scope="module")
+def wheel_names(tmp_path_factory):
+    """The file names in a wheel built from a clean copy of the tracked files. Never built in the checkout:
+    setuptools reuses a git-ignored build/ there, which can ship scripts deleted since (and the build would
+    leave one behind)."""
+    tmp = tmp_path_factory.mktemp("wheel")
+    src, out = tmp / "src", tmp / "out"
+    files = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z"], capture_output=True, check=True).stdout
+    for rel in filter(None, files.decode().split("\0")):
+        f = ROOT / rel
+        if f.is_file():  # tracked but deleted in the working tree: leave it out
+            (src / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(f, src / rel)
+    r = subprocess.run([sys.executable, "-m", "pip", "wheel", str(src), "-w", str(out), "--no-deps", "-q"],
                        capture_output=True, text=True, timeout=300)
     assert r.returncode == 0, r.stderr
-    (wheel,) = tmp_path.glob("*.whl")
-    names = set(zipfile.ZipFile(wheel).namelist())
+    (wheel,) = out.glob("*.whl")
+    return set(zipfile.ZipFile(wheel).namelist())
+
+
+def test_lua_files_are_package_data(wheel_names):
+    """A `uv tool install` gets the Lua next to the installed package and the launcher's helpers in bin/."""
+    names = wheel_names
     lua = ROOT / "agent_panel" / "lua"
     for f in lua.rglob("*.lua"):
         assert f"agent_panel/lua/{f.relative_to(lua).as_posix()}" in names
@@ -63,3 +80,11 @@ def test_lua_files_are_package_data(tmp_path):
     assert "agent_panel/lua/rexclaude.lua" in names
     scripts = {n.split("/")[-1] for n in names if ".data/scripts/" in n}
     assert {"agent-session", "agent-session-inbox", "rexclaude"} <= scripts
+
+
+def test_wheel_ships_only_the_listed_scripts(wheel_names):
+    """A fresh build's scripts are exactly pyproject's script-files (no leftovers such as a deleted
+    agent-session-legacy)."""
+    listed = {Path(f).name for f in tomllib.loads((ROOT / "pyproject.toml").read_text())["tool"]["setuptools"]["script-files"]}
+    scripts = {n.split("/")[-1] for n in wheel_names if ".data/scripts/" in n}
+    assert scripts == listed
