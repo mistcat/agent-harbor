@@ -7,7 +7,7 @@
 # only for a worktree `agent-session new` made: a linked worktree at <repo>-worktrees/<name> that
 # holds the saved Rex ID (.env or its git dir) and the inbox path `new` saved in its git dir
 # (agent-session-inbox). Env vars, when both are set, win. Then writes one file
-# <inbox>/<name>-<epoch> with the agent's name,
+# <inbox>/<name>-<epoch> (<name>-<epoch>.<pid> if that is taken; never overwriting) with the agent's name,
 # the time and the first lines of its last message (from the hook input, else the transcript;
 # no message, no file), for `agent-session inbox` to read.
 # Fires on every turn end, so a report means "look at this agent", not necessarily "it
@@ -89,13 +89,15 @@ if [[ -n "${CLAUDE_PROJECT_DIR:-}" ]] && wired_elsewhere 2>/dev/null; then exit 
   [[ -n "${message//[[:space:]]/}" ]] || exit 0
   mkdir -p "$inbox" || exit 0
   file="$inbox/$name-$(date +%s)"
-  if [[ -e "$file" ]]; then file="$file.$$"; fi
-  tmp="$inbox/.$(basename "$file").tmp"
+  tmp="$inbox/.${file##*/}.hook.$$.tmp" # this writer's own: the follower writes reports here too
   {
     echo "agent: $name"
     echo "time:  $(date '+%Y-%m-%d %H:%M:%S %Z')"
     printf '\n%s\n' "$message"
-  } >"$tmp" && mv "$tmp" "$file"
+  } >"$tmp" || { rm -f "$tmp"; exit 0; }
+  # Publish without overwriting: another stop or the follower can take the same name in the same second.
+  ln "$tmp" "$file" || ln "$tmp" "$file.$$"
+  rm -f "$tmp"
 } 2>/dev/null
 
 exit 0

@@ -64,6 +64,23 @@ def hook(env, stdin, _cwd=None, **extra):
     return run([str(HOOK)], _cwd, e, input=stdin)
 
 
+def test_hook_never_overwrites_another_writers_report(world, tmp_path):
+    """The follower can publish a report at the hook's chosen name between its check and its rename."""
+    from tests.test_outcomes import all_reports, rival_writer_bin
+    inbox = tmp_path / "hookbox"
+    inbox.mkdir()
+    done = rival_writer_bin(tmp_path / "rivalbin", inbox)
+    env = {**world.env, "PATH": f"{tmp_path / 'rivalbin'}:{world.env['PATH']}"}
+    r = hook(env, json.dumps({"last_assistant_message": "all done"}), AGENT_SESSION_NAME="a",
+             AGENT_SESSION_INBOX=str(inbox))
+    assert r.returncode == 0 and done.exists()
+    texts = all_reports(inbox)
+    assert len(texts) == 2 and "rival\n" in texts, texts
+    assert not list(inbox.glob(".*"))  # no temp file left behind
+    names = sorted(p.name for p in inbox.iterdir())
+    assert names[0].startswith("a-") and names[1] == names[0] + "." + names[1].rsplit(".", 1)[1]
+
+
 def test_hook_writes_report_only_when_both_vars_set(world, tmp_path):
     inbox = tmp_path / "hookbox"
     payload = json.dumps({"last_assistant_message": "all done"})

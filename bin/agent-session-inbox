@@ -98,19 +98,20 @@ stop=0        # set by follow_inbox's trap
 ships_pid=""  # the __ships call in flight, if any
 SHIPS_TICKS=100 # how long one __ships call may take, in tenths of a second (follow_inbox sets it)
 
-write_blocked_report() { # write_blocked_report <ships json> <name>: the report file, tmp + rename (as the Stop hook)
+write_blocked_report() { # write_blocked_report <ships json> <name>: the report file, tmp + no-clobber link (as the Stop hook)
   local file tmp when
   when="$(date '+%Y-%m-%d %H:%M:%S %Z')" && [[ -n "$when" ]] || return 1
   file="$INBOX/$2-$(date +%s)"
-  if [[ -e "$file" ]]; then file="$file.$$"; fi
-  tmp="$INBOX/.${file##*/}.tmp"
+  tmp="$INBOX/.${file##*/}.follow.$$.tmp" # this writer's own: the Stop hook writes reports here too
   if {
     echo "agent: $2"
     echo "time:  $when"
     echo
     jq -r --arg n "$2" '.ships[] | select(.role == "agent" and .name == $n) | .status
       | "blocked" + (if (.kind // "") != "" then " (\(.kind))" else "" end) + ": " + (.msg // "")' <<<"$1"
-  } >"$tmp" && mv "$tmp" "$file"; then
+  } >"$tmp" && { ln "$tmp" "$file" 2>/dev/null || ln "$tmp" "$file.$$"; }; then
+    # Published without overwriting: the hook can take the same name in the same second.
+    rm -f "$tmp"
     return 0
   fi
   rm -f "$tmp"

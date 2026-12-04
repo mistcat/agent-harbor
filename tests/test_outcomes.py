@@ -1868,3 +1868,48 @@ def test_follow_stopped_during_a_hung_status_check_claims_nothing(world, status,
     assert f.quiet(0.3)
     assert (world.inbox / "z-300").exists()
     assert not (world.inbox / "read" / "z-300").exists()
+
+
+def rival_writer_bin(directory, inbox):
+    """`mv` and `ln` first on PATH that, the first time either publishes a report into `inbox` (not read/, not a
+    dotfile), first drop another writer's report at that very name: the hook and the follower racing for one
+    agent in one second. The real tool then runs."""
+    directory.mkdir()
+    done = directory / "rival-written"
+    for tool in ("mv", "ln"):
+        (directory / tool).write_text(f"""#!/bin/sh
+for last; do :; done
+case "$last" in
+  "{inbox}"/read/*) ;;
+  "{inbox}"/[!.]*)
+    if [ ! -e "{done}" ] && [ ! -e "$last" ]; then printf 'rival\\n' >"$last"; : >"{done}"; fi ;;
+esac
+exec /bin/{tool} "$@"
+""")
+        (directory / tool).chmod(0o755)
+    return done
+
+
+def all_reports(inbox):
+    """Each report file's text, unread or read."""
+    return sorted(p.read_text() for p in [*inbox.glob("*"), *(inbox / "read").glob("*")] if p.is_file())
+
+
+def test_follower_never_overwrites_another_writers_report(world, status, followers):
+    """The Stop hook can publish a report at the follower's chosen name between its check and its rename."""
+    new(world, "a1")
+    status.set("a1", "blocked", "question", "Race?")
+    status.wait("a1", "blocked")
+    world.inbox.mkdir(parents=True, exist_ok=True)
+    done = rival_writer_bin(world.tmp / "rivalbin", world.inbox)
+    f = follower(world, env={**world.env, "PATH": f"{world.tmp / 'rivalbin'}:{world.env['PATH']}"})
+    followers.append(f)
+    Follower = type(f)
+    Follower.eventually(lambda: done.exists() and len(all_reports(world.inbox)) == 2, timeout=15)
+    texts = all_reports(world.inbox)
+    assert "rival\n" in texts
+    assert any(t.endswith("blocked (question): Race?\n") for t in texts), texts
+    Follower.eventually(lambda: not [p for p in world.inbox.glob(".*") if p.is_file()])  # no temp file left
+    time.sleep(1)
+    assert len(all_reports(world.inbox)) == 2  # and the episode isn't reported again
+    f.stop()
