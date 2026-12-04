@@ -7,8 +7,6 @@ local panel = require("agent_session.panel")
 
 local M = {}
 
-local FLAVOR = panel.FLAVOR
-
 function M.valid_name(name)
   if not (name:match("^[a-z0-9][a-z0-9%-]*$") and #name <= 41) then
     util.die("name must be lowercase letters, digits and dashes: '" .. name .. "'")
@@ -48,7 +46,7 @@ local function open_session(cfg, made, name, wt, branch, prompt, claude)
   local agent = { "/usr/bin/env", util.claude_config_env(),
                   "AGENT_SESSION_NAME=" .. name, "AGENT_SESSION_INBOX=" .. cfg.inbox, claude }
   if prompt ~= "" then agent[#agent + 1] = prompts.preamble(cfg, wt, branch) .. "\n" .. prompt end
-  local layout = { block = { flavor = FLAVOR, label = rexids.CLAUDE_LABEL,
+  local layout = { block = { flavor = panel.FLAVOR, label = rexids.CLAUDE_LABEL,
                            options = { command = agent, cwd = wt } } }
   if panel_bin then layout = panel.beside(layout, panel_bin, wt) end
   util.journal("label", label)
@@ -71,7 +69,7 @@ local function open_session(cfg, made, name, wt, branch, prompt, claude)
   if not shell then util.die("SHELL is not set") end
   local w, werr = rex.call("session.new_window", {
     session_id = sid, window_label = "Tests", focus = false,
-    layout = { block = { flavor = FLAVOR, options = { command = { shell }, cwd = wt,
+    layout = { block = { flavor = panel.FLAVOR, options = { command = { shell }, cwd = wt,
                                                        exit = { on_completion = false } } } },
   })
   if not w then util.die("couldn't open the Tests tab: " .. tostring(werr)) end
