@@ -179,3 +179,28 @@ def test_agent_session_is_found_beside_the_panel_when_not_on_path(tmp_path, monk
     monkeypatch.setattr(rexstatus.sys, "argv", [str(tmp_path / "elsewhere" / "agent-panel")])
     monkeypatch.setattr(rexstatus.sys, "executable", str(tmp_path / "nowhere" / "python"))
     assert RexStatus().exe is None
+
+
+def test_only_the_controllers_panel_reads_rex_every_2_s(tmp_path):
+    """Every agent has a panel, so only the controller's (which plays the fleet sounds) reads __ships every
+    REFRESH_S; a panel beside an agent only shows flags and reads every AGENT_REFRESH_S."""
+    from agent_panel.rexstatus import AGENT_REFRESH_S, REFRESH_S
+    assert (REFRESH_S, AGENT_REFRESH_S) == (2.0, 10.0)
+    root, (alpha, beta) = repo_with_worktrees(tmp_path)
+    cfg = tmp_path / "cfg"
+    for p, sid in ((root, "ctrl"), (alpha, "sa"), (beta, "sb")):
+        flotilla(cfg, p, sid)
+    out = ships_json(root, {"alpha": alpha, "beta": beta}, {"alpha": blocked()})
+    clock = [100.0]
+
+    def panel(cwd):
+        run = FakeRunner(out)
+        return Fleet(cwd, cfg, rex=RexStatus(runner=run, exe=EXE, background=False, clock=lambda: clock[0])), run
+
+    (ctrl, ctrl_run), (agent, agent_run) = panel(root), panel(alpha)
+    for _ in range(11):  # 10 seconds of 1-second polls
+        assert roots(ctrl.poll())["alpha"].status == "blocked"
+        assert agent.poll().agents[0].status == "blocked"  # read at once, then held
+        clock[0] += 1
+    assert len(ctrl_run.calls) == 6  # t = 0, 2, 4, 6, 8, 10
+    assert len(agent_run.calls) == 2  # t = 0, 10

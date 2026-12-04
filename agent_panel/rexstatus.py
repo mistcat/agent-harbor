@@ -2,8 +2,9 @@
 
 agent-session already finds every ship's Rex session (saved id, label fallback) and its Claude block; the panel
 asks it rather than re-deriving any of that. The call never starts a Rex server (AGENT_SESSION_NO_AUTOSTART=1),
-is bounded by TIMEOUT_S and runs off the UI thread at most every REFRESH_S. Any failure reads as None, and the
-panel then shows exactly what the transcripts say."""
+is bounded by TIMEOUT_S and runs off the UI thread at most every REFRESH_S on a controller's panel (it plays the
+fleet sounds), AGENT_REFRESH_S on a panel beside an agent (one per agent, showing flags only). Any failure reads as
+None, and the panel then shows exactly what the transcripts say."""
 import json
 import os
 import shutil
@@ -16,7 +17,8 @@ from collections.abc import Callable
 from pathlib import Path
 
 TIMEOUT_S = 2.0  # one __ships call may take this long
-REFRESH_S = 2.0  # how often the statuses are re-read
+REFRESH_S = 2.0  # how often a controller's panel re-reads the statuses
+AGENT_REFRESH_S = 10.0  # how often an agent's panel does
 BACKOFF_S = 10.0  # after a failed read (no Rex server, say), wait this long before the next
 
 
@@ -93,14 +95,15 @@ class RexStatus:
             return None
         return _parse(r.stdout or "") if r.returncode == 0 else None
 
-    def _refresh(self, root: Path) -> None:
+    def _refresh(self, root: Path, every: float) -> None:
         result = self.fetch(root)
         with self._lock:
             self._results[root] = result
-            self._due[root] = self.clock() + (REFRESH_S if result is not None else BACKOFF_S)
+            self._due[root] = self.clock() + (every if result is not None else BACKOFF_S)
             self._busy.discard(root)
 
-    def statuses(self, root: Path) -> dict[str, dict] | None:
+    def statuses(self, root: Path, every: float = REFRESH_S) -> dict[str, dict] | None:
+        """The last result; a refresh starts when `every` seconds have passed since the last one."""
         if not self.exe:
             return None
         with self._lock:
@@ -109,8 +112,8 @@ class RexStatus:
                 self._busy.add(root)
         if start:
             if self.background:
-                threading.Thread(target=self._refresh, args=(root,), daemon=True).start()
+                threading.Thread(target=self._refresh, args=(root, every), daemon=True).start()
             else:
-                self._refresh(root)
+                self._refresh(root, every)
         with self._lock:
             return self._results.get(root)

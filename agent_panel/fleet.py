@@ -11,7 +11,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
-from agent_panel.rexstatus import RexStatus
+from agent_panel.rexstatus import AGENT_REFRESH_S, REFRESH_S, RexStatus
 from agent_panel.session import Snapshot, Watcher, resolve_project
 
 RESCAN_S = 5.0  # how often `git worktree list` is re-run
@@ -205,7 +205,9 @@ class Fleet:
             if ship is not None:
                 paths[len(agents)] = path
                 agents += _rename(ship, self.keys[path], path, self._main is not None and _same(path, self._main))
-        statuses = self.rex.statuses(self._main) if self.rex is not None and self._main is not None else None
+        # Only a controller's panel needs Rex often (it plays the fleet sounds); an agent's shows flags only.
+        every = REFRESH_S if self.controller else AGENT_REFRESH_S
+        statuses = self.rex.statuses(self._main, every) if self.rex is not None and self._main is not None else None
         if statuses:
             for i, path in paths.items():
                 agents[i] = _mark_blocked(agents[i], path, statuses)
