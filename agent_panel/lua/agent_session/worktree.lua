@@ -61,6 +61,12 @@ local function open_session(cfg, made, name, wt, branch, prompt, claude)
   local ok, aerr = rexids.attach(sid)
   if not ok then util.die("couldn't attach to Rex session " .. sid .. ": " .. tostring(aerr)) end
   rexids.save(wt, sid)
+  -- Only a restored agent needs it (the launch env carries the inbox), so a failed write warns.
+  local iok, ierr = rexids.save_inbox(wt, cfg.inbox)
+  if not iok then
+    util.warn("warning: couldn't save the inbox path in " .. wt .. "'s git dir"
+              .. (ierr and (": " .. ierr) or "") .. "; if Rex restores this agent, it won't report")
+  end
   local shell = util.getenv("SHELL")
   if not shell then util.die("SHELL is not set") end
   local w, werr = rex.call("session.new_window", {

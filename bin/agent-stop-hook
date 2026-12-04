@@ -2,7 +2,12 @@
 # Claude Code Stop hook: tell the controller an agent stopped.
 #
 # Does nothing unless agent-session started this Claude, which sets AGENT_SESSION_NAME and
-# AGENT_SESSION_INBOX. Then writes one file <inbox>/<name>-<epoch> with the agent's name,
+# AGENT_SESSION_INBOX. A Claude that Rex restored after a restart has neither (a resumed program
+# gets a fresh login environment), so without them the identity comes from the project dir, but
+# only for a worktree `agent-session new` made: a linked worktree at <repo>-worktrees/<name> that
+# holds the saved Rex ID (.env or its git dir) and the inbox path `new` saved in its git dir
+# (agent-session-inbox). Env vars, when both are set, win. Then writes one file
+# <inbox>/<name>-<epoch> with the agent's name,
 # the time and the first lines of its last message (from the hook input, else the transcript;
 # no message, no file), for `agent-session inbox` to read.
 # Fires on every turn end, so a report means "look at this agent", not necessarily "it
@@ -12,7 +17,27 @@
 # session. It doesn't skip on stop_hook_active: that flag stays true on the real end of
 # a turn another Stop hook continued, and skipping would lose that report.
 
-[[ -n "${AGENT_SESSION_NAME:-}" && -n "${AGENT_SESSION_INBOX:-}" ]] || exit 0
+name="${AGENT_SESSION_NAME:-}" inbox="${AGENT_SESSION_INBOX:-}"
+# The first line of a file, or nothing.
+first_line() { local line=""; [[ -f "$1" ]] && IFS= read -r line <"$1"; printf '%s' "$line"; }
+# Identity from the project dir, as `new` saved it (never from config: `new` resolved the inbox).
+from_worktree() {
+  local dir="${CLAUDE_PROJECT_DIR%/}" gitdir id
+  [[ -n "$dir" && -f "$dir/.git" ]] || return 1            # a linked worktree, not the main checkout
+  [[ "$(basename "$(dirname "$dir")")" == *-worktrees ]] || return 1
+  [[ "$(basename "$dir")" =~ ^[a-z0-9][a-z0-9-]*$ ]] || return 1
+  gitdir="$(git -C "$dir" rev-parse --absolute-git-dir 2>/dev/null)" || return 1
+  id="$( { grep -E '^AGENT_SESSION_REX_ID=' "$dir/.env" 2>/dev/null || true; } | tail -n 1)"
+  id="${id#AGENT_SESSION_REX_ID=}" id="${id//[$'\r'\"\' ]/}"
+  [[ -n "$id" ]] || id="$(first_line "$gitdir/agent-session-rex-id")"
+  [[ -n "$id" ]] || return 1
+  inbox="$(first_line "$gitdir/agent-session-inbox")"
+  [[ -n "$inbox" ]] || return 1
+  name="$(basename "$dir")"
+}
+if [[ -z "$name" || -z "$inbox" ]]; then
+  from_worktree 2>/dev/null || exit 0
+fi
 # A project that wires its own copy (e.g. bin/agent-stop-hook from before this repo existed)
 # already reports; firing here too would double every report. Having the file isn't enough:
 # this repo's own worktrees carry bin/agent-stop-hook without running it. So stand down only
@@ -54,12 +79,12 @@ if [[ -n "${CLAUDE_PROJECT_DIR:-}" ]] && wired_elsewhere 2>/dev/null; then exit 
     fi
   fi
   [[ -n "${message//[[:space:]]/}" ]] || exit 0
-  mkdir -p "$AGENT_SESSION_INBOX" || exit 0
-  file="$AGENT_SESSION_INBOX/$AGENT_SESSION_NAME-$(date +%s)"
+  mkdir -p "$inbox" || exit 0
+  file="$inbox/$name-$(date +%s)"
   if [[ -e "$file" ]]; then file="$file.$$"; fi
-  tmp="$AGENT_SESSION_INBOX/.$(basename "$file").tmp"
+  tmp="$inbox/.$(basename "$file").tmp"
   {
-    echo "agent: $AGENT_SESSION_NAME"
+    echo "agent: $name"
     echo "time:  $(date '+%Y-%m-%d %H:%M:%S %Z')"
     printf '\n%s\n' "$message"
   } >"$tmp" && mv "$tmp" "$file"

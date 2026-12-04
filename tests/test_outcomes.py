@@ -987,6 +987,28 @@ def test_rex_id_saved_with_no_env_to_copy(world):
     assert git(world.wt("a1"), "status", "--porcelain") == ""  # .env is ignored: the tree stays clean
 
 
+@pytest.mark.parametrize("override", [False, True])
+def test_new_saves_inbox_path(world, override):
+    """`new` saves the resolved inbox in the worktree's git dir (never .env), so the Stop hook of an agent Rex
+    restored without its env still reports where the controller reads."""
+    if override:
+        world.env["AGENT_SESSION_INBOX"] = str(world.tmp / "my box")
+    inbox = world.tmp / "my box" if override else world.inbox
+    new(world, "a1")
+    wt = world.wt("a1")
+    gitdir = Path(git(wt, "rev-parse", "--absolute-git-dir"))
+    assert (gitdir / "agent-session-inbox").read_text() == f"{inbox}\n"
+    assert "AGENT_SESSION_INBOX" not in (wt / ".env").read_text()
+    # A restored agent's turn end: no AGENT_SESSION_* in the hook's env, only the project dir Claude sets.
+    env = {k: v for k, v in world.env.items() if not k.startswith("AGENT_SESSION_")}
+    env["CLAUDE_PROJECT_DIR"] = str(wt)
+    r = subprocess.run([str(BIN / "agent-stop-hook")], env=env, input=json.dumps({"last_assistant_message": "back"}),
+                       capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0
+    (report,) = [p for p in inbox.iterdir() if p.is_file()]
+    assert report.read_text().startswith("agent: a1\n") and "back" in report.read_text()
+
+
 def test_rex_id_in_worktree_git_dir_when_env_not_ignored(world):
     # A repo that doesn't ignore .env: a new .env would dirty the tree and block `done`.
     (world.repo / ".gitignore").write_text(".agent-session/\n")

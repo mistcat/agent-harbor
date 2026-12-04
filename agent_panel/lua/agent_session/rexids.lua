@@ -52,11 +52,15 @@ function M.destroy(id)
   return nil, tostring(err)
 end
 
--- The worktree's own git dir file for the ID (never shared with other worktrees), or nil.
-local function id_file(worktree)
+-- A file in the worktree's own git dir (never shared with other worktrees), or nil.
+local function git_dir_file(worktree, name)
   local r = util.run({ "git", "-C", worktree, "rev-parse", "--absolute-git-dir" }, { stderr = false })
   if not r.ok then return nil end
-  return util.strip_newlines(r.stdout) .. "/agent-session-rex-id"
+  return util.strip_newlines(r.stdout) .. "/" .. name
+end
+
+local function id_file(worktree)
+  return git_dir_file(worktree, "agent-session-rex-id")
 end
 
 -- The last AGENT_SESSION_REX_ID= value in a .env's text, without \r, quotes or spaces, or nil.
@@ -111,6 +115,17 @@ function M.save_in_git_dir(checkout, id)
   local f = id_file(checkout)
   if not f then return nil, nil end
   local ok, err = util.write_atomic(f, id .. "\n")
+  if not ok then return nil, tostring(err) end
+  return true
+end
+
+-- Save the resolved inbox path for the agent-stop-hook of a Claude that Rex restored without the
+-- env `new` launched it with: always in the worktree's own git dir (agent-session-inbox, one line),
+-- never in .env. Returns true; or nil and nil when there is no git dir; or nil and the write error.
+function M.save_inbox(worktree, inbox)
+  local f = git_dir_file(worktree, "agent-session-inbox")
+  if not f then return nil, nil end
+  local ok, err = util.write_atomic(f, inbox .. "\n")
   if not ok then return nil, tostring(err) end
   return true
 end
