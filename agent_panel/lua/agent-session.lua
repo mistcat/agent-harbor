@@ -53,7 +53,23 @@ local function legacy(args)
   return n and 128 + n or 1
 end
 
-local COMMANDS = { new = legacy, done = legacy, ls = legacy, peek = legacy, controller = legacy, panel = legacy }
+local COMMANDS = { controller = legacy, panel = legacy }
+
+function COMMANDS.new(args, root)
+  return load("agent_session.worktree").new(args, config.load(root), usage)
+end
+
+function COMMANDS.done(args, root)
+  return load("agent_session.worktree").done(args, config.load(root), usage)
+end
+
+function COMMANDS.ls(args, root)
+  return load("agent_session.inspect").ls(args, config.load(root))
+end
+
+function COMMANDS.peek(args, root)
+  return load("agent_session.inspect").peek(args, config.load(root), usage)
+end
 
 function COMMANDS.inbox(args, root)
   local cfg = config.load(root)

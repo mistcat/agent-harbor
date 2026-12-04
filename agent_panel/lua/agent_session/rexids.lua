@@ -28,6 +28,23 @@ function M.by_label(label)
   return nil
 end
 
+-- Attach this script to a session: every call on a session (view, new_window, destroy, block
+-- methods) needs it. Returns true, or nil and the error.
+function M.attach(id)
+  local r, err = rex.call("session.attach", { session_id = id })
+  if not r then return nil, err end
+  return true
+end
+
+-- Close a session and every program in it (`rex kill`). Returns true, or nil and the error.
+function M.destroy(id)
+  local ok, err = M.attach(id)
+  if not ok then return nil, err end
+  local r, derr = rex.call("session.destroy", { session_id = id })
+  if not r then return nil, derr end
+  return true
+end
+
 -- The worktree's own git dir file for the ID (never shared with other worktrees), or nil.
 local function id_file(worktree)
   local r = util.run({ "git", "-C", worktree, "rev-parse", "--absolute-git-dir" }, { stderr = false })

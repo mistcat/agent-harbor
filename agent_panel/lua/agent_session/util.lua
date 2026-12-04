@@ -94,6 +94,65 @@ function M.run(argv, opts)
            stdout = r.stdout or "", stderr = r.stderr or "" }
 end
 
+-- A line on stdout, flushed (the `== …` progress lines go out as each step starts).
+function M.say(line)
+  io.stdout:write(line, "\n")
+  io.stdout:flush()
+end
+
+-- util.run, with the command's stderr passed through to ours as it is (git's own messages, as
+-- the bash showed them). The result's stdout is left to the caller.
+function M.sh(argv, opts)
+  local r = M.run(argv, opts)
+  if r.stderr ~= "" then
+    io.stderr:write(r.stderr)
+    io.stderr:flush()
+  end
+  return r
+end
+
+-- A step that must work (bash's `set -e`): run it with its stdout and stderr passed through, and
+-- on failure leave with its exit status.
+function M.must(argv, opts)
+  local r = M.sh(argv, opts)
+  if r.stdout ~= "" then
+    io.stdout:write(r.stdout)
+    io.stdout:flush()
+  end
+  if not r.ok then M.exit(r.code > 0 and r.code or 1) end
+  return r
+end
+
+-- `x="$(cmd)"` under `set -e`: the command's stdout, its stderr passed through, and on failure
+-- leave with its exit status.
+function M.must_output(argv, opts)
+  local r = M.sh(argv, opts)
+  if not r.ok then M.exit(r.code > 0 and r.code or 1) end
+  return r.stdout
+end
+
+-- `test <flag> <path>` (-e, -f, -d: these follow symlinks, as bash's [[ ]] does).
+function M.test(flag, path)
+  return M.run({ "/bin/test", flag, path }, { stdout = false, stderr = false }).ok
+end
+
+-- `command -v <name>` on the caller's PATH, as an absolute path, or nil. Rex runs the panes and
+-- `rex.exec` with its own environment, so programs are found here and launched by full path.
+function M.which(name)
+  local opts = { stderr = false }
+  local path = M.args.env and M.args.env.PATH
+  if path then opts.env = { PATH = path } end
+  local r = M.run({ "/bin/sh", "-c", 'command -v "$1"', "sh", name }, opts)
+  if not r.ok then return nil end
+  local found = M.strip_newlines(r.stdout)
+  if found == "" or found:find("\n", 1, true) then return nil end
+  if found:sub(1, 1) ~= "/" then
+    if not found:find("/", 1, true) then return nil end -- a builtin or function, not a program
+    found = (M.args.cwd or ".") .. "/" .. found
+  end
+  return found
+end
+
 -- The main checkout of the repo the caller is in (first `git worktree list` entry), or nil.
 function M.repo_root()
   local r = M.run({ "git", "worktree", "list", "--porcelain" }, { stderr = false })
