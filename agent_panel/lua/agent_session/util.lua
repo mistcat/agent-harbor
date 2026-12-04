@@ -72,7 +72,9 @@ end
 -- One line in the launcher's journal (args.journal), opened, appended and closed each time so a
 -- line is on disk the moment it is written. `new` records what it is about to make there; if
 -- `rex do` is stopped by a signal (no Lua runs after one), the launcher reads the journal and rolls
--- back. Lines: "<key> <value>", or a bare key. Best effort: no journal, no record.
+-- back. Lines: "<key> <value>", or a bare key; a "finished" line means there is nothing to undo
+-- (util.main writes it, and `new` writes it as soon as setup succeeds, before printing the
+-- summary). Best effort: no journal, no record.
 function M.journal(key, value)
   local path = M.args and M.args.journal
   if not path or path == "" then return end

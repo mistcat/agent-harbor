@@ -150,6 +150,9 @@ function M.new(args, cfg, usage)
     sid = open_session(cfg, made, name, wt, branch, prompt, claude)
   end)
   if not ok then rollback(cfg, made, err) end
+  -- Set up: from here a signal (say while the summary prints) must undo nothing, so tell the
+  -- launcher before printing anything more.
+  util.journal("finished")
 
   io.stdout:write("\n",
     "Ready.\n",
