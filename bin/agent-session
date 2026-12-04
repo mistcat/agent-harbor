@@ -102,13 +102,20 @@ json_str() { # json_str <text>: REPLY = <text> as a JSON string
   REPLY="\"$s\""
 }
 
-# The arguments for the Lua script: argv, cwd, this directory, and the variables it reads (unset
-# ones left out; Rex scripts don't see the caller's environment otherwise).
+tmp="$(mktemp "${TMPDIR:-/tmp}/agent-session.XXXXXX")" || die "can't create a temp file"
+journal="$(mktemp "${TMPDIR:-/tmp}/agent-session-journal.XXXXXX")" || { rm -f "$tmp"; die "can't create a temp file"; }
+trap 'rm -f "$tmp" "$tmp.err" "$journal"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+# The arguments for the Lua script: argv, cwd, this directory, the journal, and the variables it
+# reads (unset ones left out; Rex panes don't see the caller's environment otherwise).
 json='{"argv":['
 sep=""
 for a in "$@"; do json_str "$a"; json+="$sep$REPLY"; sep=","; done
 json_str "$PWD"; json+="],\"cwd\":$REPLY"
-json_str "$HERE"; json+=",\"bin_dir\":$REPLY,\"env\":{"
+json_str "$HERE"; json+=",\"bin_dir\":$REPLY"
+json_str "$journal"; json+=",\"journal\":$REPLY,\"env\":{"
 sep=""
 for v in AGENT_SESSION_INBOX AGENT_SESSION_CONTROLLER_MODEL AGENT_SESSION_ADVISOR_MODEL AGENT_SESSION_PANEL \
          CLAUDE_CONFIG_DIR XDG_STATE_HOME HOME SHELL PATH; do
@@ -116,11 +123,6 @@ for v in AGENT_SESSION_INBOX AGENT_SESSION_CONTROLLER_MODEL AGENT_SESSION_ADVISO
   json_str "${!v}"; json+="$sep\"$v\":$REPLY"; sep=","
 done
 json+="}}"
-
-tmp="$(mktemp "${TMPDIR:-/tmp}/agent-session.XXXXXX")" || die "can't create a temp file"
-trap 'rm -f "$tmp" "$tmp.err"' EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
 printf '%s' "$json" >"$tmp" || die "can't write $tmp"
 
 # Rex's own failures (no server, say) print "Error: ..."; check the server first (which also
@@ -138,8 +140,58 @@ rex ls --json >/dev/null 2>"$tmp.err" || {
 
 if [[ "${1:-}" == inbox ]]; then
   inbox="$(rex do "$LUA" --args "@$tmp")" || exit
-  rm -f "$tmp" "$tmp.err"
+  rm -f "$tmp" "$tmp.err" "$journal"
   trap - EXIT INT TERM
   exec "$HERE/agent-session-inbox" "$inbox" "${@:2}"
 fi
+
+# Undo what an interrupted `new` made, from the journal the Lua wrote (util.journal): `rex do`
+# stops a script dead on a signal, so its own rollback never runs. Fixed order, every step
+# idempotent and quiet about things that aren't there: the session (by ID, else by the label it
+# was being created under, looked for again a second later in case the create was in flight), the
+# worktree, then the branch, only if `new` recorded making it. rex.exec children (git, cp) have
+# already exited by now: Rex ends them with the script (see ai-ops/local-config/rex-lua-notes.md).
+replay_journal() {
+  local line root="" wt="" label="" branch="" sid="" i
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    case "$line" in
+      "root "*) root="${line#root }" ;;
+      "wt "*) wt="${line#wt }" ;;
+      "label "*) label="${line#label }" ;;
+      "branch "*) branch="${line#branch }" ;;
+      "sid "*) sid="${line#sid }" ;;
+    esac
+  done <"$journal"
+  [[ -n "$root" && -n "$wt" ]] || return 0
+  echo "== Setup failed; rolling back" >&2
+  if [[ -n "$sid" ]]; then
+    rex kill "$sid" >/dev/null 2>&1
+  elif [[ -n "$label" ]]; then
+    rex kill "$label" >/dev/null 2>&1
+    sleep 1
+    rex kill "$label" >/dev/null 2>&1
+  fi
+  for i in 1 2 3 4 5; do
+    git -C "$root" worktree remove --force "$wt" >/dev/null 2>&1
+    [[ -e "$wt" ]] || break
+    sleep 0.2
+  done
+  git -C "$root" worktree prune >/dev/null 2>&1
+  [[ -z "$branch" ]] || git -C "$root" branch -D "$branch" >/dev/null 2>&1
+  return 0
+}
+
+# A signal here waits for `rex do` to end (bash runs a trap after the foreground command), then
+# exits 130/143 as bash's own EXIT trap did; the journal decides whether there is anything to undo.
+sig=""
+trap 'sig=130' INT
+trap 'sig=143' TERM
 rex do "$LUA" --args "@$tmp"
+status=$?
+if [[ -s "$journal" ]] && ! grep -qx finished "$journal"; then
+  trap '' INT TERM # finish the rollback
+  replay_journal
+  exit "${sig:-$status}"
+fi
+[[ -z "$sig" ]] || exit "$sig"
+exit "$status"

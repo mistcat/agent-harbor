@@ -51,11 +51,13 @@ local function open_session(cfg, made, name, wt, branch, prompt, claude)
     layout = { split = { direction = "horizontal", ratio = panel.RATIO, before = layout,
                          after = panel.block(panel_bin, wt) } }
   end
+  util.journal("label", label)
   local s, err = rex.call("session.create", { label = label,
                                                initial_windows = { { window_label = "Agent", layout = layout } } })
   if not s then util.die("couldn't open Rex session '" .. label .. "': " .. tostring(err)) end
   local sid = s.session_id
   made.sid = sid
+  util.journal("sid", sid)
   local ok, aerr = rexids.attach(sid)
   if not ok then util.die("couldn't attach to Rex session " .. sid .. ": " .. tostring(aerr)) end
   rexids.save(wt, sid)
@@ -103,6 +105,11 @@ function M.new(args, cfg, usage)
   end
 
   util.say("== Creating worktree " .. wt)
+  -- What an interrupted `new` leaves for the launcher to undo (see util.journal): the worktree
+  -- path before it exists (the checks above found nothing there), the branch only once
+  -- `worktree add -b` has made it, so a user's own branch is never on the list.
+  util.journal("root", cfg.root)
+  util.journal("wt", wt)
   util.must({ "mkdir", "-p", cfg.worktrees })
   local made = { wt = wt }
   -- The local base branch can lag origin (someone else pushed), so fetch first and fail rather
@@ -117,6 +124,7 @@ function M.new(args, cfg, usage)
     util.must({ "git", "-C", cfg.root, "worktree", "add", "--quiet", "--no-track", "-b", branch, wt,
                 "origin/" .. cfg.base })
     made.branch = branch
+    util.journal("branch", branch)
   end
 
   local sid
@@ -171,7 +179,11 @@ function M.done(args, cfg, usage)
   local sid = rexids.agent_sid(cfg, name)
   if sid then
     util.say("== Closing Rex session " .. sid)
-    rexids.destroy(sid)
+    local ok, err = rexids.destroy(sid)
+    if not ok then
+      io.stderr:write(err, "\n")
+      io.stderr:flush()
+    end
   end
 
   util.say("== Removing worktree")

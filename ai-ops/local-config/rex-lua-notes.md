@@ -205,3 +205,15 @@ Results:
 
 - `rex.every(seconds, fn)` exists (timers).
 - `rex.exec{"ls","-1",dir}` is the way to list a directory (no `io.popen`, no `lfs`).
+- **`rex.exec` children and a signalled `rex do`** (Task 7 probe, `rex.exec{"/bin/sh","-c",…}` running
+  `sleep 30`, with the signal sent to `rex do` alone and to its process group, SIGINT and SIGTERM):
+  - The children are in `rex do`'s process group.
+  - An ordinary child is already gone when `rex do` exits (130), even when only `rex do` was signalled.
+    Rex ends the commands it started as it stops.
+  - A child that ignores SIGINT/SIGTERM (`trap "" INT TERM`) outlives `rex do`. Rex doesn't SIGKILL.
+  - So git and cp, which don't ignore those signals, have exited before the launcher's journal replay
+    runs. The replay still retries `git worktree remove` briefly in case a lock is held.
+- `rex.exec` children inherit the caller's environment (`FOO=probe rex do -e 'return rex.exec({"/usr/bin/env"}).stdout'`
+  shows `FOO=probe`); only panes start with Rex's fresh environment.
+- `com.superlogical.terminal.format` without `max_bytes` fails with `too_large` (status 413) on a few MB of
+  scrollback. Pass `max_bytes = 983040`, then read the rest with `blob_read` (`id`, `offset`) until `eof`.

@@ -133,4 +133,26 @@ function TestRexIds:test_parse_env_id()
   lu.assertNil(rexids.parse_env_id(" AGENT_SESSION_REX_ID=x\n# AGENT_SESSION_REX_ID=y\n"))
 end
 
+function TestUtil:test_status_is_the_shells_exit_status()
+  lu.assertEquals(util.status({ ok = true, code = 0 }), 0)
+  lu.assertEquals(util.status({ ok = false, code = 128 }), 128)
+  lu.assertEquals(util.status({ ok = false, code = -1, signal = "SIGINT" }), 130)
+  lu.assertEquals(util.status({ ok = false, code = -1, signal = "SIGTERM" }), 143)
+  lu.assertEquals(util.status({ ok = false, code = -1, signal = "SIGWINCH" }), 1)
+  lu.assertEquals(util.status({ ok = false, code = 0 }), 1) -- timed out: never 0
+end
+
+function TestUtil:test_journal_appends_one_line_per_entry()
+  local dir = H.tmpdir()
+  local path = dir .. "/journal"
+  util.journal("wt", "/x/my proj-worktrees/a1") -- no journal in the args: nothing written
+  lu.assertNil(util.read(path))
+  util.args.journal = path
+  util.journal("wt", "/x/my proj-worktrees/a1")
+  util.journal("branch", "agent/a1")
+  util.journal("finished")
+  lu.assertEquals(util.read(path), "wt /x/my proj-worktrees/a1\nbranch agent/a1\nfinished\n")
+  H.rmtree(dir)
+end
+
 os.exit(lu.LuaUnit.run())

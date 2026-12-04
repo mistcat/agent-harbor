@@ -63,10 +63,11 @@ local function agent_screen(sid)
                                      { session_id = sid, block_id = block, id = r.id, offset = offset,
                                        max_bytes = MAX_BYTES })
       if not b then fail(berr) end
-      parts[#parts + 1] = b.data
-      offset = offset + #b.data
+      local data = b.data or ""
+      parts[#parts + 1] = data
+      offset = offset + #data
       if b.eof then break end
-      if b.data == "" then fail("the screen text stopped short") end
+      if data == "" then fail("the screen text stopped short") end
     end
   end
   return table.concat(parts) .. "\n"
@@ -84,7 +85,7 @@ function M.peek(args, cfg, usage)
   -- tail's own complaint).
   local r = util.sh({ "tail", "-n", lines }, { stdin = agent_screen(sid) })
   io.stdout:write(r.stdout)
-  if not r.ok then return r.code > 0 and r.code or 1 end
+  if not r.ok then return util.status(r) end
   return 0
 end
 

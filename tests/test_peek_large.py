@@ -8,15 +8,10 @@ import time
 
 import pytest
 
-from tests.test_outcomes import SESSION, make_world
+from tests.test_outcomes import SESSION
 
 
-@pytest.fixture
-def world(tmp_path, rex_server, fakes):
-    yield make_world(tmp_path, rex_server, fakes)
-    rex_server.kill_all()
-
-
+@pytest.mark.slow
 def test_peek_reads_a_scrollback_larger_than_one_reply(world):
     d = world.tmp / "loud-claude"
     d.mkdir()

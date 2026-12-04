@@ -5,17 +5,9 @@ client side, so a pipe's text is never half-eaten by an emptiness check before i
 """
 import subprocess
 
-import pytest
-
-from tests.test_outcomes import PREAMBLE_FIRST_LINE, SESSION, claude_run, make_world
+from tests.test_outcomes import PREAMBLE_FIRST_LINE, SESSION, claude_run
 
 TEXT = "piped task \"quoted\" 'single'\n$HOME `ls`\n\nlast line"
-
-
-@pytest.fixture
-def world(tmp_path, rex_server, fakes):
-    yield make_world(tmp_path, rex_server, fakes)
-    rex_server.kill_all()
 
 
 def test_prompt_file_from_stdin(world):

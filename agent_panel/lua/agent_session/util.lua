@@ -62,7 +62,21 @@ function M.report(err)
   return 1
 end
 
--- Run fn(args) and exit with its result (a number, or 0), or report its error.
+-- One line in the launcher's journal (args.journal), opened, appended and closed each time so a
+-- line is on disk the moment it is written. `new` records what it is about to make there; if
+-- `rex do` is stopped by a signal (no Lua runs after one), the launcher reads the journal and rolls
+-- back. Lines: "<key> <value>", or a bare key. Best effort: no journal, no record.
+function M.journal(key, value)
+  local path = M.args and M.args.journal
+  if not path or path == "" then return end
+  local f = io.open(path, "ab")
+  if not f then return end
+  f:write(key, value and (" " .. value) or "", "\n")
+  f:close()
+end
+
+-- Run fn(args) and exit with its result (a number, or 0), or report its error. Either way the
+-- journal gets "finished": Lua ended on its own, so the launcher has nothing to undo.
 function M.main(fn)
   M.args = rex.args or {}
   M.args.argv = M.args.argv or {}
@@ -75,6 +89,7 @@ function M.main(fn)
   elseif type(result) == "number" then
     code = result
   end
+  M.journal("finished")
   io.stdout:flush()
   io.stderr:flush()
   os.exit(code)
@@ -92,6 +107,19 @@ function M.run(argv, opts)
   end
   return { ok = r.ok and true or false, code = r.code, signal = r.signal,
            stdout = r.stdout or "", stderr = r.stderr or "" }
+end
+
+local SIGNALS = { SIGHUP = 1, SIGINT = 2, SIGQUIT = 3, SIGKILL = 9, SIGUSR1 = 30, SIGUSR2 = 31, SIGPIPE = 13,
+                  SIGALRM = 14, SIGTERM = 15 }  -- macOS numbers
+
+-- A finished command's exit status as the shell reports it: its code, or 128+n when signal n
+-- ended it; a failure is never 0.
+function M.status(r)
+  if r.code and r.code > 0 then return r.code end
+  local n = r.signal and SIGNALS[r.signal]
+  if n then return 128 + n end
+  if r.ok then return 0 end
+  return 1
 end
 
 -- A line on stdout, flushed (the `== …` progress lines go out as each step starts).
@@ -119,7 +147,7 @@ function M.must(argv, opts)
     io.stdout:write(r.stdout)
     io.stdout:flush()
   end
-  if not r.ok then M.exit(r.code > 0 and r.code or 1) end
+  if not r.ok then M.exit(M.status(r)) end
   return r
 end
 
@@ -127,7 +155,7 @@ end
 -- leave with its exit status.
 function M.must_output(argv, opts)
   local r = M.sh(argv, opts)
-  if not r.ok then M.exit(r.code > 0 and r.code or 1) end
+  if not r.ok then M.exit(M.status(r)) end
   return r.stdout
 end
 
@@ -136,8 +164,10 @@ function M.test(flag, path)
   return M.run({ "/bin/test", flag, path }, { stdout = false, stderr = false }).ok
 end
 
--- `command -v <name>` on the caller's PATH, as an absolute path, or nil. Rex runs the panes and
--- `rex.exec` with its own environment, so programs are found here and launched by full path.
+-- `command -v <name>` on the caller's PATH, as an absolute path, or nil. Rex panes start with Rex's
+-- own fresh environment, so the programs they run are found here and launched by full path.
+-- (`rex.exec` children do inherit the caller's environment; PATH is passed explicitly anyway, from
+-- the launcher's args.)
 function M.which(name)
   local opts = { stderr = false }
   local path = M.args.env and M.args.env.PATH

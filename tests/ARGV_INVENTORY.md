@@ -188,3 +188,16 @@ Places where the rewrite knowingly differs from the bash, so no test should pin 
   the temp file). Ctrl-C (the whole process group) and `inbox`, which `exec`s bash, are unaffected.
 - With no reachable Rex server every subcommand, usage included, fails with one `agent-session:` line and Rex's exit
   status (4 for "no server, autostart disabled"); Rex is required (spec decision 7).
+
+Accepted at the Task 7 review (`new`, `done`, `ls`, `peek` in Lua):
+
+- A failed Rex call made from Lua (session create, attach, Tests window, view, format) exits 1 with an
+  `agent-session:` message in our words. Lua Rex calls have no CLI exit status to pass on.
+- An option given without its value (`--branch`, `--prompt`, `--prompt-file` as the last argument) prints usage and
+  exits 1. Bash died with "unbound variable".
+- With `SHELL` unset, `new` dies cleanly (`agent-session: SHELL is not set`) and rolls back.
+- `jq` is no longer required by `new`, `done`, `ls` or `peek`.
+- The Claude block in the Agent tab has no label of its own; the server names it `shell`.
+- `done`: a failing `git status --porcelain` in the worktree is now fatal (git's error, git's status). Bash ignored it.
+- An interrupted `new` (SIGINT/SIGTERM) rolls back from the launcher's journal, as bash's EXIT trap did. Rex's own
+  `Error: interrupted` line from `rex do` comes before the `== Setup failed; rolling back` notice on stderr.

@@ -33,9 +33,6 @@ local function usage()
   util.exit(1)
 end
 
-local SIGNALS = { SIGHUP = 1, SIGINT = 2, SIGQUIT = 3, SIGKILL = 9, SIGUSR1 = 30, SIGUSR2 = 31, SIGPIPE = 13,
-                  SIGALRM = 14, SIGTERM = 15 }  -- macOS numbers
-
 -- Not yet ported: run the old bash body with the same arguments, streaming its output, and exit
 -- with its status.
 local function legacy(args)
@@ -47,10 +44,7 @@ local function legacy(args)
     stderr = function(s) io.stderr:write(s); io.stderr:flush() end,
   })
   if not h then util.die("can't run agent-session-legacy: " .. tostring(err)) end
-  local r = h:wait()
-  if r.code >= 0 then return r.code end
-  local n = SIGNALS[r.signal]
-  return n and 128 + n or 1
+  return util.status(h:wait())
 end
 
 local COMMANDS = { controller = legacy, panel = legacy }

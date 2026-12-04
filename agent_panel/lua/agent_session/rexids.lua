@@ -36,13 +36,20 @@ function M.attach(id)
   return true
 end
 
--- Close a session and every program in it (`rex kill`). Returns true, or nil and the error.
+-- Close a session and every program in it. Returns true, or nil and the error. session.destroy
+-- needs this script attached to the session; when attaching or destroying fails, `rex kill <id>`
+-- (which attaches on its own) has a second go, so a rollback after a failed attach still closes it.
 function M.destroy(id)
   local ok, err = M.attach(id)
-  if not ok then return nil, err end
-  local r, derr = rex.call("session.destroy", { session_id = id })
-  if not r then return nil, derr end
-  return true
+  if ok then
+    local r, derr = rex.call("session.destroy", { session_id = id })
+    if r then return true end
+    err = derr
+  end
+  local r = util.run({ "rex", "kill", id }, { stdout = false })
+  if r.ok then return true end
+  if r.stderr ~= "" then return nil, util.strip_newlines(r.stderr) end
+  return nil, tostring(err)
 end
 
 -- The worktree's own git dir file for the ID (never shared with other worktrees), or nil.
