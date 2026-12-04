@@ -1,5 +1,5 @@
 -- `new` and `done`: an agent's worktree, branch and Rex session, made and torn down. Same steps,
--- output and refusals as cmd_new/cmd_done in bin/agent-session-legacy.
+-- output and refusals as cmd_new/cmd_done in the bash agent-session they replace.
 local util = require("agent_session.util")
 local rexids = require("agent_session.rexids")
 local prompts = require("agent_session.prompts")
@@ -47,10 +47,7 @@ local function open_session(cfg, made, name, wt, branch, prompt, claude)
                   "AGENT_SESSION_NAME=" .. name, "AGENT_SESSION_INBOX=" .. cfg.inbox, claude }
   if prompt ~= "" then agent[#agent + 1] = prompts.preamble(cfg, wt, branch) .. "\n" .. prompt end
   local layout = { block = { flavor = FLAVOR, options = { command = agent, cwd = wt } } }
-  if panel_bin then
-    layout = { split = { direction = "horizontal", ratio = panel.RATIO, before = layout,
-                         after = panel.block(panel_bin, wt) } }
-  end
+  if panel_bin then layout = panel.beside(layout, panel_bin, wt) end
   util.journal("label", label)
   local s, err = rex.call("session.create", { label = label,
                                                initial_windows = { { window_label = "Agent", layout = layout } } })

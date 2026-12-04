@@ -1,7 +1,7 @@
 -- agent-session, run by the bin/agent-session launcher as
 --   rex do <real path of this file> --args @<json>
 -- with { argv, cwd, env, bin_dir } (see agent_session/util.lua). Usage text and subcommand dispatch
--- live here; the command surface is the one documented in bin/agent-session-legacy.
+-- live here; the command surface is the one documented in bin/agent-session.
 --
 -- `inbox` is special: this script only loads the config and prints the resolved inbox path, and
 -- the launcher then execs bin/agent-session-inbox with it, so Monitor's SIGTERM reaches bash (a
@@ -33,21 +33,15 @@ local function usage()
   util.exit(1)
 end
 
--- Not yet ported: run the old bash body with the same arguments, streaming its output, and exit
--- with its status.
-local function legacy(args)
-  local argv = { args.bin_dir .. "/agent-session-legacy" }
-  for _, a in ipairs(args.argv) do argv[#argv + 1] = a end
-  local h, err = rex.exec.start(argv, {
-    cwd = args.cwd,
-    stdout = function(s) io.stdout:write(s); io.stdout:flush() end,
-    stderr = function(s) io.stderr:write(s); io.stderr:flush() end,
-  })
-  if not h then util.die("can't run agent-session-legacy: " .. tostring(err)) end
-  return util.status(h:wait())
+local COMMANDS = {}
+
+function COMMANDS.controller(args, root)
+  return load("agent_session.controller").controller(args, config.load(root))
 end
 
-local COMMANDS = { controller = legacy, panel = legacy }
+function COMMANDS.panel(args, root)
+  return load("agent_session.controller").panel(args, config.load(root))
+end
 
 function COMMANDS.new(args, root)
   return load("agent_session.worktree").new(args, config.load(root), usage)

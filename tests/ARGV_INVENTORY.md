@@ -201,3 +201,17 @@ Accepted at the Task 7 review (`new`, `done`, `ls`, `peek` in Lua):
 - `done`: a failing `git status --porcelain` in the worktree is now fatal (git's error, git's status). Bash ignored it.
 - An interrupted `new` (SIGINT/SIGTERM) rolls back from the launcher's journal, as bash's EXIT trap did. Rex's own
   `Error: interrupted` line from `rex do` comes before the `== Setup failed; rolling back` notice on stderr.
+
+Task 9 (`controller`, `panel`, `rexclaude --solo` in Lua):
+
+- `controller` and `rexclaude --solo` look up `claude` only when they are about to open a session, so switching to
+  an open controller or solo session works with no `claude` on PATH (tests/test_switch_without_claude.py). Bash
+  checked for `claude` first.
+- `controller` with `SHELL` unset dies cleanly (`agent-session: SHELL is not set`) before opening anything. Bash
+  opened the session, then died with "SHELL: unbound variable".
+- `jq` is no longer required by `controller`, `panel` or `rexclaude`.
+- The app switch (`show_in_app`) is the same CLI form (`rex client ls --json`, then `rex -C <app> do
+  session.select`), silent and best effort: it never prints or fails the command. It can't be exercised on the
+  private server (no app client); the Lua unit suite covers the choice of app with a canned listing.
+- `rexclaude --solo` (or outside a repo) with no reachable Rex server fails with one `rexclaude:` line and Rex's
+  exit status, as `agent-session` does. In a repo, rexclaude still hands off to `agent-session controller`.

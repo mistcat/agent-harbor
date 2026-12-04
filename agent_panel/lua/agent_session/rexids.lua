@@ -116,6 +116,24 @@ function M.agent_sid(cfg, name)
   return nil
 end
 
+-- Bring a session up in the first connected Rex app, if there is one, the way the CLI does it:
+-- `rex client ls --json`, then `rex -C <app> do session.select session_id=<id>`. Best effort and
+-- silent: no app, a failed listing or a failed select never fails (or prints from) the command.
+function M.show_in_app(id)
+  pcall(function()
+    local r = util.run({ "rex", "client", "ls", "--json" }, { stderr = false })
+    if not r.ok then return end
+    local data = rex.json.decode(r.stdout)
+    for _, c in ipairs(type(data) == "table" and data.clients or {}) do
+      if c.info and c.info.kind == "app" and c.connection_state == "connected" and c.client_id then
+        util.run({ "rex", "-C", c.client_id, "do", "session.select", "session_id=" .. id },
+                 { stdout = false, stderr = false })
+        return
+      end
+    end
+  end)
+end
+
 -- The controller's Rex session: the ID `controller` recorded, while that session is open (it
 -- survives a rename), else the one labelled <prefix>controller.
 function M.controller_sid(cfg)

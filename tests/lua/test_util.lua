@@ -121,6 +121,8 @@ end
 
 TestRexIds = {}
 
+function TestRexIds:setUp() H.reset() end
+
 function TestRexIds:test_parse_env_id()
   lu.assertNil(rexids.parse_env_id(nil))
   lu.assertNil(rexids.parse_env_id("SECRET=1\n"))
@@ -131,6 +133,50 @@ function TestRexIds:test_parse_env_id()
   lu.assertEquals(rexids.parse_env_id("AGENT_SESSION_REX_ID=a=b\n"), "a=b")
   lu.assertNil(rexids.parse_env_id("AGENT_SESSION_REX_ID=old\nAGENT_SESSION_REX_ID=\n"))
   lu.assertNil(rexids.parse_env_id(" AGENT_SESSION_REX_ID=x\n# AGENT_SESSION_REX_ID=y\n"))
+end
+
+-- show_in_app against a canned `rex client ls --json` (decoded by a stub: plain Lua has no JSON).
+local function show_in_app_with(listing, exec_ok)
+  rex.json = { decode = function(text)
+    lu.assertEquals(text, "LISTING")
+    return listing
+  end }
+  H.exec_handler = function(argv)
+    if argv[2] == "client" then return { ok = exec_ok ~= false, code = 0, stdout = "LISTING", stderr = "" } end
+    return { ok = true, code = 0, stdout = "", stderr = "" }
+  end
+  rexids.show_in_app("session:s1")
+  rex.json = nil
+  local argvs = {}
+  for _, c in ipairs(H.exec_calls) do argvs[#argvs + 1] = c.argv end
+  return argvs
+end
+
+local LS = { "rex", "client", "ls", "--json" }
+
+function TestRexIds:test_show_in_app_selects_in_the_first_connected_app()
+  local argvs = show_in_app_with({ clients = {
+    { client_id = "c-cli", info = { kind = "cli" }, connection_state = "connected" },
+    { client_id = "c-gone", info = { kind = "app" }, connection_state = "disconnected" },
+    { client_id = "c-app", info = { kind = "app" }, connection_state = "connected" },
+    { client_id = "c-app2", info = { kind = "app" }, connection_state = "connected" },
+  } })
+  lu.assertEquals(argvs, { LS, { "rex", "-C", "c-app", "do", "session.select", "session_id=session:s1" } })
+  lu.assertEquals(H.exec_calls[2].opts, { stdout = false, stderr = false, cwd = "/nowhere" })
+end
+
+function TestRexIds:test_show_in_app_without_an_app_or_listing_does_nothing_quietly()
+  lu.assertEquals(show_in_app_with({ clients = {} }), { LS })
+  H.reset()
+  lu.assertEquals(show_in_app_with(nil), { LS })
+  H.reset()
+  lu.assertEquals(show_in_app_with({ clients = "junk" }), { LS })
+  H.reset()
+  lu.assertEquals(show_in_app_with({}, false), { LS })
+  H.reset()
+  H.exec_handler = function() error("exec blew up") end
+  local err = H.stderr_of(function() rexids.show_in_app("session:s1") end)
+  lu.assertEquals(err, "")
 end
 
 function TestUtil:test_status_is_the_shells_exit_status()

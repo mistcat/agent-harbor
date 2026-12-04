@@ -13,18 +13,19 @@
 # In a repo that opted in (git config --local agent-session.useProjectScript true), the
 # controller is the repo's own bin/agent-session instead of the shared one.
 # AGENT_SESSION_PANEL=0 skips the panel; a panel problem never fails the launch.
+#
+# This file is only the launcher: in a repo it hands off to `agent-session controller`; the solo
+# session is Lua (agent_panel/lua/rexclaude.lua, package data) run by `rex do`.
 set -euo pipefail
 
-PROG=rexclaude
 HERE="${BASH_SOURCE[0]}"
 while [[ -L "$HERE" ]]; do
   link="$(readlink "$HERE")"
   [[ "$link" == /* ]] && HERE="$link" || HERE="$(dirname "$HERE")/$link"
 done
 HERE="$(cd "$(dirname "$HERE")" && pwd)"
-# shellcheck source=agent-session-lib.sh
-source "$HERE/agent-session-lib.sh"
 
+die() { echo "rexclaude: $*" >&2; exit 1; }
 usage() { sed -n '2,15p' "$0" | sed 's/^# \{0,3\}//'; }
 
 solo=0
@@ -53,28 +54,69 @@ if [[ "$solo" == 0 ]]; then
   echo "rexclaude: not in a git repo, starting a solo session" >&2
 fi
 
-command -v rex >/dev/null || { echo "rexclaude: rex not found" >&2; exit 1; }
-command -v jq >/dev/null || { echo "rexclaude: jq not found" >&2; exit 1; }
-CLAUDE_BIN="$(command -v claude)" || { echo "rexclaude: claude not found" >&2; exit 1; }
-MODEL="${AGENT_SESSION_CONTROLLER_MODEL:-sonnet}"
-ADVISOR="${AGENT_SESSION_ADVISOR_MODEL:-fable}"
-check_model AGENT_SESSION_CONTROLLER_MODEL "$MODEL"
-check_model AGENT_SESSION_ADVISOR_MODEL "$ADVISOR"
+# The Lua script: package data, in the clone or in the installed venv. `rex do` gets its real
+# path, since it looks for modules next to the path it is given and doesn't resolve symlinks.
+find_lua() {
+  local f
+  for f in "$HERE"/../agent_panel/lua/rexclaude.lua \
+           "$HERE"/../lib/python*/site-packages/agent_panel/lua/rexclaude.lua; do
+    [[ -f "$f" ]] && { (cd "$(dirname "$f")" && echo "$(pwd -P)/$(basename "$f")"); return 0; }
+  done
+  return 1
+}
+LUA="$(find_lua)" || die "can't find the shipped rexclaude.lua"
+command -v rex >/dev/null || die "rex not found"
 
-dir="$PWD"
-label="$(basename "$dir")-solo"
-existing="$(rex_session_id "$label")"
-if [[ -n "$existing" ]]; then
-  show_in_app "$existing"
-  echo "Solo session already open in Rex session $existing; switched to it."
-  exit 0
+json_str() { # json_str <text>: REPLY = <text> as a JSON string
+  local s="$1" out="" c i
+  s="${s//\\/\\\\}"; s="${s//\"/\\\"}"
+  s="${s//$'\n'/\\n}"; s="${s//$'\r'/\\r}"; s="${s//$'\t'/\\t}"
+  if [[ "$s" == *[$'\x01'-$'\x1f']* ]]; then
+    for ((i = 0; i < ${#s}; i++)); do
+      c="${s:i:1}"
+      [[ "$c" == [$'\x01'-$'\x1f'] ]] && printf -v c '\\u%04x' "'$c"
+      out+="$c"
+    done
+    s="$out"
+  fi
+  REPLY="\"$s\""
+}
+
+tmp="$(mktemp "${TMPDIR:-/tmp}/rexclaude.XXXXXX")" || die "can't create a temp file"
+trap 'rm -f "$tmp" "$tmp.err"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+# The arguments for the Lua script, in bin/agent-session's shape: argv (the prompt words), cwd,
+# this directory, and the variables it reads (unset ones left out; Rex panes don't see the
+# caller's environment otherwise).
+json='{"argv":['
+sep=""
+for a in "$@"; do json_str "$a"; json+="$sep$REPLY"; sep=","; done
+json_str "$PWD"; json+="],\"cwd\":$REPLY"
+json_str "$HERE"; json+=",\"bin_dir\":$REPLY,\"env\":{"
+sep=""
+for v in AGENT_SESSION_CONTROLLER_MODEL AGENT_SESSION_ADVISOR_MODEL AGENT_SESSION_PANEL \
+         CLAUDE_CONFIG_DIR HOME SHELL PATH; do
+  [[ -n "${!v+set}" ]] || continue
+  json_str "${!v}"; json+="$sep\"$v\":$REPLY"; sep=","
+done
+json+="}}"
+printf '%s' "$json" >"$tmp" || die "can't write $tmp"
+
+# Check the server first (which also autostarts it) and say any failure as ours, as
+# bin/agent-session does. Its stderr goes to a file, not a pipe, so a server it autostarts can't
+# hold the launcher open.
+status=0
+rex ls --json >/dev/null 2>"$tmp.err" || status=$?
+if [[ "$status" != 0 ]]; then
+  msg="couldn't reach the Rex server"
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    if [[ -n "$line" ]]; then msg="${line#Error: }"; break; fi
+  done <"$tmp.err"
+  echo "rexclaude: $msg" >&2
+  exit "$status"
 fi
 
-prompt="$*"
-out="$(rex new "$label" -c "$dir" --window Agent --json -- "${CLAUDE_ENV[@]}" "$CLAUDE_BIN" --model "$MODEL" \
-  --settings "{\"advisorModel\":\"$ADVISOR\"}" ${prompt:+"$prompt"})"
-sid="$(jq -er '.session_id' <<<"$out")"
-[[ "${AGENT_SESSION_PANEL:-1}" == 0 ]] ||
-  open_panel "$sid" "$(jq -r '.initial_windows[0].block_ids[0] // empty' <<<"$out" 2>/dev/null || true)" "$dir"
-show_in_app "$sid"
-echo "Solo session ready in Rex session $sid."
+rex do "$LUA" --args "@$tmp" || status=$?
+exit "$status"
