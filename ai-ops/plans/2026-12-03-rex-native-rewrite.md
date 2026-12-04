@@ -207,6 +207,8 @@ This spike is the one thing that can sink phase 2. Run it as early as practical 
 
 ### Task 12: `inbox --follow` reports blocked agents
 
+**Phase-2 checkpoint ruling (binding):** the bash follower gets ships, Claude blocks and root program_status ONLY from `agent-session __ships --json` (Task 10b; JSON shape in `agent_panel/lua/agent_session/ships.lua`), run each interval with stderr discarded (a group SIGTERM makes `rex do` print `Error: interrupted`). Write the report file (tmp + rename) BEFORE updating the dedupe marker, so an interrupt can only duplicate a report, never lose one. Dedupe under `state` from `__ships`.
+
 **Files:** Modify inbox implementation (Task 8's file); Test in `tests/test_outcomes.py` (fake `claude` emits `printf '\e]7501;state=blocked:kind=question:app=claude-code:msg=<b64>\e\\'` then sleeps — this drives real Rex status).
 
 **Interfaces:** Report file `<inbox>/<name>-<epoch>` with body `agent: <name>` / `time: <…>` / blank / `blocked (<kind>): <msg>`; dedupe file `$STATE/blocked/<name>` = `updated_at` of the last reported record.
@@ -216,6 +218,8 @@ This spike is the one thing that can sink phase 2. Run it as early as practical 
 - [ ] **Step 3:** Suite green; commit.
 
 ### Task 13: agent-panel shows blocked; fleet sounds (blocked, check-in, task complete)
+
+**Phase-2 checkpoint ruling (binding):** `rexstatus.RexStatus` gets each ship's session, Claude block and root status by running `agent-session __ships --json` (one call per poll, cached), matching ships to the panel's worktrees by `path`; it never re-derives saved ids or the Claude block. `None`/failure → today's transcript-only behaviour.
 
 **Files:** Create `agent_panel/rexstatus.py`; modify `agent_panel/model.py:14` (status Literal gains `"blocked"`, add `blocked_kind: str|None`, `blocked_msg: str|None`), `agent_panel/fleet.py` (map each ship path → Rex session via saved id in `<wt>/.env` or git-dir file, controller via `$STATE/controller-rex-id`), `agent_panel/sound.py:61-101`, `agent_panel/tree.py:31-76`, `agent_panel/harbor.py:79,107-110`, README "Read-only promise".
 
