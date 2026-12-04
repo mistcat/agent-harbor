@@ -28,7 +28,38 @@ def fleet_snap(controller=True, turn_ended=False, landed=(), **ships):
 
 
 def calls(fc, *snaps):
-    return [fc.update(s) for s in snaps]
+    """Each snapshot's calls, with every deep cannon sounding as asked."""
+    out = []
+    for s in snaps:
+        out.append(fc.update(s))
+        if "blocked" in out[-1]:
+            fc.blocked_rang()
+    return out
+
+
+def test_a_blocked_call_held_by_the_gap_is_asked_again_not_dropped():
+    fc = FleetCalls()
+    fc.update(fleet_snap(a=("running", False), b=("running", False)))
+    assert fc.update(fleet_snap(a=("blocked", False), b=("running", False))) == {"blocked"}  # the gap holds it
+    assert fc.update(fleet_snap(a=("blocked", False), b=("running", False))) == {"blocked"}  # asked again
+    fc.blocked_rang()
+    assert fc.update(fleet_snap(a=("blocked", False), b=("running", False))) == set()
+    # b blocks while the gap holds it, then is answered before it could sound: nothing left to announce.
+    assert fc.update(fleet_snap(a=("blocked", False), b=("blocked", False, "t9"))) == {"blocked"}
+    assert fc.update(fleet_snap(a=("blocked", False), b=("running", False))) == set()
+
+
+def test_a_blocked_ring_makes_the_attention_call_wait_out_the_gap():
+    from agent_panel.sound import SETTLE_S
+    a, out = Attention(), []
+    a.rang(0.0)  # the deep cannon just sounded for a blocked ship
+    t = 0.0
+    for sn in [fleet_snap(turn_ended=False)] + [fleet_snap(turn_ended=True)] * 100:
+        if a.update(sn, t):
+            out.append(t)
+        t += 0.5
+    assert out == [ATTENTION_GAP_S]  # delayed past the gap, not dropped (it would have rung at 0.5 + SETTLE_S)
+    assert 0.5 + SETTLE_S < ATTENTION_GAP_S
 
 
 def test_controller_panel_deep_cannon_when_another_ship_blocks():

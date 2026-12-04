@@ -946,3 +946,17 @@ def test_a_blocked_flagship_keeps_its_flag_when_the_kind_does_not_fit():
     boats["main"].x, boats["main"].direction = 14 - footprint(True, boats["main"].tier), -1  # captain at the stern, right
     text = render_harbor(ags, boats, 14, 10, 0).plain
     assert FLAG in text and "permission" not in text
+
+
+def test_a_blocked_ship_keeps_its_flag_while_a_subagent_of_its_runs():
+    from agent_panel.harbor import FLAG
+    for flagship in (True, False):
+        ship = "" if flagship else "w"
+        root = f"{ship}/main" if ship else "main"
+        ags = ([] if flagship else [ag("main", None, 0, "main", status="idle")]) + [
+            ag(root, None, 0, "main", burn=1, status="blocked", blocked_kind="question", ship=ship),
+            ag(f"{root}/a1", root, 1, "explore", burn=1, status="running", ship=ship)]
+        boats, _ = layout(ags, 80, 20, {})
+        text = render_harbor(ags, boats, 80, 20, 0).plain
+        assert f"{FLAG}question" in text, flagship
+        assert f"{FLAG}question" in render_harbor(ags, boats, 80, 20, 0, captain=False).plain

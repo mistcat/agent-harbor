@@ -9,6 +9,7 @@ import os
 import shutil
 import signal
 import subprocess
+import sys
 import threading
 import time
 from collections.abc import Callable
@@ -40,6 +41,19 @@ def run_bounded(argv, *, timeout, **kw) -> subprocess.CompletedProcess:
         return subprocess.CompletedProcess(argv, p.returncode, out, None)
 
 
+def find_agent_session() -> str | None:
+    """agent-session from the same install as this panel: on PATH, else beside the running agent-panel script or
+    its Python (a Rex pane runs the panel with the login shell's PATH, which may lack the install's bin dir)."""
+    found = shutil.which("agent-session")
+    if found:
+        return found
+    for d in (Path(sys.argv[0]).parent, Path(sys.argv[0]).resolve().parent, Path(sys.executable).parent):
+        f = d / "agent-session"
+        if f.is_file() and os.access(f, os.X_OK):
+            return str(f)
+    return None
+
+
 def _parse(stdout: str) -> dict[str, dict] | None:
     """Each ship's path -> its root status record ({state, kind, msg, updated_at}), for ships that have one."""
     try:
@@ -56,9 +70,10 @@ class RexStatus:
     (or inline with background=False, for tests)."""
 
     def __init__(self, runner: Callable[..., subprocess.CompletedProcess] = run_bounded, exe: str | None = "",
-                 background: bool = True, clock: Callable[[], float] = time.monotonic):
+                 background: bool = True, clock: Callable[[], float] = time.monotonic, env: dict | None = None):
         self.runner = runner
-        self.exe = shutil.which("agent-session") if exe == "" else exe  # the same package install as the panel
+        self.exe = find_agent_session() if exe == "" else exe
+        self.base_env = env  # None: the panel's own environment
         self.background = background
         self.clock = clock
         self._results: dict[Path, dict[str, dict] | None] = {}
@@ -70,7 +85,7 @@ class RexStatus:
         """One `__ships --json` call, now."""
         if not self.exe:
             return None
-        env = {**os.environ, "AGENT_SESSION_NO_AUTOSTART": "1"}
+        env = {**(os.environ if self.base_env is None else self.base_env), "AGENT_SESSION_NO_AUTOSTART": "1"}
         try:
             r = self.runner([self.exe, "__ships", "--json"], cwd=str(root), env=env, stdin=subprocess.DEVNULL,
                             stderr=subprocess.DEVNULL, timeout=TIMEOUT_S)

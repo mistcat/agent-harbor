@@ -148,3 +148,28 @@ def test_switching_to_the_controller_heals_its_git_dir_id(world):
     assert r.stdout == f"Controller already open in Rex session {sid}; switched to it.\n"
     assert r.stderr == ""
     assert id_file.read_text() == sid + "\n"
+
+
+def test_agent_panel_reads_blocked_through_the_real_launcher(world):
+    """The seam phase 3's panel stands on: RexStatus runs the real `agent-session __ships --json` (private
+    server, no autostart) and Fleet marks the agent whose Claude is blocked, matched by path."""
+    from agent_panel.fleet import Fleet
+    from agent_panel.rexstatus import RexStatus
+    from agent_panel.session import slug_dir
+    from tests.test_outcomes import SESSION
+    from tests.test_session import make_session
+
+    fake = world.fakes.dir / "claude"
+    fake.write_text(BLOCKED_CLAUDE.format(python=sys.executable, log=str(world.fakes.dir / "claude.log"),
+                                          msg=base64.b64encode(QUESTION.encode()).decode()))
+    controller(world)
+    new(world, "a1")
+    new(world, "a2")
+    wait_status(world, "blocked")
+    cfg = world.tmp / "panel-cfg"
+    for p in (world.repo, world.wt("a1"), world.wt("a2")):
+        make_session(slug_dir(p.resolve(), cfg), "s-" + p.name)
+    rex = RexStatus(exe=str(SESSION), env=world.env, background=False)
+    roots = {a.label: a for a in Fleet(world.repo, cfg, rex=rex).poll().agents if a.parent_id is None}
+    assert (roots["a2"].status, roots["a2"].blocked_kind, roots["a2"].blocked_msg) == ("blocked", "question", QUESTION)
+    assert roots["a1"].status != "blocked" and roots["main"].status != "blocked"

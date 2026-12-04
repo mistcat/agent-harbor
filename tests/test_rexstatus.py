@@ -164,3 +164,19 @@ def test_run_bounded_stops_the_whole_group_on_timeout(tmp_path):
     time.sleep(1.6)
     assert not marker.exists()
     assert run_bounded(["sh", "-c", "echo hi"], timeout=2).stdout == "hi\n"
+
+
+def test_agent_session_is_found_beside_the_panel_when_not_on_path(tmp_path, monkeypatch):
+    from agent_panel import rexstatus
+    bin_dir = tmp_path / "venv" / "bin"
+    bin_dir.mkdir(parents=True)
+    (bin_dir / "agent-panel").write_text("")
+    launcher = bin_dir / "agent-session"
+    launcher.write_text("#!/bin/sh\n")
+    launcher.chmod(0o755)
+    monkeypatch.setattr(rexstatus.shutil, "which", lambda name: None)
+    monkeypatch.setattr(rexstatus.sys, "argv", [str(bin_dir / "agent-panel")])
+    assert RexStatus().exe == str(launcher)
+    monkeypatch.setattr(rexstatus.sys, "argv", [str(tmp_path / "elsewhere" / "agent-panel")])
+    monkeypatch.setattr(rexstatus.sys, "executable", str(tmp_path / "nowhere" / "python"))
+    assert RexStatus().exe is None

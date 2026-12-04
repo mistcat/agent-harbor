@@ -93,11 +93,17 @@ class AgentPanelApp(App):
         self.boomer.boom(time.monotonic())
 
     def play_fleet(self, calls: set[str]) -> None:
-        """A controller's fleet sounds (spec decision 6): blocked -> deep cannon, check-in -> cannon, landed -> ahoy."""
+        """A controller's fleet sounds (spec decision 6): blocked -> deep cannon, check-in -> cannon, landed -> ahoy.
+        A blocked call the deep cannon's gap holds back is asked for again next poll, and one that sounds makes
+        the attention call wait out the gap too, so neither drops the other."""
         now = time.monotonic()
-        for call, player in (("blocked", self.attention_player), ("checkin", self.boomer), ("landed", self.ahoy_player)):
-            if call in calls:
-                player.boom(now)
+        if "blocked" in calls and self.attention_player.boom(now):
+            self.fleet_calls.blocked_rang()
+            self.attention.rang(now)
+        if "checkin" in calls:
+            self.boomer.boom(now)
+        if "landed" in calls:
+            self.ahoy_player.boom(now)
 
     def tick(self) -> None:
         now = time.monotonic()

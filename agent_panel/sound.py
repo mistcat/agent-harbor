@@ -82,6 +82,10 @@ class Attention:
         self._quiet_since: float | None = None
         self._last: float | None = None
 
+    def rang(self, now: float) -> None:
+        """The deep cannon sounded for something else (a blocked ship): a pending ring waits out the gap from it."""
+        self._last = now
+
     def update(self, snap, now: float) -> bool:
         if snap.session_id != self._session:  # a first poll, or a switch: an already idle session stays quiet
             self._session, self._ended, self._pending = snap.session_id, snap.turn_ended, False
@@ -111,16 +115,22 @@ class FleetCalls:
 
     A panel beside an agent (snap.controller False) gets nothing. A ship seen for the first time is a baseline,
     so a panel opening on a fleet already blocked or idle stays quiet. A blocked episode is its Rex record's
-    updated_at, so the same episode read again after a gap (Rex unreadable for a poll) rings once."""
+    updated_at, so the same episode read again after a gap (Rex unreadable for a poll) rings once. "blocked" is
+    asked for on every snapshot until `blocked_rang()` says the deep cannon sounded (its gap can hold it), or
+    until no unannounced episode is still blocked."""
 
     def __init__(self):
         self._ended: dict[str, bool] = {}
         self._episode: dict[str, str | None] = {}
         self._blocked: dict[str, bool] = {}
+        self._unrung: set[str] = set()  # ships with a blocked episode the deep cannon hasn't announced yet
+
+    def blocked_rang(self) -> None:
+        self._unrung.clear()
 
     def update(self, snap) -> set[str]:
         if not snap.controller:
-            self._ended, self._episode, self._blocked = {}, {}, {}
+            self._ended, self._episode, self._blocked, self._unrung = {}, {}, {}, set()
             return set()
         out = {"landed"} if snap.landed else set()
         ships = {a.ship: a for a in snap.agents if a.parent_id is None and a.ship}
@@ -129,11 +139,16 @@ class FleetCalls:
             if key in self._ended:
                 new = episode != self._episode.get(key) or episode is None and not self._blocked[key]
                 if a.status == "blocked" and new:  # (a record without updated_at: each turn to blocked)
-                    out.add("blocked")
+                    self._unrung.add(key)
                 if a.turn_ended and not self._ended[key]:
                     out.add("checkin")
             self._ended[key], self._episode[key], self._blocked[key] = a.turn_ended, episode, a.status == "blocked"
+            if a.status != "blocked":
+                self._unrung.discard(key)
         for seen in (self._ended, self._episode, self._blocked):
             for k in [k for k in seen if k not in ships]:
                 del seen[k]
+        self._unrung &= set(ships)
+        if self._unrung:
+            out.add("blocked")
         return out
