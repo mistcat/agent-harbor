@@ -273,8 +273,10 @@ started the Claude, so wire it once in your user-level Claude settings:
 }
 ```
 
-Agents restored by Rex keep reporting. After a Rex server restart, Rex's resume rule for Claude brings an
-agent's Claude back in the same conversation (`claude --resume <id>`), but in a fresh login environment: the `AGENT_SESSION_NAME` and
+Agents restored by Rex keep reporting. After a Rex server restart, Rex's resume rule for Claude should bring
+an agent's Claude back in the same conversation (`claude --resume <id>`). That depends on Rex trusting the
+way `new` launches Claude (through `env`), which hasn't been checked with a real Claude yet; the one-time
+check is in `ai-ops/local-config/rex-lua-notes.md` ("Not verified"). When it does resume, it comes back in a fresh login environment: the `AGENT_SESSION_NAME` and
 `AGENT_SESSION_INBOX` that `new` launched it with are gone. So `new` also saves the resolved inbox path in the
 worktree's git dir (`agent-session-inbox`), and when the env vars are missing the hook takes the name from the
 worktree (`<repo>-worktrees/<name>`) and the inbox from that file. It does this only in a worktree `new` made:
