@@ -1,7 +1,7 @@
 [project]
 license = "MIT"
 name = "agent-harbor"
-version = "0.4.0"
+version = "0.5.0"
 requires-python = ">=3.11"
 dependencies = ["textual>=8.2.8", "rich>=15.0.0"]
 
@@ -12,13 +12,13 @@ agent-panel = "agent_panel.cli:main"
 packages = ["agent_panel"]
 script-files = [
   "bin/agent-session",
-  "bin/agent-session-lib.sh",
+  "bin/agent-session-inbox",
   "bin/agent-stop-hook",
   "bin/rexclaude",
 ]
 
 [tool.setuptools.package-data]
-agent_panel = ["assets/*.wav", "assets/*.md"]
+agent_panel = ["assets/*.wav", "assets/*.md", "lua/*.lua", "lua/**/*.lua"]
 
 [build-system]
 requires = ["setuptools>=68"]

@@ -1,4 +1,9 @@
-"""The cannon boom and the attention call. Playing a local WAV (or `say`) is the one side effect besides drawing."""
+"""The panel's sounds. Playing a bundled WAV is the one side effect besides drawing.
+
+Every panel booms the cannon for its flagship's advisor calls and the deep cannon when its flagship's turn ends
+and it waits on the user (Attention). A controller's panel (its flagship in the main checkout) also plays the
+fleet's sounds (spec decision 6, see FleetCalls): the deep cannon when any ship turns blocked, the controller
+included, the cannon when another ship checks in, and "Ahoy, matey" when an agent's merged work lands."""
 import shutil
 import subprocess
 from pathlib import Path
@@ -7,8 +12,9 @@ ASSETS = Path(__file__).parent / "assets"
 WAV = ASSETS / "cannon.wav"
 ATTENTION_WAV = ASSETS / "attention.wav"  # a deeper cannon with a longer tail
 AHOY_WAV = ASSETS / "ahoy.wav"  # a gravelly "Ah-hoy ... may-tee" in the Daniel voice (scripts/make_ahoy.sh)
-AHOY = "Ahoy, matey"
-ATTENTION_GAP_S = 30.0  # the attention call never repeats sooner than this
+CANNON_GAP_S = 2.0  # the cannon (advisor shots and check-ins) never repeats sooner than this
+ATTENTION_GAP_S = 30.0  # the deep cannon (the attention call and blocked ships) never repeats sooner than this
+AHOY_GAP_S = 10.0  # "Ahoy, matey" never repeats sooner than this
 SETTLE_S = 6.0  # the call waits this long with nothing running, so a controller about to resume stays quiet
 
 
@@ -43,15 +49,12 @@ class Boomer:
         return True
 
 
-def attention_player(mode: str, enabled: bool) -> Boomer:
-    """The attention call for --attention-sound: "boom" (attention.wav), "ahoy" (ahoy.wav), "say" (macOS `say`)
-    or "off"."""
-    on = enabled and mode != "off"
-    if mode == "say":
-        return Boomer(on, ATTENTION_GAP_S, player="say", args=[AHOY])
-    if mode == "ahoy":
-        return Boomer(on, ATTENTION_GAP_S, wav=AHOY_WAV)
-    return Boomer(on, ATTENTION_GAP_S, wav=ATTENTION_WAV)
+def players(enabled: bool, player: str = "afplay") -> dict[str, Boomer]:
+    """The panel's three sounds, each with its own gap so a burst plays once: "cannon", "deep" and "ahoy".
+    --no-sound (enabled=False) silences them all."""
+    return {"cannon": Boomer(enabled, CANNON_GAP_S, player, WAV),
+            "deep": Boomer(enabled, ATTENTION_GAP_S, player, ATTENTION_WAV),
+            "ahoy": Boomer(enabled, AHOY_GAP_S, player, AHOY_WAV)}
 
 
 def waiting_on_user(snap) -> bool:
@@ -79,6 +82,10 @@ class Attention:
         self._quiet_since: float | None = None
         self._last: float | None = None
 
+    def rang(self, now: float) -> None:
+        """The deep cannon sounded for something else (a blocked ship): a pending ring waits out the gap from it."""
+        self._last = now
+
     def update(self, snap, now: float) -> bool:
         if snap.session_id != self._session:  # a first poll, or a switch: an already idle session stays quiet
             self._session, self._ended, self._pending = snap.session_id, snap.turn_ended, False
@@ -99,3 +106,57 @@ class Attention:
             return False
         self._pending, self._last = False, now
         return True
+
+
+class FleetCalls:
+    """What the fleet asks of a controller's panel, per snapshot: a set of "blocked" (any ship's Rex status turned
+    blocked, the controller included: the deep cannon), "checkin" (another ship's turn ended: the cannon) and "landed" (an agent's
+    merged worktree went away: "Ahoy, matey"). Pure: feed it snapshots.
+
+    A panel beside an agent (snap.controller False) gets nothing. A ship seen for the first time is a baseline,
+    so a panel opening on a fleet already blocked or idle stays quiet. A blocked episode is one time Claude
+    reported it's blocked: its Rex record's updated_at. The same updated_at read again is the same episode, a
+    new updated_at (even with the same question) is a new one, and a snapshot showing the ship not blocked
+    ends it. A failed Rex read doesn't end one either:
+    RexStatus keeps the last good read for up to STALE_S, so the ship stays blocked across it. "blocked" is asked for on every snapshot until
+    `blocked_rang()` says the deep cannon sounded (its gap can hold it), or until no unannounced episode is still
+    blocked."""
+
+    def __init__(self):
+        self._ended: dict[str, bool] = {}
+        self._episode: dict[str, str | None] = {}  # each ship's last blocked episode: its updated_at
+        self._unrung: set[str] = set()  # ships with a blocked episode the deep cannon hasn't announced yet
+
+    def blocked_rang(self) -> None:
+        self._unrung.clear()
+
+    def _same_episode(self, key: str, a) -> bool:
+        return key in self._episode and a.blocked_at == self._episode[key]
+
+    def update(self, snap) -> set[str]:
+        if not snap.controller:
+            self._ended, self._episode, self._unrung = {}, {}, set()
+            return set()
+        out = {"landed"} if snap.landed else set()
+        # Every ship's root, the flagship's (the controller's, key "") too: its blocked episodes ring like any
+        # other ship's, while its turn end stays Attention's (no check-in for it).
+        ships = {a.ship: a for a in snap.agents if a.parent_id is None}
+        for key, a in ships.items():
+            if key in self._ended:
+                if a.status == "blocked" and not self._same_episode(key, a):
+                    self._unrung.add(key)
+                if key and a.turn_ended and not self._ended[key]:
+                    out.add("checkin")
+            self._ended[key] = a.turn_ended
+            if a.status == "blocked":
+                self._episode[key] = a.blocked_at
+            else:
+                self._episode.pop(key, None)
+                self._unrung.discard(key)
+        for seen in (self._ended, self._episode):
+            for k in [k for k in seen if k not in ships]:
+                del seen[k]
+        self._unrung &= set(ships)
+        if self._unrung:
+            out.add("blocked")
+        return out

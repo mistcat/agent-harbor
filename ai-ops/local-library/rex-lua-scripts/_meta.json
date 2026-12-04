@@ -1,0 +1,21 @@
+{
+  "slug": "rex-lua-scripts",
+  "title": "Rex Lua scripts",
+  "kind": "api",
+  "source_urls": [
+    "https://www.superlogical.com/rex/docs/automate/lua-scripts"
+  ],
+  "version": null,
+  "fetched_at": "2026-12-03T21:00:58.225307Z",
+  "content_hash": "sha256:d89f4cc1d26915af1c9f6d7ebd32ed31ff7ffaca657a661419c5760e9af94c1c",
+  "local_paths": [
+    "ai-ops/local-library/rex-lua-scripts/lua-scripts.md"
+  ],
+  "summary": "Writing and loading Rex Lua scripts",
+  "tags": [
+    "rex",
+    "lua",
+    "automation"
+  ],
+  "related": []
+}

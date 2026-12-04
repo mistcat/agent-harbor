@@ -35,6 +35,8 @@ HAT_STYLE = "bold bright_white"
 CAPTAIN_W = STERN_W
 SKULL = "☠" if cell_len("☠") == 1 else "x"
 CALL_OUT = "Fire!"
+FLAG = "⚑" if cell_len("⚑") == 1 else "!"  # a blocked ship flies it, with its kind, where an idle one shows zzz
+FLAG_STYLE = "bold red"  # a signal flag; yellow is the skull's alone
 KEEP_DONE_S = 180  # a done subagent leaves the tree and the harbor this long after it finished
 # Captain facing right (stern on the left, flotilla astern); mirrored when sailing left.
 # Rows: tricorn crown, brim with skull, head (and arm), body.
@@ -346,18 +348,20 @@ def render_harbor(agents: list[Agent], boats: dict[str, Boat], width: int, heigh
                 if ch != " " and 0 <= y < height - 1 and 0 <= x < width:
                     grid[y][x] = (ch, model_color(a.model) if ch == SAIL else "bold bright_white" if ch in EMBLEM else "grey70")
         hull_y = top + len(sprite) - 1
+        # A blocked ship flies its flag even while a subagent of its runs; an anchored one otherwise snoozes.
+        signal = f"{FLAG}{a.blocked_kind or 'blocked'}" if a.status == "blocked" else "zzz" if a.id not in active else ""
         seated = captain and b.flagship and _seat_captain(
-            grid, b, x0, hull_y, len(sprite[0]), height, CALL_OUT if flash else "zzz" if a.id not in active else "", captain_pose(agents, flash))
+            grid, b, x0, hull_y, len(sprite[0]), height, CALL_OUT if flash else signal, captain_pose(agents, flash))
         if a.id in active:
             for i, ch in enumerate(WAKE):
                 x = x0 - 1 - i if b.direction == 1 else x0 + len(sprite[0]) + i
                 if 0 <= x < width and 0 <= hull_y < height - 1 and grid[hull_y][x][0] == " ":
                     grid[hull_y][x] = (ch, "dodger_blue3" if i < 2 else "grey42")
-        elif not seated:
-            zx = x0 + len(sprite[0]) // 2 + 1
-            for i, ch in enumerate("zzz"):
+        if signal and not seated:  # zzz over an anchored boat's sail, or a blocked ship's flag from its bow
+            zx = x0 if a.status == "blocked" else x0 + len(sprite[0]) // 2 + 1
+            for i, ch in enumerate(signal):
                 if 0 <= top - 1 < height - 1 and 0 <= zx + i < width and grid[top - 1][zx + i][0] == " ":
-                    grid[top - 1][zx + i] = (ch, "grey50")
+                    grid[top - 1][zx + i] = (ch, FLAG_STYLE if a.status == "blocked" else "grey50")
     over = len(agents) - len(docked(agents)) - len(boats)
     more = f"+{over} more"[:width] if over > 0 else ""
     _draw_dock(grid, docked(agents), width - len(more) - 1 if more else width, lab, ship_labels(agents) if lab else {})
@@ -446,9 +450,11 @@ def _seat_captain(grid, b: Boat, x0: int, hull_y: int, w: int, height: int, say:
                 style = f"bold {CAPTAIN_COLOR}" if ch == SKULL else HAT_STYLE if hat else "bright_white"
                 grid[top + dy][cx + dx] = (ch, style)
     y = top - 1
+    if say.startswith(FLAG) and cx + len(say) > width:
+        say = FLAG  # a blocked flagship's kind that doesn't fit: the flag alone
     if say and y >= 0 and cx + len(say) <= width and all(grid[y][cx + i][0] == " " for i in range(len(say))):
         for i, ch in enumerate(say):
-            grid[y][cx + i] = (ch, "bold red" if say == CALL_OUT else "grey50")
+            grid[y][cx + i] = (ch, "bold red" if say == CALL_OUT else FLAG_STYLE if say.startswith(FLAG) else "grey50")
     return True
 
 

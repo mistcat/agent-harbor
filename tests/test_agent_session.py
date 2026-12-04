@@ -1,7 +1,9 @@
-"""Run the real bin/agent-session and bin/agent-stop-hook against a temp git repo.
+"""Run the real bin/agent-session inbox and bin/agent-stop-hook against a temp git repo.
 
-`rex` and `claude` are fakes first on PATH: the fake rex appends each call's argv as one JSON
-line to rex.log and prints canned JSON, so tests read back exactly what the script asked for.
+The inbox tests use the outcome tests' world: a temp repo with a private Rex server's shim first on
+PATH (the launcher loads the config through `rex do`), so nothing here can reach the user's real Rex.
+The Stop-hook tests never touch Rex: their `world` is a temp HOME with no rex on PATH at all. The
+argv-level checks live as outcome tests in tests/test_outcomes.py.
 """
 import json
 import os
@@ -11,195 +13,32 @@ from pathlib import Path
 
 import pytest
 
+from tests.test_outcomes import make_world, tool_links
+
 BIN = Path(__file__).resolve().parent.parent / "bin"
 SESSION = BIN / "agent-session"
 HOOK = BIN / "agent-stop-hook"
 
-FAKE_REX = """#!/usr/bin/env python3
-import json, os, sys
-with open(os.environ["REX_LOG"], "a") as f:
-    f.write(json.dumps(sys.argv[1:]) + "\\n")
-a = sys.argv[1:]
-if a[:1] == ["new"] or a[:2] == ["window", "new"]:
-    print(json.dumps({"session_id": "sess-1", "block_ids": ["b1"],
-                      "initial_windows": [{"window_id": "w1", "block_ids": ["agent-b"]}]}))
-elif a[:1] == ["split"]:
-    print(json.dumps({"block_ids": ["panel-b"]}))
-elif a[:2] == ["window", "ls"]:
-    sid = a[a.index("-s") + 1]
-    def win(label, block):
-        return {"window_id": "w-" + label, "label": label,
-                "layers": [{"blocks": [{"block_id": block}]}]}
-    print(json.dumps({"session_id": sid, "windows": [win("Tests", "tests-" + sid), win("Agent", "agentblock-" + sid)]}))
-elif a[:2] == ["ls", "--json"]:
-    print(os.environ.get("FAKE_SESSIONS", json.dumps({"sessions": []})))
-elif a[:3] == ["client", "ls", "--json"]:
-    print(json.dumps({"clients": []}))
-"""
+HOOK_TESTS = ("test_hook_", "test_one_report_", "test_mentions_")
+
+
+@pytest.fixture
+def world(request, tmp_path):
+    """The Stop-hook tests get a Rex-free world (no Rex binary or server needed); every other test,
+    the inbox ones, gets the outcome tests' private-server world."""
+    if request.node.originalname.startswith(HOOK_TESTS):
+        class W:
+            pass
+
+        w = W()
+        w.env = {"PATH": tool_links(tmp_path / "tools"), "HOME": str(tmp_path),
+                 "XDG_STATE_HOME": str(tmp_path / "state"), "SHELL": "/bin/sh", "LANG": "en_US.UTF-8"}
+        return w
+    return make_world(tmp_path, request.getfixturevalue("rex_server"), request.getfixturevalue("fakes"))
 
 
 def run(cmd, cwd, env=None, **kw):
     return subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, **kw)
-
-
-def git(cwd, *args):
-    r = run(["git", *args], cwd)
-    assert r.returncode == 0, r.stderr
-    return r.stdout.strip()
-
-
-@pytest.fixture
-def world(tmp_path):
-    fake = tmp_path / "fakebin"
-    fake.mkdir()
-    for name, body in (("rex", FAKE_REX), ("claude", "#!/bin/sh\nexit 0\n")):
-        p = fake / name
-        p.write_text(body)
-        p.chmod(0o755)
-
-    origin = tmp_path / "origin.git"
-    repo = tmp_path / "proj"
-    run(["git", "init", "-q", "--bare", str(origin)], tmp_path)
-    run(["git", "init", "-q", "-b", "trunk", str(repo)], tmp_path)
-    for k, v in (("user.name", "t"), ("user.email", "t@example.com")):
-        git(repo, "config", k, v)
-    (repo / ".gitignore").write_text(".env\n.dev.vars\n.agent-session/\n")
-    (repo / "README").write_text("hi\n")
-    git(repo, "add", ".")
-    git(repo, "commit", "-qm", "init")
-    git(repo, "remote", "add", "origin", str(origin))
-    git(repo, "push", "-q", "-u", "origin", "trunk")
-    git(repo, "remote", "set-head", "origin", "trunk")
-    (repo / ".env").write_text("SECRET=1\n")
-
-    state = tmp_path / "state"
-    env = {
-        **os.environ,
-        "PATH": f"{fake}:{os.environ['PATH']}",
-        "REX_LOG": str(tmp_path / "rex.log"),
-        "XDG_STATE_HOME": str(state),
-        "HOME": str(tmp_path),
-        "SHELL": "/bin/sh",
-    }
-    for k in ("AGENT_SESSION_INBOX", "AGENT_SESSION_CONTROLLER_MODEL", "AGENT_SESSION_ADVISOR_MODEL"):
-        env.pop(k, None)
-
-    class W:
-        pass
-
-    w = W()
-    w.repo, w.env, w.state, w.tmp = repo, env, state, tmp_path
-    w.session = lambda *args: run([str(SESSION), *args], repo, env)
-    w.config = lambda name, text: (
-        (repo / ".agent-session").mkdir(exist_ok=True),
-        (repo / ".agent-session" / name).write_text(text),
-    )
-
-    def calls():
-        log = tmp_path / "rex.log"
-        return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
-
-    w.calls = calls
-    w.rex_call = lambda verb: next(c for c in calls() if c[0] == verb)
-    return w
-
-
-def agent_args(call):
-    """Everything after the `--` that separates rex flags from the command to run."""
-    return call[call.index("--") + 1:]
-
-
-def test_new_branches_from_detected_base_and_copies_files(world):
-    world.config("config", "COPY_FILES=.env worker/.dev.vars missing.txt\n")
-    (world.repo / "worker").mkdir()
-    (world.repo / "worker" / ".dev.vars").write_text("X=1\n")
-    r = world.session("new", "alpha")
-    assert r.returncode == 0, r.stderr
-    wt = world.tmp / "proj-worktrees" / "alpha"
-    assert git(wt, "branch", "--show-current") == "agent/alpha"
-    assert git(wt, "rev-parse", "HEAD") == git(world.repo, "rev-parse", "origin/trunk")
-    assert (wt / ".env").read_text() == "SECRET=1\nAGENT_SESSION_REX_ID=sess-1\n"  # copied, then the Rex ID saved
-    assert (wt / "worker" / ".dev.vars").read_text() == "X=1\n"
-    assert not (wt / "missing.txt").exists()
-    assert "missing.txt not found" in r.stderr
-
-
-def test_config_is_never_executed(world):
-    pwned = world.tmp / "pwned"
-    bt = world.tmp / "pwned2"
-    world.config(
-        "config",
-        f'PREFIX="zz-"\nCOPY_FILES=$(touch {pwned})\nPRACTICE_DOC=`touch {bt}`\n$(touch {pwned})\n',
-    )
-    world.session("new", "alpha", "--prompt", "x")
-    assert not pwned.exists() and not bt.exists()
-
-
-@pytest.mark.parametrize("entry", ["../x", "/etc/passwd", "a/../b"])
-def test_copy_files_rejects_escaping_paths(world, entry):
-    world.config("config", f"COPY_FILES=.env {entry}\n")
-    r = world.session("new", "alpha")
-    assert r.returncode != 0
-    assert "COPY_FILES" in r.stderr
-    assert not (world.tmp / "proj-worktrees" / "alpha").exists()
-
-
-@pytest.mark.parametrize("line", ["PRACTICE_DOC=/etc/passwd", "PRACTICE_DOC=../x.md", "PREFIX=Bad_Prefix",
-                                  "CONTROLLER_MODEL=a\"b", "ADVISOR_MODEL=x\",\"y"])
-def test_invalid_values_are_refused(world, line):
-    world.config("config", line + "\n")
-    r = world.session("controller")
-    assert r.returncode != 0
-    assert world.calls() == []
-
-
-def test_unknown_key_warns_but_runs(world):
-    world.config("config", "# comment\n\nBOGUS=1\nPREFIX='qq-'\n")
-    r = world.session("new", "alpha", "--prompt", "x")
-    assert r.returncode == 0, r.stderr
-    assert "BOGUS" in r.stderr
-    assert world.rex_call("new")[1] == "qq-alpha"
-
-
-def test_new_falls_back_to_master_without_origin_head(world):
-    git(world.repo, "remote", "set-head", "origin", "-d")
-    git(world.repo, "push", "-q", "origin", "trunk:master")
-    r = world.session("new", "beta")
-    assert r.returncode == 0, r.stderr
-    wt = world.tmp / "proj-worktrees" / "beta"
-    assert git(wt, "rev-parse", "HEAD") == git(world.repo, "rev-parse", "origin/master")
-
-
-def test_default_prefix_is_repo_dir_name_and_label_uses_it(world):
-    world.session("new", "alpha", "--prompt", "do it")
-    assert world.rex_call("new")[1] == "proj-alpha"
-
-
-def test_prefix_from_config_is_used_in_rex_label(world):
-    world.config("config", 'PREFIX="zz-"\n')
-    r = world.session("new", "alpha", "--prompt", "do it")
-    assert r.returncode == 0, r.stderr
-    assert world.rex_call("new")[1] == "zz-alpha"
-    assert "(zz-alpha)" in r.stdout
-
-
-def test_preamble_includes_agent_rules_and_task(world):
-    world.config("agent-rules.md", "- MARKER-RULE: never touch the moon.\n")
-    world.session("new", "alpha", "--prompt", "build the thing")
-    prompt = agent_args(world.rex_call("new"))[-1]
-    assert "MARKER-RULE: never touch the moon." in prompt
-    assert "git branch --show-current" in prompt
-    assert prompt.rstrip().endswith("build the thing")
-    assert "master" not in prompt
-
-
-def test_agent_gets_name_and_xdg_inbox(world):
-    world.config("config", 'PREFIX="zz-"\n')
-    world.session("new", "alpha", "--prompt", "x")
-    args = agent_args(world.rex_call("new"))
-    inbox = f"{world.state}/agent-session/zz/inbox"
-    assert "AGENT_SESSION_NAME=alpha" in args
-    assert f"AGENT_SESSION_INBOX={inbox}" in args
 
 
 def test_inbox_env_override_and_reading(world):
@@ -219,206 +58,27 @@ def test_inbox_env_override_and_reading(world):
     assert "override" in world.session("inbox").stdout
 
 
-def test_controller_passes_model_advisor_and_rules(world):
-    world.config("controller-rules.md", "CONTROLLER-MARKER: no live writes.\n")
-    r = world.session("controller")
-    assert r.returncode == 0, r.stderr
-    args = agent_args(world.rex_call("new"))
-    assert args[args.index("--model") + 1] == "sonnet"
-    assert json.loads(args[args.index("--settings") + 1]) == {"advisorModel": "fable"}
-    prompt = args[-1]
-    assert "CONTROLLER-MARKER: no live writes." in prompt
-    assert "agent-session inbox --follow" in prompt
-    assert "inbox --wait" not in prompt
-    assert "bin/agent-session" not in prompt
-    assert "trunk" in prompt
-    assert world.rex_call("new")[1] == "proj-controller"
-
-
-def test_controller_models_from_config_and_env(world):
-    world.config("config", "CONTROLLER_MODEL=opus\nADVISOR_MODEL=sonnet\n")
-    world.session("controller")
-    args = agent_args(world.rex_call("new"))
-    assert args[args.index("--model") + 1] == "opus"
-    assert json.loads(args[args.index("--settings") + 1]) == {"advisorModel": "sonnet"}
-    (world.tmp / "rex.log").unlink()
-    world.env["AGENT_SESSION_CONTROLLER_MODEL"] = "haiku"
-    world.env["AGENT_SESSION_ADVISOR_MODEL"] = "opus"
-    world.session("controller")
-    args = agent_args(world.rex_call("new"))
-    assert args[args.index("--model") + 1] == "haiku"
-    assert json.loads(args[args.index("--settings") + 1]) == {"advisorModel": "opus"}
-
-
-def test_controller_practice_doc_defaults(world):
-    world.session("controller")
-    prompt = agent_args(world.rex_call("new"))[-1]
-    assert str(BIN.parent / "agent_panel" / "assets" / "controller-practice.md") in prompt
-    (world.tmp / "rex.log").unlink()
-    local = world.repo / "ai-ops" / "local-config"
-    local.mkdir(parents=True)
-    (local / "agent-sessions.md").write_text("mine\n")
-    world.session("controller")
-    prompt = agent_args(world.rex_call("new"))[-1]
-    assert "ai-ops/local-config/agent-sessions.md" in prompt
-
-
-def split_call(world):
-    return next((c for c in world.calls() if c[0] == "split"), None)
-
-
-def flag(call, name):
-    return call[call.index(name) + 1]
-
-
-def test_new_opens_panel_beside_agent_pane_in_worktree(world):
-    r = world.session("new", "alpha")
-    assert r.returncode == 0, r.stderr
-    c = split_call(world)
-    assert c is not None
-    wt = str(world.tmp / "proj-worktrees" / "alpha")
-    assert flag(c, "-s") == "sess-1" and flag(c, "-b") == "agent-b"
-    assert flag(c, "-c") == wt
-    assert "--focus=false" in c and "--split=right" in c
-    assert flag(c, "--ratio") == "35" and flag(c, "--label") == "Agents"
-    assert agent_args(c) == ["agent-panel"]
-
-
-def test_controller_opens_panel_in_main_checkout(world):
-    r = world.session("controller")
-    assert r.returncode == 0, r.stderr
-    c = split_call(world)
-    assert flag(c, "-c") == str(world.repo) and flag(c, "-b") == "agent-b"
-    assert agent_args(c) == ["agent-panel"]
-
-
-@pytest.mark.parametrize("cmd", [("new", "alpha"), ("controller",)])
-def test_panel_off_by_config_or_env(world, cmd):
-    world.config("config", "PANEL=0\n")
-    assert world.session(*cmd).returncode == 0
-    assert split_call(world) is None
-    (world.tmp / "rex.log").unlink()
-    (world.repo / ".agent-session" / "config").unlink()
-    world.env["AGENT_SESSION_PANEL"] = "0"
-    if cmd[0] == "new":
-        git(world.repo, "worktree", "remove", "--force", str(world.tmp / "proj-worktrees" / "alpha"))
-        git(world.repo, "branch", "-D", "agent/alpha")
-    assert world.session(*cmd).returncode == 0
-    assert split_call(world) is None
-
-
-def test_env_panel_overrides_config(world):
-    world.config("config", "PANEL=0\n")
-    world.env["AGENT_SESSION_PANEL"] = "1"
-    world.session("controller")
-    assert split_call(world) is not None
-
-
-def test_panel_config_value_must_be_0_or_1(world):
-    world.config("config", "PANEL=yes\n")
-    r = world.session("controller")
-    assert r.returncode != 0 and "PANEL" in r.stderr
-
-
-@pytest.mark.parametrize("cmd", [("new", "alpha"), ("controller",)])
-def test_missing_agent_panel_skips_with_note(world, cmd):
-    # PATH with only the fakes' dir plus system tools, no agent-panel
-    fake = world.tmp / "fakebin"
-    bare = world.tmp / "barebin"
-    bare.mkdir()
-    for n in ("rex", "claude"):
-        (bare / n).symlink_to(fake / n)
-    for n in ("git", "jq", "env", "bash", "dirname", "basename", "readlink", "awk", "sed", "cat",
-              "mkdir", "cp", "head", "sort", "cut", "tail", "python3"):
-        w = subprocess.run(["bash", "-c", f"command -v {n}"], capture_output=True, text=True, env=world.env).stdout.strip()
-        if w:
-            (bare / n).symlink_to(w)
-    world.env["PATH"] = str(bare)
-    r = world.session(*cmd)
-    assert r.returncode == 0, r.stderr
-    assert "agent-panel" in r.stderr
-    assert split_call(world) is None
-
-
-def test_failed_split_never_fails_the_command(world):
-    fake = world.tmp / "fakebin"
-    (fake / "rex").write_text((fake / "rex").read_text().replace(
-        'elif a[:1] == ["split"]:', 'elif a[:1] == ["split"]:\n    sys.exit(1)\nelif False:'))
-    r = world.session("new", "alpha")
-    assert r.returncode == 0, r.stderr
-    assert (world.tmp / "proj-worktrees" / "alpha").exists()
-    assert "panel" in r.stderr
-
-
-def sessions(*labels):
-    return json.dumps({"sessions": [{"session_id": f"sid-{l}", "label": l} for l in labels]})
-
-
-def test_panel_command_targets_controller_by_default(world):
-    world.env["FAKE_SESSIONS"] = sessions("proj-controller", "proj-alpha")
-    r = world.session("panel")
-    assert r.returncode == 0, r.stderr
-    c = split_call(world)
-    assert flag(c, "-s") == "sid-proj-controller"
-    assert flag(c, "-b") == "agentblock-sid-proj-controller"
-    assert flag(c, "-c") == str(world.repo)
-    assert agent_args(c) == ["agent-panel"]
-
-
-def test_panel_command_targets_named_agent_worktree(world):
-    world.env["FAKE_SESSIONS"] = sessions("proj-controller", "proj-alpha")
-    (world.tmp / "proj-worktrees" / "alpha").mkdir(parents=True)
-    r = world.session("panel", "alpha")
-    assert r.returncode == 0, r.stderr
-    c = split_call(world)
-    assert flag(c, "-s") == "sid-proj-alpha" and flag(c, "-b") == "agentblock-sid-proj-alpha"
-    assert flag(c, "-c") == str(world.tmp / "proj-worktrees" / "alpha")
-
-
-def test_panel_command_ignores_panel_off_and_dies_when_not_open(world):
-    world.env["AGENT_SESSION_PANEL"] = "0"
-    r = world.session("panel")
-    assert r.returncode != 0 and "proj-controller" in r.stderr
-    assert split_call(world) is None
-    world.env["FAKE_SESSIONS"] = sessions("proj-controller")
-    assert world.session("panel").returncode == 0
-    assert split_call(world) is not None
-
-
-def test_usage_lists_panel(world, tmp_path):
-    r = run([str(SESSION)], tmp_path, world.env)
-    assert "agent-session panel" in r.stderr + r.stdout
-
-
-def test_done_removes_merged_worktree_and_branch(world):
-    world.session("new", "alpha")
-    r = world.session("done", "alpha")
-    assert r.returncode == 0, r.stderr
-    assert not (world.tmp / "proj-worktrees" / "alpha").exists()
-    assert "agent/alpha" not in git(world.repo, "branch", "--list")
-
-
-def test_done_refuses_unmerged_commits(world):
-    world.session("new", "alpha")
-    wt = world.tmp / "proj-worktrees" / "alpha"
-    (wt / "f.txt").write_text("x\n")
-    git(wt, "add", "f.txt")
-    git(wt, "commit", "-qm", "work")
-    r = world.session("done", "alpha")
-    assert r.returncode != 0
-    assert "trunk" in r.stderr
-    assert wt.exists()
-
-
-def test_usage_runs_from_outside_a_repo(world, tmp_path):
-    r = run([str(SESSION)], tmp_path, world.env)
-    assert "agent-session new" in r.stderr + r.stdout
-
-
-def hook(env, stdin, **extra):
+def hook(env, stdin, _cwd=None, **extra):
     e = {k: v for k, v in env.items() if not k.startswith("AGENT_SESSION_")}
     e.update(extra)
-    return run([str(HOOK)], None, e, input=stdin)
+    return run([str(HOOK)], _cwd, e, input=stdin)
+
+
+def test_hook_never_overwrites_another_writers_report(world, tmp_path):
+    """The follower can publish a report at the hook's chosen name between its check and its rename."""
+    from tests.test_outcomes import all_reports, rival_writer_bin
+    inbox = tmp_path / "hookbox"
+    inbox.mkdir()
+    done = rival_writer_bin(tmp_path / "rivalbin", inbox)
+    env = {**world.env, "PATH": f"{tmp_path / 'rivalbin'}:{world.env['PATH']}"}
+    r = hook(env, json.dumps({"last_assistant_message": "all done"}), AGENT_SESSION_NAME="a",
+             AGENT_SESSION_INBOX=str(inbox))
+    assert r.returncode == 0 and done.exists()
+    texts = all_reports(inbox)
+    assert len(texts) == 2 and "rival\n" in texts, texts
+    assert not list(inbox.glob(".*"))  # no temp file left behind
+    names = sorted(p.name for p in inbox.iterdir())
+    assert names[0].startswith("a-") and names[1] == names[0] + "." + names[1].rsplit(".", 1)[1]
 
 
 def test_hook_writes_report_only_when_both_vars_set(world, tmp_path):
@@ -550,182 +210,85 @@ def test_mentions_outside_hooks_never_count(world, tmp_path, settings):
     assert one_stop(world, tmp_path, worktree(tmp_path, settings)) == 1
 
 
-# --- rexclaude ---------------------------------------------------------------------------
+# --- path identity: an agent restored by Rex has none of the env `new` launched it with ----------
 
-REXCLAUDE = BIN / "rexclaude"
-
-
-def rexclaude(world, *args, cwd=None):
-    return run([str(REXCLAUDE), *args], cwd or world.repo, world.env)
-
-
-@pytest.fixture
-def plain(world):
-    d = world.tmp / "notrepo"
-    d.mkdir()
-    return d
-
-
-def test_rexclaude_default_in_repo_runs_controller(world):
-    r = rexclaude(world)
+def git_in(cwd, *args):
+    r = run(["git", *args], cwd)
     assert r.returncode == 0, r.stderr
-    new = world.rex_call("new")
-    assert new[1] == "proj-controller"
-    args = agent_args(new)
-    assert args[args.index("--model") + 1] == "sonnet"
-    assert json.loads(args[args.index("--settings") + 1]) == {"advisorModel": "fable"}
-    assert split_call(world) is not None
+    return r.stdout.strip()
 
 
-def test_rexclaude_extra_prompt_is_appended_to_controller_prompt(world):
-    assert rexclaude(world, "focus", "on", "billing").returncode == 0
-    prompt = agent_args(world.rex_call("new"))[-1]
-    assert "agent-session inbox --follow" in prompt
-    assert "inbox --wait" not in prompt
-    assert prompt.rstrip().endswith("focus on billing")
-    assert prompt.index("focus on billing") > prompt.index("Call the advisor")
+def managed_worktree(tmp_path, rex_id="git-dir", inbox=True, parent="proj-worktrees", name="a1"):
+    """A repo `proj` and a linked worktree <parent>/<name>, holding what `new` saves: the Rex ID (in the
+    worktree's .env, plain or quoted with CRLF, in its git dir, or nowhere) and the inbox path (in its git dir;
+    True for an absolute one, or the text to save). Returns (wt, inbox)."""
+    repo = tmp_path / "proj"
+    repo.mkdir()
+    git_in(repo, "init", "-q", "-b", "trunk")
+    git_in(repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "init")
+    wt = tmp_path / parent / name
+    git_in(repo, "worktree", "add", "-q", "-b", "agent/x", str(wt))
+    gitdir = Path(git_in(wt, "rev-parse", "--absolute-git-dir"))
+    box = tmp_path / "saved box"
+    if rex_id == "env":
+        (wt / ".env").write_text("SECRET=1\nAGENT_SESSION_REX_ID=session:abc\n")
+    elif rex_id == "env-quoted-crlf":
+        (wt / ".env").write_bytes(b'SECRET=1\r\nAGENT_SESSION_REX_ID="session:abc"\r\n')
+    elif rex_id == "git-dir":
+        (gitdir / "agent-session-rex-id").write_text("session:abc\n")
+    if inbox:
+        (gitdir / "agent-session-inbox").write_text(f"{box if inbox is True else inbox}\n")
+    return wt, box
 
 
-def test_rexclaude_solo_creates_labeled_session_with_panel(world):
-    world.env["CLAUDE_CONFIG_DIR"] = "/cfg/acct"
-    r = rexclaude(world, "--solo", "fix", "the", "bug")
-    assert r.returncode == 0, r.stderr
-    new = world.rex_call("new")
-    assert new[1] == "proj-solo" and flag(new, "-c") == str(world.repo)
-    assert flag(new, "--window") == "Agent"
-    args = agent_args(new)
-    assert args[:2] == ["env", "CLAUDE_CONFIG_DIR=/cfg/acct"]
-    assert args[args.index("--model") + 1] == "sonnet"
-    assert json.loads(args[args.index("--settings") + 1]) == {"advisorModel": "fable"}
-    assert args[-1] == "fix the bug"
-    c = split_call(world)
-    assert flag(c, "-b") == "agent-b" and flag(c, "-c") == str(world.repo)
-    assert agent_args(c) == ["agent-panel"]
+@pytest.mark.parametrize("rex_id", ["env", "env-quoted-crlf", "git-dir"])
+def test_hook_reports_without_env_in_a_new_made_worktree(world, tmp_path, rex_id):
+    wt, box = managed_worktree(tmp_path, rex_id=rex_id)
+    r = hook(world.env, json.dumps({"last_assistant_message": "restored report"}), CLAUDE_PROJECT_DIR=str(wt))
+    assert r.returncode == 0
+    (report,) = list(box.iterdir())
+    assert report.name.startswith("a1-")
+    assert report.read_text().startswith("agent: a1\n") and "restored report" in report.read_text()
 
 
-def test_rexclaude_solo_without_prompt_passes_none(world):
-    assert rexclaude(world, "--solo").returncode == 0
-    assert agent_args(world.rex_call("new"))[-1].startswith("{")
+@pytest.mark.parametrize("case", ["no-rex-id", "no-inbox", "relative-inbox", "main-checkout", "not-under-worktrees",
+                                  "invalid-name", "name-too-long", "fake-worktree"])
+def test_hook_ignores_unmanaged_worktree(world, tmp_path, case):
+    """Path identity needs everything `new` leaves: a linked worktree of <repo> at <repo>-worktrees/<name> (a
+    valid agent name) with a saved Rex ID and an absolute saved inbox. The main checkout's git dir holds the
+    controller's Rex ID: never an agent."""
+    wt, box = managed_worktree(
+        tmp_path, rex_id=None if case == "no-rex-id" else "git-dir",
+        inbox={"no-inbox": False, "relative-inbox": "relbox"}.get(case, True),
+        parent="elsewhere" if case == "not-under-worktrees" else "proj-worktrees",
+        name={"invalid-name": "Bad_Name", "name-too-long": "a" * 42}.get(case, "a1"))
+    project = wt
+    if case == "main-checkout":
+        project = tmp_path / "proj"
+        gitdir = Path(git_in(project, "rev-parse", "--absolute-git-dir"))
+        (gitdir / "agent-session-rex-id").write_text("session:ctl\n")
+        (gitdir / "agent-session-inbox").write_text(f"{box}\n")
+    if case == "fake-worktree":
+        # foo-worktrees/a1 whose .git points at proj's worktree: not a worktree of foo.
+        (tmp_path / "foo").mkdir()
+        git_in(tmp_path / "foo", "init", "-q")
+        project = tmp_path / "foo-worktrees" / "a1"
+        project.mkdir(parents=True)
+        (project / ".git").write_text((wt / ".git").read_text())
+    r = hook(world.env, json.dumps({"last_assistant_message": "x"}), _cwd=tmp_path, CLAUDE_PROJECT_DIR=str(project))
+    assert r.returncode == 0
+    assert not box.exists() and not (tmp_path / "relbox").exists()
 
 
-def test_rexclaude_solo_honors_model_env(world):
-    world.env["AGENT_SESSION_CONTROLLER_MODEL"] = "opus"
-    world.env["AGENT_SESSION_ADVISOR_MODEL"] = "claude-fable-5"
-    assert rexclaude(world, "--solo").returncode == 0
-    args = agent_args(world.rex_call("new"))
-    assert args[args.index("--model") + 1] == "opus"
-    assert json.loads(args[args.index("--settings") + 1]) == {"advisorModel": "claude-fable-5"}
-
-
-def test_rexclaude_outside_repo_falls_back_to_solo_with_note(world, plain):
-    r = rexclaude(world, "hello", cwd=plain)
-    assert r.returncode == 0, r.stderr
-    assert "not in a git repo" in r.stderr
-    new = world.rex_call("new")
-    assert new[1] == "notrepo-solo" and agent_args(new)[-1] == "hello"
-
-
-def test_rexclaude_panel_off_by_env(world):
-    world.env["AGENT_SESSION_PANEL"] = "0"
-    assert rexclaude(world, "--solo").returncode == 0
-    assert split_call(world) is None
-
-
-def test_rexclaude_missing_agent_panel_never_fails(world):
-    fake = world.tmp / "fakebin"
-    bare = world.tmp / "barebin"
-    bare.mkdir()
-    for tool in ("rex", "claude"):
-        (bare / tool).symlink_to(fake / tool)
-    for tool in ("bash", "env", "jq", "git", "basename", "dirname", "readlink", "head", "sed", "cat", "python3"):
-        (bare / tool).symlink_to(shutil.which(tool))
-    world.env["PATH"] = str(bare)
-    r = rexclaude(world, "--solo")
-    assert r.returncode == 0, r.stderr
-    assert "agent-panel not on PATH" in r.stderr and split_call(world) is None
-
-
-def test_rexclaude_open_solo_session_is_switched_to_not_duplicated(world):
-    world.env["FAKE_SESSIONS"] = sessions("proj-solo")
-    r = rexclaude(world, "--solo", "ignored")
-    assert r.returncode == 0, r.stderr
-    assert "switched" in r.stdout
-    assert not [c for c in world.calls() if c[0] == "new"]
-
-
-@pytest.mark.parametrize("var", ["AGENT_SESSION_CONTROLLER_MODEL", "AGENT_SESSION_ADVISOR_MODEL"])
-@pytest.mark.parametrize("args", [("--solo",), ()])
-def test_rexclaude_bad_model_env_refused(world, var, args):
-    world.env[var] = 'x","y'
-    r = rexclaude(world, *args)
-    assert r.returncode != 0 and var in r.stderr
-    assert not [c for c in world.calls() if c[0] == "new"]
-
-
-def test_rexclaude_help(world):
-    r = rexclaude(world, "--help", cwd=world.tmp)
-    assert r.returncode == 0 and "--solo" in r.stdout and "rexclaude" in r.stdout
-
-
-def test_rexclaude_works_through_a_symlink(world):
-    link = world.tmp / "linkbin" / "rexclaude"
-    link.parent.mkdir()
-    link.symlink_to(REXCLAUDE)
-    r = run([str(link), "--solo"], world.repo, world.env)
-    assert r.returncode == 0, r.stderr
-
-
-# --- rexclaude: opt-in to the repo's own bin/agent-session ----------------------------------
-
-def project_script(world, executable=True):
-    d = world.repo / "bin"
-    d.mkdir(exist_ok=True)
-    out = world.tmp / "project-argv.json"
-    script = d / "agent-session"
-    script.write_text(f"#!/usr/bin/env python3\nimport json, sys\nopen({str(out)!r}, 'w').write(json.dumps(sys.argv[1:]))\n")
-    script.chmod(0o755 if executable else 0o644)
-    return out
-
-
-def test_rexclaude_opted_in_repo_uses_project_script(world):
-    out = project_script(world)
-    git(world.repo, "config", "--local", "agent-session.useProjectScript", "true")
-    r = rexclaude(world, "focus", "on", "billing")
-    assert r.returncode == 0, r.stderr
-    assert "rexclaude: using this repo's bin/agent-session" in r.stdout + r.stderr
-    assert json.loads(out.read_text()) == ["controller", "focus", "on", "billing"]
-    assert not world.calls()  # the shared script did not run
-
-
-def test_rexclaude_repo_script_ignored_without_opt_in(world):
-    out = project_script(world)
-    assert rexclaude(world).returncode == 0
-    assert not out.exists()
-    assert world.rex_call("new")[1] == "proj-controller"
-
-
-def test_rexclaude_opt_in_value_must_be_true(world):
-    out = project_script(world)
-    git(world.repo, "config", "--local", "agent-session.useProjectScript", "yes")
-    assert rexclaude(world).returncode == 0
-    assert not out.exists()
-
-
-def test_rexclaude_opted_in_without_executable_script_errors(world):
-    git(world.repo, "config", "--local", "agent-session.useProjectScript", "true")
-    r = rexclaude(world)
-    assert r.returncode != 0
-    assert "bin/agent-session" in r.stderr and "executable" in r.stderr
-    assert not world.calls()
-    project_script(world, executable=False)
-    assert rexclaude(world).returncode != 0
-
-
-def test_rexclaude_solo_ignores_opt_in(world):
-    out = project_script(world)
-    git(world.repo, "config", "--local", "agent-session.useProjectScript", "true")
-    assert rexclaude(world, "--solo").returncode == 0
-    assert not out.exists() and world.rex_call("new")[1] == "proj-solo"
+def test_hook_env_wins_over_saved_identity(world, tmp_path):
+    wt, box = managed_worktree(tmp_path)
+    inbox = tmp_path / "envbox"
+    r = hook(world.env, json.dumps({"last_assistant_message": "x"}), CLAUDE_PROJECT_DIR=str(wt),
+             AGENT_SESSION_NAME="from-env", AGENT_SESSION_INBOX=str(inbox))
+    assert r.returncode == 0
+    (report,) = list(inbox.iterdir())
+    assert report.read_text().startswith("agent: from-env\n")
+    assert not box.exists()
 
 
 # --- inbox --follow -------------------------------------------------------------------------
@@ -1138,124 +701,18 @@ def test_hook_skips_when_the_transcript_has_no_text_either(world, tmp_path):
     assert not inbox.exists() or not list(inbox.iterdir())
 
 
-def controller_id_file(world):
-    return world.state / "agent-session" / "proj" / "controller-rex-id"
+def test_inbox_usage_text_matches_the_lua_usage():
+    """bin/agent-session-inbox prints its own copy of the usage (it runs without Rex); it must stay the Lua's."""
+    lua = (BIN.parent / "agent_panel" / "lua" / "agent-session.lua").read_text()
+    lua_usage = lua.split("local USAGE = [[\n", 1)[1].split("]]", 1)[0]
+    inbox = (BIN / "agent-session-inbox").read_text()
+    inbox_usage = inbox.split("cat <<'USAGE'\n", 1)[1].split("\nUSAGE\n", 1)[0] + "\n"
+    assert "agent-session inbox [" in lua_usage
+    assert inbox_usage == lua_usage
 
 
-def test_controller_records_its_rex_session_id(world):
-    assert world.session("controller").returncode == 0
-    assert controller_id_file(world).read_text().strip() == "sess-1"
-
-
-def test_a_renamed_controller_is_found_by_its_recorded_id(world):
-    world.session("controller")
-    world.env["FAKE_SESSIONS"] = json.dumps({"sessions": [{"session_id": "sess-1", "label": "something-else"}]})
-    r = world.session("panel")
-    assert r.returncode == 0, r.stderr
-    assert flag(split_call(world), "-s") == "sess-1"
-    before = len([c for c in world.calls() if c[0] == "new"])
-    r = world.session("controller")
-    assert r.returncode == 0 and "already open" in r.stdout
-    assert len([c for c in world.calls() if c[0] == "new"]) == before
-
-
-def test_a_stale_recorded_id_falls_back_to_the_label(world):
-    controller_id_file(world).parent.mkdir(parents=True)
-    controller_id_file(world).write_text("gone\n")
-    world.env["FAKE_SESSIONS"] = sessions("proj-controller")
-    r = world.session("panel")
-    assert r.returncode == 0, r.stderr
-    assert flag(split_call(world), "-s") == "sid-proj-controller"
-
-
-def test_controller_is_told_to_watch_the_inbox_with_monitor(world):
-    world.session("controller")
-    prompt = agent_args(world.rex_call("new"))[-1]
-    assert "Monitor" in prompt and "agent-session inbox --follow" in prompt
-    assert "--peek" in prompt
-
-
-# ---- Agent sessions are found by their Rex session ID, since Rex renames sessions ----
-def renamed(*pairs):
-    return json.dumps({"sessions": [{"session_id": sid, "label": label} for sid, label in pairs]})
-
-
-def wt_of(world, name="alpha"):
-    return world.tmp / "proj-worktrees" / name
-
-
-def saved_id(world, name="alpha"):
-    wt = wt_of(world, name)
-    env = wt / ".env"
-    lines = [l for l in env.read_text().splitlines() if l.startswith("AGENT_SESSION_REX_ID=")] if env.exists() else []
-    if lines:
-        return lines[-1].split("=", 1)[1]
-    f = Path(git(wt, "rev-parse", "--absolute-git-dir")) / "agent-session-rex-id"
-    return f.read_text().strip() if f.exists() else None
-
-
-def test_new_saves_the_rex_id_in_the_worktrees_env(world):
-    assert world.session("new", "alpha").returncode == 0
-    assert (wt_of(world) / ".env").read_text() == "SECRET=1\nAGENT_SESSION_REX_ID=sess-1\n"
-
-
-def test_new_saves_the_rex_id_with_no_env_to_copy(world):
-    (world.repo / ".env").unlink()
-    r = world.session("new", "alpha")
-    assert r.returncode == 0, r.stderr
-    assert saved_id(world) == "sess-1"
-    assert git(wt_of(world), "status", "--porcelain") == ""  # an ignored .env: the tree stays clean
-
-
-def test_without_an_ignored_env_the_id_goes_in_the_worktrees_git_dir(world):
-    # A repo that doesn't ignore .env (agent-harbor itself): a new .env would dirty the tree and block `done`.
-    (world.repo / ".gitignore").write_text(".agent-session/\n")
-    git(world.repo, "commit", "-qam", "track nothing")
-    git(world.repo, "push", "-q", "origin", "trunk")
-    (world.repo / ".env").unlink()
-    assert world.session("new", "alpha").returncode == 0
-    assert not (wt_of(world) / ".env").exists()
-    assert saved_id(world) == "sess-1"
-    assert git(wt_of(world), "status", "--porcelain") == ""
-
-
-def test_a_renamed_agent_session_is_found_by_its_id(world):
-    world.session("new", "alpha")
-    world.env["FAKE_SESSIONS"] = renamed(("sess-1", "harbor-status-labels"))
-    ls = world.session("ls")
-    assert ls.returncode == 0 and "rex open" in ls.stdout, ls.stdout
-    peek = world.session("peek", "alpha")
-    assert peek.returncode == 0, peek.stderr
-    assert ["capture", "-s", "sess-1"] == world.calls()[-1][:3]
-    r = world.session("panel", "alpha")
-    assert r.returncode == 0, r.stderr
-    assert flag([c for c in world.calls() if c[0] == "split"][-1], "-s") == "sess-1"
-    r = world.session("done", "alpha")
-    assert r.returncode == 0, r.stderr
-    assert ["kill", "sess-1"] in [c[:2] for c in world.calls()]
-
-
-def test_a_saved_id_that_is_gone_is_closed_even_if_the_label_is_taken(world):
-    world.session("new", "alpha")
-    world.env["FAKE_SESSIONS"] = renamed(("sess-other", "proj-alpha"))  # someone else's session took the label
-    assert "rex closed" in world.session("ls").stdout
-    assert world.session("peek", "alpha").returncode != 0
-
-
-def test_a_worktree_with_no_saved_id_falls_back_to_the_label(world):
-    world.session("new", "alpha")
-    env = wt_of(world) / ".env"
-    env.write_text("SECRET=1\n")  # made before IDs were saved
-    world.env["FAKE_SESSIONS"] = renamed(("sid-old", "proj-alpha"))
-    assert "rex open" in world.session("ls").stdout
-    assert world.session("peek", "alpha").returncode == 0
-    assert ["capture", "-s", "sid-old"] == world.calls()[-1][:3]
-
-
-def test_the_id_is_saved_on_its_own_line_and_read_back_clean(world):
-    (world.repo / ".env").write_text("SECRET=1")  # no trailing newline
-    world.session("new", "alpha")
-    assert (wt_of(world) / ".env").read_text() == "SECRET=1\nAGENT_SESSION_REX_ID=sess-1\n"
-    (wt_of(world) / ".env").write_text('SECRET=1\r\nAGENT_SESSION_REX_ID="sess-1"\r\n')  # edited on another machine
-    world.env["FAKE_SESSIONS"] = renamed(("sess-1", "renamed"))
-    assert "rex open" in world.session("ls").stdout
+def test_the_block_flavor_is_defined_once():
+    """panel.FLAVOR is the one terminal-block flavor every module opens blocks with."""
+    lua = BIN.parent / "agent_panel" / "lua"
+    defs = [f.name for f in lua.rglob("*.lua") if '"com.superlogical.terminal.shell"' in f.read_text()]
+    assert defs == ["panel.lua"]

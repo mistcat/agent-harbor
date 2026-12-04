@@ -1,0 +1,211 @@
+-- `new` and `done`: an agent's worktree, branch and Rex session, made and torn down. Same steps,
+-- output and refusals as cmd_new/cmd_done in the bash agent-session they replace.
+local util = require("agent_session.util")
+local rexids = require("agent_session.rexids")
+local prompts = require("agent_session.prompts")
+local panel = require("agent_session.panel")
+
+local M = {}
+
+function M.valid_name(name)
+  if not (name:match("^[a-z0-9][a-z0-9%-]*$") and #name <= 41) then
+    util.die("name must be lowercase letters, digits and dashes: '" .. name .. "'")
+  end
+end
+
+-- `new` after the worktree exists: undo what it made (the session, the worktree, and the branch
+-- only if `new` created it), then leave with the failure's status. The failure is reported first,
+-- as bash printed it before its EXIT trap ran.
+local function rollback(cfg, made, err)
+  local code = util.report(err)
+  -- Journalled first: a signal from here on still has the launcher replay the (idempotent) steps,
+  -- but it doesn't print the notice a second time.
+  util.journal("rollback")
+  io.stderr:write("== Setup failed; rolling back\n")
+  io.stderr:flush()
+  if made.sid then pcall(rexids.destroy, made.sid) end
+  local r = util.run({ "git", "-C", cfg.root, "worktree", "remove", "--force", made.wt })
+  io.stdout:write(r.stdout)
+  io.stderr:write(r.stderr)
+  if made.branch then
+    util.run({ "git", "-C", cfg.root, "branch", "-D", made.branch }, { stdout = false, stderr = false })
+  end
+  util.exit(code)
+end
+
+-- The worktree's Rex session: Agent window (Claude, with the panel split beside it unless
+-- PANEL=0) and a Tests window running the caller's $SHELL, kept open, not focused.
+local function open_session(cfg, made, name, wt, branch, prompt, claude)
+  local label = cfg.prefix .. name
+  util.say("== Opening Rex session '" .. label .. "'")
+  local panel_bin, panel_missing
+  if cfg.panel ~= "0" then
+    panel_bin = util.which("agent-panel")
+    panel_missing = panel_bin == nil
+  end
+  local agent = { "/usr/bin/env", util.claude_config_env(),
+                  "AGENT_SESSION_NAME=" .. name, "AGENT_SESSION_INBOX=" .. cfg.inbox, claude }
+  if prompt ~= "" then agent[#agent + 1] = prompts.preamble(cfg, wt, branch) .. "\n" .. prompt end
+  local layout = { block = { flavor = panel.FLAVOR, label = rexids.CLAUDE_LABEL,
+                           options = { command = agent, cwd = wt } } }
+  if panel_bin then layout = panel.beside(layout, panel_bin, wt) end
+  util.journal("label", label)
+  local s, err = rex.call("session.create", { label = label,
+                                               initial_windows = { { window_label = "Agent", layout = layout } } })
+  if not s then util.die("couldn't open Rex session '" .. label .. "': " .. tostring(err)) end
+  local sid = s.session_id
+  made.sid = sid
+  util.journal("sid", sid)
+  local ok, aerr = rexids.attach(sid)
+  if not ok then util.die("couldn't attach to Rex session " .. sid .. ": " .. tostring(aerr)) end
+  rexids.save(wt, sid)
+  -- Only a restored agent needs it (the launch env carries the inbox), so a failed write warns.
+  local iok, ierr = rexids.save_inbox(wt, cfg.inbox)
+  if not iok then
+    util.warn("warning: couldn't save the inbox path in " .. wt .. "'s git dir"
+              .. (ierr and (": " .. ierr) or "") .. "; if Rex restores this agent, it won't report")
+  end
+  local shell = util.getenv("SHELL")
+  if not shell then util.die("SHELL is not set") end
+  local w, werr = rex.call("session.new_window", {
+    session_id = sid, window_label = "Tests", focus = false,
+    layout = { block = { flavor = panel.FLAVOR, options = { command = { shell }, cwd = wt,
+                                                       exit = { on_completion = false } } } },
+  })
+  if not w then util.die("couldn't open the Tests tab: " .. tostring(werr)) end
+  if panel_missing then util.warn("agent-panel not on PATH, skipping the panel") end
+  return sid
+end
+
+function M.new(args, cfg, usage)
+  local argv = args.argv
+  local name = argv[2]
+  if name == nil or name == "" then usage() end
+  local branch, prompt = "", ""
+  local i = 3
+  while argv[i] ~= nil do
+    local opt, val = argv[i], argv[i + 1]
+    if val == nil or (opt ~= "--branch" and opt ~= "--prompt" and opt ~= "--prompt-file") then usage() end
+    if opt == "--branch" then
+      branch = val
+    elseif opt == "--prompt" then
+      prompt = val
+    else
+      -- Read once, whole: the file can be a pipe (/dev/stdin, <(...)), so nothing may peek at it.
+      local text = util.read(val)
+      if text == nil or text == "" then util.die("prompt file missing or empty: " .. val) end
+      prompt = util.strip_newlines(text)
+    end
+    i = i + 2
+  end
+  M.valid_name(name)
+  local claude = util.which("claude")
+  if not claude then util.die("claude not found") end
+
+  local wt = cfg.worktrees .. "/" .. name
+  if util.test("-e", wt) then util.die(wt .. " already exists") end
+  if rexids.by_label(cfg.prefix .. name) then
+    util.die("a Rex session named '" .. cfg.prefix .. name .. "' already exists")
+  end
+
+  util.say("== Creating worktree " .. wt)
+  -- What an interrupted `new` leaves for the launcher to undo (see util.journal): the worktree
+  -- path before it exists (the checks above found nothing there), the branch only once
+  -- `worktree add -b` has made it, so a user's own branch is never on the list.
+  util.journal("root", cfg.root)
+  util.journal("wt", wt)
+  util.must({ "mkdir", "-p", cfg.worktrees })
+  local made = { wt = wt }
+  -- The local base branch can lag origin (someone else pushed), so fetch first and fail rather
+  -- than start from a stale one.
+  if branch ~= "" then
+    util.run({ "git", "-C", cfg.root, "fetch", "--quiet", "origin", branch }, { stdout = false, stderr = false })
+    util.must({ "git", "-C", cfg.root, "worktree", "add", "--quiet", wt, branch })
+  else
+    branch = "agent/" .. name
+    util.must({ "git", "-C", cfg.root, "fetch", "--quiet", "origin", cfg.base })
+    -- --no-track: otherwise the branch's upstream becomes origin/<base> and a bare push goes there.
+    util.must({ "git", "-C", cfg.root, "worktree", "add", "--quiet", "--no-track", "-b", branch, wt,
+                "origin/" .. cfg.base })
+    made.branch = branch
+    util.journal("branch", branch)
+  end
+
+  local sid
+  local ok, err = pcall(function()
+    util.say("== Copying git-ignored files")
+    for _, f in ipairs(cfg.copy_files) do
+      if util.test("-f", cfg.root .. "/" .. f) then
+        -- cp, not a Lua copy: it keeps the file's mode (a read-only .env stays read-only).
+        util.must({ "mkdir", "-p", util.dirname(wt .. "/" .. f) })
+        util.must({ "cp", cfg.root .. "/" .. f, wt .. "/" .. f })
+      else
+        util.warn("warning: " .. f .. " not found in " .. cfg.root .. ", not copied")
+      end
+    end
+    local direnv = util.which("direnv")
+    if direnv then util.run({ direnv, "allow", wt }, { stdout = false, stderr = false }) end
+    sid = open_session(cfg, made, name, wt, branch, prompt, claude)
+  end)
+  if not ok then rollback(cfg, made, err) end
+  -- Set up: from here a signal (say while the summary prints) must undo nothing, so tell the
+  -- launcher before printing anything more.
+  util.journal("finished")
+
+  io.stdout:write("\n",
+    "Ready.\n",
+    "  worktree:  ", wt, "\n",
+    "  branch:    ", branch, "\n",
+    "  rex:       ", sid, " (", cfg.prefix, name, ")\n",
+    "Tear down with: agent-session done ", name, "\n")
+  return 0
+end
+
+function M.done(args, cfg, usage)
+  local name = args.argv[2]
+  if name == nil or name == "" then usage() end
+  local force = args.argv[3] == "--force"
+  M.valid_name(name)
+  local wt = cfg.worktrees .. "/" .. name
+  if not util.test("-d", wt) then util.die("no worktree at " .. wt) end
+
+  local branch = util.strip_newlines(util.must_output({ "git", "-C", wt, "branch", "--show-current" }))
+  if not force then
+    local status = util.must_output({ "git", "-C", wt, "status", "--porcelain" })
+    if util.strip_newlines(status) ~= "" then
+      util.die(wt .. " has uncommitted changes (use --force to discard)")
+    end
+    local unmerged = util.strip_newlines(util.must_output({ "git", "-C", cfg.root, "log", "--oneline",
+                                                            cfg.base .. ".." .. branch }))
+    if unmerged ~= "" then
+      util.die(branch .. " has commits that aren't merged into " .. cfg.base .. " (use --force to abandon):\n"
+               .. unmerged)
+    end
+  end
+
+  local sid = rexids.agent_sid(cfg, name)
+  if sid then
+    util.say("== Closing Rex session " .. sid)
+    local ok, err = rexids.destroy(sid)
+    if not ok then
+      io.stderr:write(err, "\n")
+      io.stderr:flush()
+    end
+  end
+
+  util.say("== Removing worktree")
+  util.must({ "git", "-C", cfg.root, "worktree", "remove", "--force", wt })
+  util.must({ "git", "-C", cfg.root, "worktree", "prune" })
+  if branch ~= "" and branch ~= cfg.base then
+    local merged = util.sh({ "git", "-C", cfg.root, "merge-base", "--is-ancestor", branch, cfg.base }).ok
+      and util.sh({ "git", "-C", cfg.root, "branch", "-D", branch }).ok
+    if merged then
+      util.say("== Deleted merged branch " .. branch)
+    else
+      util.say("== Kept branch " .. branch .. " (not merged into " .. cfg.base .. ")")
+    end
+  end
+  return 0
+end
+
+return M

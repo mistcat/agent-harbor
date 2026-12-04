@@ -85,3 +85,16 @@ def test_tree_pulse_moves_with_frame():
 
 def test_two_part_model_keeps_family_color():
     assert model_color("opus 5") == model_color("opus 5.5") != model_color("fable 5.1")
+
+
+def test_blocked_row_shows_the_flag_and_the_kind():
+    from agent_panel.tree import BLOCKED_FLAG
+    ags = [ag("main", None, 0, "main", status="blocked", blocked_kind="permission"),
+           ag("w/main", None, 0, "alpha", status="blocked", ship="w")]
+    ls = lines(ags, width=60)
+    assert ls[0].rstrip().endswith(f"{BLOCKED_FLAG} permission")
+    assert ls[1].rstrip().endswith(f"{BLOCKED_FLAG} blocked")  # no kind given
+    for w in (60, 30, 25):  # (24 columns is the narrowest a plain row fits)
+        assert all(len(l) <= w for l in lines(ags, width=w))
+    assert lines(ags, width=25)[0].rstrip().endswith(BLOCKED_FLAG)  # the kind goes last
+    assert BLOCKED_FLAG not in "\n".join(lines([ag("main", None, 0, "main", status="idle")]))

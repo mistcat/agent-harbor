@@ -1,0 +1,267 @@
+"""Panel status from Rex (spec decision 5): `agent-session __ships --json`, read through a fake runner so no
+test ever reaches a Rex server. Only Rex `blocked` changes a ship's status; anything else stays transcript-driven."""
+import json
+import subprocess
+import time
+from pathlib import Path
+
+import pytest
+
+from agent_panel.fleet import Fleet
+from agent_panel.rexstatus import BACKOFF_S, REFRESH_S, STALE_S, TIMEOUT_S, RexStatus
+from agent_panel.sound import FleetCalls
+from tests.test_fleet import flotilla, repo_with_worktrees
+
+EXE = "/opt/bin/agent-session"
+
+
+def ships_json(root: Path, worktrees: dict[str, Path], statuses: dict[str, dict | None]) -> str:
+    """`__ships --json` as ships.lua prints it (see tests/test_ships.py)."""
+    def ship(name, role, path):
+        st = statuses.get(name)
+        return {"name": name, "role": role, "path": str(path), "session_id": "sid-" + name, "open": True,
+                "claude_block": "blk-" + name,
+                "status": None if st is None else {"state": None, "kind": None, "msg": None, "updated_at": None, **st}}
+    ships = [ship("controller", "controller", root)] + [ship(n, "agent", p) for n, p in worktrees.items()]
+    return json.dumps({"state": "/s", "inbox": "/s/inbox", "worktrees": "/w", "prefix": "repo-", "ships": ships})
+
+
+class FakeRunner:
+    def __init__(self, out="", code=0, exc=None):
+        self.out, self.code, self.exc = out, code, exc
+        self.calls = []
+
+    def __call__(self, argv, **kw):
+        self.calls.append((argv, kw))
+        if self.exc:
+            raise self.exc
+        return subprocess.CompletedProcess(argv, self.code, self.out, None)
+
+
+def blocked(kind="question", msg="Which branch?", at="2026-12-03T10:00:00Z"):
+    return {"state": "blocked", "kind": kind, "msg": msg, "updated_at": at}
+
+
+# ---- RexStatus ----
+
+def test_runs_ships_json_without_autostart_bounded_and_quiet(tmp_path):
+    run = FakeRunner(ships_json(tmp_path, {}, {"controller": blocked()}))
+    rex = RexStatus(runner=run, exe=EXE, background=False)
+    got = rex.statuses(tmp_path)
+    assert got == {str(tmp_path): blocked()}
+    (argv, kw), = run.calls
+    assert argv == [EXE, "__ships", "--json"]
+    assert kw["env"]["AGENT_SESSION_NO_AUTOSTART"] == "1"
+    assert kw["cwd"] == str(tmp_path)
+    assert kw["stderr"] == subprocess.DEVNULL and kw["stdin"] == subprocess.DEVNULL
+    assert 0 < kw["timeout"] == TIMEOUT_S <= 2
+
+
+def test_one_call_per_refresh_interval(tmp_path):
+    run = FakeRunner(ships_json(tmp_path, {}, {}))
+    clock = [100.0]
+    rex = RexStatus(runner=run, exe=EXE, background=False, clock=lambda: clock[0])
+    for _ in range(5):
+        rex.statuses(tmp_path)
+    assert len(run.calls) == 1  # polls in between read the cached result
+    clock[0] += 5
+    rex.statuses(tmp_path)
+    assert len(run.calls) == 2
+
+
+def test_any_failure_is_none(tmp_path):
+    for run in (FakeRunner(code=1), FakeRunner("not json"), FakeRunner('{"ships": 3}'),
+                FakeRunner(exc=subprocess.TimeoutExpired(["x"], 2)), FakeRunner(exc=OSError("gone"))):
+        assert RexStatus(runner=run, exe=EXE, background=False).statuses(tmp_path) is None
+    assert RexStatus(runner=FakeRunner(), exe=None, background=False).statuses(tmp_path) is None
+
+
+def test_background_refresh_never_blocks_the_caller(tmp_path):
+    def slow(argv, **kw):
+        time.sleep(0.3)
+        return subprocess.CompletedProcess(argv, 0, ships_json(tmp_path, {}, {"controller": blocked()}), None)
+
+    rex = RexStatus(runner=slow, exe=EXE)
+    t = time.monotonic()
+    assert rex.statuses(tmp_path) is None  # nothing fetched yet: transcript-only for now
+    assert time.monotonic() - t < 0.1
+    deadline = time.monotonic() + 3
+    while rex.statuses(tmp_path) is None and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert rex.statuses(tmp_path) == {str(tmp_path): blocked()}
+
+
+# ---- The fleet's statuses ----
+
+def fleet_with(tmp_path, statuses, runner=None):
+    root, (alpha, beta) = repo_with_worktrees(tmp_path)
+    cfg = tmp_path / "cfg"
+    for p, sid in ((root, "ctrl"), (alpha, "sa"), (beta, "sb")):
+        flotilla(cfg, p, sid)
+    run = runner or FakeRunner(ships_json(root, {"alpha": alpha, "beta": beta}, statuses))
+    return Fleet(root, cfg, rex=RexStatus(runner=run, exe=EXE, background=False)), root, alpha
+
+
+def roots(snap):
+    return {a.label: a for a in snap.agents if a.parent_id is None}
+
+
+def test_blocked_overrides_transcript_status(tmp_path):
+    fleet, _, _ = fleet_with(tmp_path, {"alpha": blocked("permission", "Run rm -rf build?"), "controller": blocked()})
+    r = roots(fleet.poll())
+    assert (r["alpha"].status, r["alpha"].blocked_kind, r["alpha"].blocked_msg) == ("blocked", "permission", "Run rm -rf build?")
+    assert r["alpha"].blocked_at == "2026-12-03T10:00:00Z"
+    assert r["main"].status == "blocked" and r["main"].blocked_kind == "question"
+    assert r["beta"].status == "running" and r["beta"].blocked_kind is None
+    assert all(a.status != "blocked" for a in fleet.poll().agents if a.parent_id is not None)  # only the ship's root
+
+
+def test_rex_unavailable_keeps_transcript_status(tmp_path):
+    fleet, root, _ = fleet_with(tmp_path, {}, runner=FakeRunner(code=1))
+    plain = Fleet(root, tmp_path / "cfg")
+    assert fleet.poll() == plain.poll()
+
+
+def test_only_blocked_comes_from_rex(tmp_path):
+    fleet, _, _ = fleet_with(tmp_path, {"alpha": {"state": "idle"}, "beta": {"state": "working"}})
+    r = roots(fleet.poll())
+    assert r["alpha"].status == "running"  # Rex idle doesn't stop a ship the transcript says runs
+    later = roots(fleet.poll(now=time.time() + 3600))
+    assert later["beta"].status == "idle"  # nor does Rex working start one the transcript says is idle
+
+
+def test_ships_match_by_path_through_symlinks(tmp_path):
+    root, (alpha, beta) = repo_with_worktrees(tmp_path)
+    cfg = tmp_path / "cfg"
+    for p, sid in ((root, "ctrl"), (alpha, "sa")):
+        flotilla(cfg, p, sid)
+    link = tmp_path / "link"
+    link.symlink_to(alpha.parent)
+    run = FakeRunner(ships_json(root, {"alpha": link / "alpha", "beta": beta}, {"alpha": blocked()}))
+    snap = Fleet(root, cfg, rex=RexStatus(runner=run, exe=EXE, background=False)).poll()
+    assert roots(snap)["alpha"].status == "blocked"
+
+
+def test_agent_panel_sees_its_own_flagship_blocked(tmp_path):
+    root, (alpha, beta) = repo_with_worktrees(tmp_path)
+    cfg = tmp_path / "cfg"
+    flotilla(cfg, alpha, "sa")
+    run = FakeRunner(ships_json(root, {"alpha": alpha, "beta": beta}, {"alpha": blocked("permission")}))
+    snap = Fleet(alpha, cfg, rex=RexStatus(runner=run, exe=EXE, background=False)).poll()
+    assert snap.agents[0].status == "blocked" and snap.agents[0].blocked_kind == "permission"
+    assert run.calls[0][1]["cwd"] == str(root)  # asked from the main checkout
+
+
+def test_run_bounded_stops_the_whole_group_on_timeout(tmp_path):
+    from agent_panel.rexstatus import run_bounded
+    marker = tmp_path / "child-survived"
+    # The child (as `rex do` under the launcher) must stop with its parent: it would write the marker after 1.5 s.
+    script = f"(sleep 1.5; touch {marker}) & wait"
+    t = time.monotonic()
+    with pytest.raises(subprocess.TimeoutExpired):
+        run_bounded(["sh", "-c", script], timeout=0.3, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    assert time.monotonic() - t < 1.5
+    time.sleep(1.6)
+    assert not marker.exists()
+    assert run_bounded(["sh", "-c", "echo hi"], timeout=2).stdout == "hi\n"
+
+
+def test_agent_session_is_found_beside_the_panel_when_not_on_path(tmp_path, monkeypatch):
+    from agent_panel import rexstatus
+    bin_dir = tmp_path / "venv" / "bin"
+    bin_dir.mkdir(parents=True)
+    (bin_dir / "agent-panel").write_text("")
+    launcher = bin_dir / "agent-session"
+    launcher.write_text("#!/bin/sh\n")
+    launcher.chmod(0o755)
+    monkeypatch.setattr(rexstatus.shutil, "which", lambda name: None)
+    monkeypatch.setattr(rexstatus.sys, "argv", [str(bin_dir / "agent-panel")])
+    assert RexStatus().exe == str(launcher)
+    monkeypatch.setattr(rexstatus.sys, "argv", [str(tmp_path / "elsewhere" / "agent-panel")])
+    monkeypatch.setattr(rexstatus.sys, "executable", str(tmp_path / "nowhere" / "python"))
+    assert RexStatus().exe is None
+
+
+def test_only_the_controllers_panel_reads_rex_every_2_s(tmp_path):
+    """Every agent has a panel, so only the controller's (which plays the fleet sounds) reads __ships every
+    REFRESH_S; a panel beside an agent only shows flags and reads every AGENT_REFRESH_S."""
+    from agent_panel.rexstatus import AGENT_REFRESH_S, REFRESH_S
+    assert (REFRESH_S, AGENT_REFRESH_S) == (2.0, 10.0)
+    root, (alpha, beta) = repo_with_worktrees(tmp_path)
+    cfg = tmp_path / "cfg"
+    for p, sid in ((root, "ctrl"), (alpha, "sa"), (beta, "sb")):
+        flotilla(cfg, p, sid)
+    out = ships_json(root, {"alpha": alpha, "beta": beta}, {"alpha": blocked()})
+    clock = [100.0]
+
+    def panel(cwd):
+        run = FakeRunner(out)
+        return Fleet(cwd, cfg, rex=RexStatus(runner=run, exe=EXE, background=False, clock=lambda: clock[0])), run
+
+    (ctrl, ctrl_run), (agent, agent_run) = panel(root), panel(alpha)
+    for _ in range(11):  # 10 seconds of 1-second polls
+        assert roots(ctrl.poll())["alpha"].status == "blocked"
+        assert agent.poll().agents[0].status == "blocked"  # read at once, then held
+        clock[0] += 1
+    assert len(ctrl_run.calls) == 6  # t = 0, 2, 4, 6, 8, 10
+    assert len(agent_run.calls) == 2  # t = 0, 10
+
+
+# ---- A failed read keeps the last good one ----
+
+class SeqRunner:
+    """Each call's answer in turn: a str is ships JSON (exit 0); None fails (exit 1); an exception is raised."""
+    def __init__(self, *answers):
+        self.answers = list(answers)
+        self.calls = 0
+
+    def __call__(self, argv, **kw):
+        a = self.answers[min(self.calls, len(self.answers) - 1)]
+        self.calls += 1
+        if isinstance(a, BaseException):
+            raise a
+        return subprocess.CompletedProcess(argv, 1 if a is None else 0, a or "", None)
+
+
+def test_failed_read_keeps_the_last_good_result_until_stale(tmp_path):
+    good = ships_json(tmp_path, {}, {"controller": blocked()})
+    run = SeqRunner(good, None, subprocess.TimeoutExpired(["x"], 2), None)
+    clock = [100.0]
+    rex = RexStatus(runner=run, exe=EXE, background=False, clock=lambda: clock[0])
+    assert rex.statuses(tmp_path) == {str(tmp_path): blocked()}
+    clock[0] += REFRESH_S
+    assert rex.statuses(tmp_path) == {str(tmp_path): blocked()}  # failed: the last good one stands
+    assert rex.age(tmp_path) == REFRESH_S
+    clock[0] += BACKOFF_S - 0.1
+    rex.statuses(tmp_path)
+    assert run.calls == 2  # the backoff still holds the next call off
+    clock[0] += 0.1
+    assert rex.statuses(tmp_path) == {str(tmp_path): blocked()}  # timed out: still the last good one
+    assert run.calls == 3
+    clock[0] = 100.0 + STALE_S + 0.1
+    assert rex.statuses(tmp_path) is None  # too old to trust: transcript-only again
+    assert rex.age(tmp_path) > STALE_S
+
+
+def test_a_failed_read_mid_episode_neither_drops_the_flag_nor_rings_again(tmp_path):
+    root, (alpha, beta) = repo_with_worktrees(tmp_path)
+    cfg = tmp_path / "cfg"
+    for p, sid in ((root, "ctrl"), (alpha, "sa"), (beta, "sb")):
+        flotilla(cfg, p, sid)
+    wts = {"alpha": alpha, "beta": beta}
+    first = ships_json(root, wts, {"alpha": blocked(at="2026-12-03T10:00:00Z")})
+    clock = [100.0]
+    rex = RexStatus(runner=SeqRunner(None, first, None, first), exe=EXE, background=False, clock=lambda: clock[0])
+    fleet = Fleet(root, cfg, rex=rex)
+    calls = FleetCalls()
+    calls.update(fleet.poll())  # Rex not readable yet: the baseline
+    clock[0] += BACKOFF_S
+    rang = []
+    for step in range(3):  # good, failed, good
+        snap = fleet.poll()
+        assert roots(snap)["alpha"].status == "blocked", step  # no gap in the flag
+        if "blocked" in calls.update(snap):
+            rang.append(step)
+            calls.blocked_rang()
+        clock[0] += BACKOFF_S
+    assert rang == [0]  # one deep cannon for the one episode

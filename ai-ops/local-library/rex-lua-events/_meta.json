@@ -1,0 +1,21 @@
+{
+  "slug": "rex-lua-events",
+  "title": "Rex Lua events",
+  "kind": "api",
+  "source_urls": [
+    "https://www.superlogical.com/rex/docs/automate/lua-events"
+  ],
+  "version": null,
+  "fetched_at": "2026-12-03T21:00:44.771768Z",
+  "content_hash": "sha256:43be181cbf94949f550a0868b0110a39d3b146d4cc0ed2e8dadc23d29fc7742c",
+  "local_paths": [
+    "ai-ops/local-library/rex-lua-events/lua-events.md"
+  ],
+  "summary": "Rex Lua event hooks for automating sessions/panes",
+  "tags": [
+    "rex",
+    "lua",
+    "automation"
+  ],
+  "related": []
+}

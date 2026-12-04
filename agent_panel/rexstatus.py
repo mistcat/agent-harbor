@@ -1,0 +1,137 @@
+"""Each ship's Rex program status, read from `agent-session __ships --json` (spec decision 5). Read-only.
+
+agent-session already finds every ship's Rex session (saved id, label fallback) and its Claude block; the panel
+asks it rather than re-deriving any of that. The call never starts a Rex server (AGENT_SESSION_NO_AUTOSTART=1),
+is bounded by TIMEOUT_S and runs off the UI thread at most every REFRESH_S on a controller's panel (it plays the
+fleet sounds), AGENT_REFRESH_S on a panel beside an agent (one per agent, showing flags only). A failed or timed-out
+call keeps the last good result (and its age), so one bad read neither drops a blocked flag nor, for FleetCalls,
+ends a blocked episode. Only before the first good read, or once the last good one is older than STALE_S, is the
+result None, and the panel then shows exactly what the transcripts say."""
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import threading
+import time
+from collections.abc import Callable
+from pathlib import Path
+
+TIMEOUT_S = 2.0  # one __ships call may take this long
+REFRESH_S = 2.0  # how often a controller's panel re-reads the statuses
+AGENT_REFRESH_S = 10.0  # how often an agent's panel does
+BACKOFF_S = 10.0  # after a failed read (no Rex server, say), wait this long before the next
+# How long the last good read stands in for failed ones. Six backoffs: a Rex restart or a few slow reads ride it
+# out, while a Rex that has really gone stops flagging ships blocked within a minute.
+STALE_S = 60.0
+
+
+def run_bounded(argv, *, timeout, **kw) -> subprocess.CompletedProcess:
+    """subprocess.run, except that a timeout stops the launcher's whole process group with SIGTERM first, so
+    `rex do` under it ends too and the launcher's own cleanup runs; SIGKILL only if that doesn't do it."""
+    with subprocess.Popen(argv, stdout=subprocess.PIPE, text=True, start_new_session=True, **kw) as p:
+        try:
+            out, _ = p.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            for sig, wait in ((signal.SIGTERM, 1.0), (signal.SIGKILL, None)):
+                try:
+                    os.killpg(p.pid, sig)
+                except OSError:
+                    pass
+                try:
+                    p.communicate(timeout=wait)
+                    break
+                except subprocess.TimeoutExpired:
+                    continue
+            raise
+        return subprocess.CompletedProcess(argv, p.returncode, out, None)
+
+
+def find_agent_session() -> str | None:
+    """agent-session from the same install as this panel: on PATH, else beside the running agent-panel script or
+    its Python (a Rex pane runs the panel with the login shell's PATH, which may lack the install's bin dir)."""
+    found = shutil.which("agent-session")
+    if found:
+        return found
+    for d in (Path(sys.argv[0]).parent, Path(sys.argv[0]).resolve().parent, Path(sys.executable).parent):
+        f = d / "agent-session"
+        if f.is_file() and os.access(f, os.X_OK):
+            return str(f)
+    return None
+
+
+def _parse(stdout: str) -> dict[str, dict] | None:
+    """Each ship's path -> its root status record ({state, kind, msg, updated_at}), for ships that have one."""
+    try:
+        data = json.loads(stdout)
+        ships = data["ships"]
+        return {str(s["path"]): s["status"] for s in ships if isinstance(s.get("status"), dict) and s.get("path")}
+    except (ValueError, TypeError, KeyError, AttributeError):
+        return None
+
+
+class RexStatus:
+    """`statuses(root)` -> {ship path: status record} for the repo whose main checkout is `root`: the last good
+    read, or None before there was one or once it is older than STALE_S (`age(root)` says how old it is). It returns the last result at once; a refresh, when due, runs in a background thread
+    (or inline with background=False, for tests)."""
+
+    def __init__(self, runner: Callable[..., subprocess.CompletedProcess] = run_bounded, exe: str | None = "",
+                 background: bool = True, clock: Callable[[], float] = time.monotonic, env: dict | None = None):
+        self.runner = runner
+        self.exe = find_agent_session() if exe == "" else exe
+        self.base_env = env  # None: the panel's own environment
+        self.background = background
+        self.clock = clock
+        self._results: dict[Path, dict[str, dict]] = {}  # each root's last good read
+        self._read_at: dict[Path, float] = {}  # and when it was made
+        self._due: dict[Path, float] = {}
+        self._busy: set[Path] = set()
+        self._lock = threading.Lock()
+
+    def fetch(self, root: Path) -> dict[str, dict] | None:
+        """One `__ships --json` call, now."""
+        if not self.exe:
+            return None
+        env = {**(os.environ if self.base_env is None else self.base_env), "AGENT_SESSION_NO_AUTOSTART": "1"}
+        try:
+            r = self.runner([self.exe, "__ships", "--json"], cwd=str(root), env=env, stdin=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL, timeout=TIMEOUT_S)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        return _parse(r.stdout or "") if r.returncode == 0 else None
+
+    def _refresh(self, root: Path, every: float) -> None:
+        result = self.fetch(root)
+        with self._lock:
+            now = self.clock()
+            if result is not None:  # a failed read keeps the last good one
+                self._results[root], self._read_at[root] = result, now
+            self._due[root] = now + (every if result is not None else BACKOFF_S)
+            self._busy.discard(root)
+
+    def statuses(self, root: Path, every: float = REFRESH_S) -> dict[str, dict] | None:
+        """The last result; a refresh starts when `every` seconds have passed since the last one."""
+        if not self.exe:
+            return None
+        with self._lock:
+            start = root not in self._busy and self.clock() >= self._due.get(root, float("-inf"))
+            if start:
+                self._busy.add(root)
+        if start:
+            if self.background:
+                threading.Thread(target=self._refresh, args=(root, every), daemon=True).start()
+            else:
+                self._refresh(root, every)
+        with self._lock:
+            age = self._age(root)
+            return self._results.get(root) if age is not None and age <= STALE_S else None
+
+    def _age(self, root: Path) -> float | None:
+        at = self._read_at.get(root)
+        return None if at is None else self.clock() - at
+
+    def age(self, root: Path) -> float | None:
+        """Seconds since the last good read for `root`, or None if there has been none."""
+        with self._lock:
+            return self._age(root)

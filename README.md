@@ -4,6 +4,23 @@ Tooling for watching and running Claude Code agents in [Rex](https://www.superlo
 panes. Rex is a terminal app by [Superlogical](https://www.superlogical.com/), currently in public testing
 ([announcement](https://www.superlogical.com/updates/public-testing-beginning)).
 
+## What it does
+
+- **`agent-panel`** follows a Claude Code session and its subagents (and, beside a controller, the whole fleet
+  of worktree agents): a tree with model, effort and token burn, and a harbor where each agent is a boat.
+- **`agent-session`** runs parallel agents, one git worktree and Rex session each, coordinated by a controller
+  session that hears from them through an inbox.
+- **`rexclaude`** starts Claude in Rex with the panel beside it.
+
+Since v0.5 it is built on Rex itself. `agent-session` runs as Lua through `rex do`. Claude Code reports its own
+status to Rex, so the tools know when an agent is blocked on a question or a permission prompt:
+- the inbox gets a report;
+- the panel flags the boat;
+- the controller's panel fires a deep cannon.
+
+Agents restored by Rex keep reporting, and an opt-in Rex palette action jumps to a blocked agent
+(`examples/rex/`).
+
 ## Simple agent table with token burn, effort, etc.
 The boring view...
 ![Key info about your agent situation at a glance](media/agent-harbor-agent-table.png)
@@ -46,7 +63,7 @@ Developed and tested on macOS. I haven't tested other platforms.
 - Claude Code (`claude` on PATH).
 - Python 3.11+, `git` and `jq`.
 - [uv](https://docs.astral.sh/uv/), for the `uv tool install` path below.
-- Optional: `afplay` (built into macOS) plays the cannon and attention sounds, and `say` speaks the attention call with `--attention-sound say`; where either is missing that sound is silently skipped.
+- Optional: `afplay` (built into macOS) plays agent-panel's sounds; where it is missing they are silently skipped.
   `direnv` is optional too.
 
 - **`agent-panel`**: a live, read-only view of a Claude session's agents (below).
@@ -61,6 +78,8 @@ Developed and tested on macOS. I haven't tested other platforms.
 rexclaude [prompt...]         # in a git repo: open (or switch to) the agent-session controller
 rexclaude --solo [prompt...]  # a normal session "<dir>-solo" in the current directory
 ```
+
+`rexclaude` is a small launcher: the work runs as Lua through `rex do`, so Rex is required for both forms.
 
 Both run Claude on `AGENT_SESSION_CONTROLLER_MODEL` (default sonnet) with the advisor on
 `AGENT_SESSION_ADVISOR_MODEL` (default fable), under the same `CLAUDE_CONFIG_DIR`, and open `agent-panel` beside
@@ -90,11 +109,24 @@ ship of its own, with its own flotilla.
 - **Top, the tree:** one row per agent, nested by parent, with model, effort, token burn and status.
 - **Bottom, the harbor:** the same agents as boats on the water. Running boats sail with a wake, idle ships anchor and snooze (see "Running and idle" below), finished subagents moor at a pier, and children sail behind their parent as a flotilla. An advisor call makes the main ship fire a cannon, with a sound.
 - **The captain:** a small pirate in a white tricorn with a yellow skull stands on the main ship's deck, at any size of boat. Arms down while idle (with `zzz` when the whole flotilla is anchored), an arm raised while any subagent runs, and a "Fire!" call-out during the cannon flash. Subagent boats have no captain. It is dropped, not clipped, when it doesn't fit; `--no-captain` turns it off.
-- **The attention call:** when the main session ends a turn and is waiting on you, a deeper, longer cannon booms once. `--attention-sound ahoy` plays a deep, gravelly recorded "Ahoy, matey" instead, `say` speaks it with macOS `say`, and `off` silences it. Only the main session ending a turn arms it, at most one call per turn. It waits until nothing else has run for 6 seconds (no subagent, no other worktree's session), so a controller that is about to carry on by itself stays quiet; a new turn cancels it. Calls are at least 30 seconds apart, and a call that comes sooner is delayed, not dropped. It never sounds on the first look at a session that is already idle. A turn that ends without `end_turn`, such as one you interrupt, doesn't call.
+- **Blocked ships:** when a ship's Claude waits on you in Rex (a permission prompt, a question, a login), its row ends in a red signal flag and the kind, `⚑ permission`, and its boat anchors flying `⚑permission` where an idle boat shows `zzz` (the captain calls it on the main ship). The panel reads this from Rex through `agent-session __ships --json` every 2 seconds on the controller's panel (every 10 on a panel beside an agent, which plays no fleet sounds), matching ships by path, and never starts a Rex server for it. Only Rex's `blocked` changes a status; running, idle and done stay as the transcripts say. It runs the `agent-session` beside it (on PATH, else in the panel's own install). Without Rex or `agent-session`, the panel shows the transcripts alone. Ships from `--also-repo` show transcript status only. To jump to a blocked agent from Rex's command palette, see the opt-in action in [examples/rex/README.md](examples/rex/README.md).
+- **The attention call:** when the main session ends a turn and is waiting on you, a deeper, longer cannon booms once. Only the main session ending a turn arms it, at most one call per turn. It waits until nothing else has run for 6 seconds (no subagent, no other worktree's session), so a controller that is about to carry on by itself stays quiet; a new turn cancels it. Calls are at least 30 seconds apart, and a call that comes sooner is delayed, not dropped. It never sounds on the first look at a session that is already idle. A turn that ends without `end_turn`, such as one you interrupt, doesn't call.
+- **Fleet sounds:** only a panel whose main session is the controller (in the repo's main checkout) plays them; a panel beside an agent keeps to its own session's cannon and attention call.
+  - **Blocked, the deep cannon:** any ship turns blocked in Rex, the controller included, once each time Claude reports it's blocked (a new Rex `updated_at`). A ship blocked in Rex no longer holds the controller's own turn-end call (its open prompt used to read as running); it rings its own deep cannon instead.
+  - **Checking in, the cannon:** another ship's session ends a turn (the same moment its Stop hook reports).
+  - **Task complete, "Ahoy, matey":** an agent's worktree leaves `git worktree list` with its work merged into base (origin's default branch, else `master`), as `agent-session done` does after a merge. Tearing down unmerged work with `done --force` stays silent.
+
+  A ship seen for the first time never sounds. Each sound has its own minimum gap (cannon 2 s, deep cannon 30 s, ahoy 10 s), so a burst plays once. The deep cannon's gap delays a blocked call (it sounds once the gap passes, if a ship is still waiting) and the attention call alike; neither drops the other. `--no-sound` silences everything; `--attention-sound` is gone.
 
 ## Read-only promise
 
-agent-panel only reads transcript files under the Claude config dir. It never writes there, installs hooks, edits settings, sends input to a session or touches the network. It runs three commands: `git worktree list`, read-only, every few seconds to find the fleet; `afplay` to play the bundled cannon and attention WAVs; and, only with `--attention-sound say`, `say` to speak the attention call (`--no-sound` turns all sound off). Playing sound is its one side effect besides drawing.
+agent-panel only reads transcript files under the Claude config dir. It never writes there, installs hooks, edits settings, sends input to a session or touches the network. It runs these commands:
+
+- `git worktree list`, read-only, every few seconds to find the fleet. A controller's panel also reads each worktree's branch and commit from it, and when one leaves, checks with read-only git (`symbolic-ref`, `rev-parse --verify`, `merge-base --is-ancestor`) whether its work was merged.
+- `agent-session __ships --json`, at most every 2 seconds on a controller's panel and every 10 on an agent's, never on the drawing thread, with `AGENT_SESSION_NO_AUTOSTART=1` so it never starts a Rex server, a 2-second limit and its errors discarded. It only lists Rex sessions and reads their program status (read-only Rex API calls); it creates, closes, focuses and types into nothing. The launcher makes and removes its own temp files.
+- `afplay` to play the bundled WAVs (`--no-sound` turns all sound off).
+
+Playing sound is its one side effect besides drawing.
 
 ## Install
 
@@ -106,8 +138,16 @@ uv tool upgrade agent-harbor   # later, to update
 ```
 
 This puts `agent-panel`, `agent-session`, `rexclaude` and `agent-stop-hook` on your PATH (via uv's tool bin
-directory; `uv tool update-shell` adds it to your PATH if needed). `agent-session-lib.sh`, the helper the scripts
-source, is linked there too; ignore it.
+directory; `uv tool update-shell` adds it to your PATH if needed). `agent-session-inbox`, a helper `agent-session`
+runs, is linked there too; ignore it. `agent-session` and `rexclaude` run as Lua through `rex do`, so Rex must be
+installed and running. The Lua files ship inside the package.
+
+To install from a local checkout instead, clear setuptools' build cache first, or install from a fresh clone:
+a leftover `build/` dir can put scripts that have since been deleted on your PATH.
+
+```bash
+rm -rf build && uv tool install .
+```
 
 **To hack on it:**
 
@@ -116,7 +156,8 @@ git clone https://github.com/mistcat/agent-harbor && cd agent-harbor
 ./install.sh   # makes .venv, installs editable, links the four commands into ~/.local/bin
 ```
 
-Edits to the clone take effect immediately. Dependencies: textual, rich (pytest for tests).
+Edits to the clone take effect immediately. Run `install.sh` from the main clone, never from a worktree: the links
+in `~/.local/bin` point at wherever you run it, and a worktree gets deleted. Dependencies: textual, rich (pytest for tests).
 
 ## Launch beside a Claude session
 
@@ -149,8 +190,7 @@ Rex split panes do not inherit `CLAUDE_CONFIG_DIR`. When it is unset, agent-pane
 | `--session ID` | pin one session instead of following the newest |
 | `--also-repo PATH` | also show the worktree sessions of another git repo (repeatable) |
 | `--config-dir PATH` | Claude config dir to read |
-| `--no-sound` | no sound at all (cannon and attention call) |
-| `--attention-sound {boom,ahoy,say,off}` | the sound when the main session waits on you (default `boom`) |
+| `--no-sound` | no sound at all |
 | `--no-captain` | no pirate captain on the main ship |
 | `--keep-done SECONDS` | how long a finished subagent stays on screen (default 180) |
 
@@ -172,7 +212,7 @@ Finished subagents (ones not leading a running one) stop sailing and moor at a p
 
 With more than one ship on screen, every boat carries a dim label under its hull saying who it is. The controller, the session in the repo's main checkout, reads `Captain`; so does the flagship when it runs there or outside any worktree. Every other ship's own session reads the ticket id its worktree name starts with, `def-<digits>` or `feat-<digits>` in any case, kept whole (`def-127-grading` becomes `def-127`, `feat-255-wizard` becomes `feat-255`), or else the name up to its first `-` when that is 8 characters or fewer (`harbor-ahoy` becomes `harbor`), or else the fixed label `agent`; a label is never cut short with `…`. A subagent reads its role, from the first fitting word of its description, then its agent type: `review` ("Opus review of the diff", a code-reviewer agent), `plan`, `fix`, `test`, `explore` ("Find the callers", an Explore agent), `docs` or `build`, and `crew` when nothing fits. So an agent and its reviewer read `def-197` and `review`. Two ships never share a label, ignoring case: ones that still would (the same worktree name in two repos, or `def-127-a` beside `def-127-b`) are numbered instead, `harbor-1` and `harbor-2` (a ticket id keeps all its digits, `def-127-1`), and no ship reads `Captain`, `crew` or a role unless it is that (a worktree named `crew-x` or `review-fixes` gets a numbered label). A label counts as part of its boat, so labels never touch another boat or label, and the pile is named once under it when its boats' labels fit. Labels are the first thing to go: none below 50 columns, and none when their extra row per lane would cost the harbor one of its first two lanes. With a single ship nothing changes.
 
-**Running and idle.** A session is running while it is busy, however quiet its transcript is: a tool call is open (a long test run, a long shell command, a foreground subagent), the model owes a reply (a tool result or a prompt came in and it is thinking), or a watch it started is live (a Monitor or a background command it will be woken by, as a controller waiting on its inbox is). It also runs for 10 seconds after any write. It is idle, and its boat anchors and snoozes, when its turn has ended (or you interrupted it) and nothing it started is still live. Each busy state has a bound so a crash or a killed tool can't keep a boat sailing forever: an open tool call or a background command counts for 30 minutes with no write and no result, a reply owed for 5 minutes, and a Monitor until its own timeout, at most 30 minutes. A subagent follows the same rule; the `finished` mark in its meta file stays authoritative, and without one it is done once it is busy with nothing and its file has been quiet 30 seconds. A main session whose foreground subagent is still running runs too, past any bound. A controller ship that only keeps watch doesn't hold the attention call. The transcript can't show a permission prompt, so a session waiting on one shows running until you answer it, or for 30 minutes.
+**Running and idle.** A session is running while it is busy, however quiet its transcript is: a tool call is open (a long test run, a long shell command, a foreground subagent), the model owes a reply (a tool result or a prompt came in and it is thinking), or a watch it started is live (a Monitor or a background command it will be woken by, as a controller waiting on its inbox is). It also runs for 10 seconds after any write. It is idle, and its boat anchors and snoozes, when its turn has ended (or you interrupted it) and nothing it started is still live. Each busy state has a bound so a crash or a killed tool can't keep a boat sailing forever: an open tool call or a background command counts for 30 minutes with no write and no result, a reply owed for 5 minutes, and a Monitor until its own timeout, at most 30 minutes. A subagent follows the same rule; the `finished` mark in its meta file stays authoritative, and without one it is done once it is busy with nothing and its file has been quiet 30 seconds. A main session whose foreground subagent is still running runs too, past any bound. A controller ship that only keeps watch doesn't hold the attention call. The transcript can't show a permission prompt; Rex can, so a session waiting on one shows blocked (see "Blocked ships" above). Without Rex it shows running until you answer it, or for 30 minutes.
 
 A finished subagent leaves both the tree and the harbor 180 seconds after its last transcript entry (`--keep-done` changes this), and the header counts them, e.g. `· 20 done`. Ships never leave, and neither does a subagent that is running, leads a running one, or has a finished subagent of its own still on screen.
 
@@ -186,7 +226,7 @@ Boat size follows token burn (input + cache creation + output, counted once per 
 | 50k to 300k | sloop |
 | 300k and up | galleon |
 
-Row marks: `✓` done, a spinner for running, `·` idle. A `?` after a label means the subagent could not be matched to a parent call and is shown under main; so is one of two subagents whose transcripts each name the other as parent.
+Row marks: `✓` done, a spinner for running, `·` idle, `⚑ <kind>` blocked (just `⚑` when the row is too narrow). A `?` after a label means the subagent could not be matched to a parent call and is shown under main; so is one of two subagents whose transcripts each name the other as parent.
 
 Quit with ctrl+q.
 
@@ -203,6 +243,9 @@ Fixtures are synthetic; no real transcript content is committed. The cannon and 
 Run parallel Claude agents on one repo from any git repo. Each agent gets its own worktree
 (`../<repo>-worktrees/<name>`, branch `agent/<name>` off origin's default branch) and Rex session; a
 controller session coordinates them.
+
+Every subcommand runs as Lua through `rex do`, so Rex must be running. Only `inbox` is still bash. For where the
+Lua differs from the old bash version, see `ai-ops/local-config/agent-session-lua.md`.
 
 ```bash
 agent-session new <name> [--branch B] [--prompt TEXT | --prompt-file FILE]
@@ -247,6 +290,22 @@ started the Claude, so wire it once in your user-level Claude settings:
 }
 ```
 
+Agents restored by Rex keep reporting. After a Rex server restart, Rex's resume rule for Claude should bring
+an agent's Claude back in the same conversation (`claude --resume <id>`). That depends on Rex trusting the
+way `new` launches Claude (through `env`), which hasn't been checked with a real Claude yet; the one-time
+check is in `ai-ops/local-config/rex-lua-notes.md` ("Not verified"). When it does resume, it comes back in a fresh login environment: the `AGENT_SESSION_NAME` and
+`AGENT_SESSION_INBOX` that `new` launched it with are gone. So `new` also saves the resolved inbox path in the
+worktree's git dir (`agent-session-inbox`), and when the env vars are missing the hook takes the name from the
+worktree (`<repo>-worktrees/<name>`) and the inbox from that file. It does this only in a worktree `new` made:
+one holding a saved Rex ID and a saved inbox. Env vars, when set, still win.
+So any Claude you start by hand inside such a worktree (e.g. in its Tests tab) also reports to the inbox as that agent.
+
+One thing a restore can't keep is the Claude profile. A resumed Claude gets the `CLAUDE_CONFIG_DIR` your
+login shell sets (e.g. in `~/.zshrc`), not the one the agent was started with; Rex's resume rule for Claude
+has no way to carry it. An agent started under another profile comes back under the login shell's, and its
+Stop hook only fires if that profile's settings wire `agent-stop-hook`. Wire the hook in every Claude profile
+you run agents under.
+
 A project whose `.claude/settings.json` or `.claude/settings.local.json` runs its own copy of the hook from
 its `hooks` keeps it: the user-level hook stands down there, so each stop reports once. Only commands under
 `hooks` count, and only ones that run a different file: a bare `agent-stop-hook`, `~/.local/bin/agent-stop-hook`
@@ -266,6 +325,16 @@ one-shot form: it blocks until there is a report, prints that batch and exits (e
 seconds, default 3600). `--follow` and `--wait` can't be combined. `agent-session inbox --peek` prints the
 unread reports without archiving them and `--count` prints how many there are; use these for anything that
 only checks the inbox, so it never eats a report meant for the controller.
+
+`--follow` also reports agents that are waiting on someone. Whenever an agent's Claude turns `blocked` in Rex
+(a question or a permission prompt), the follower writes a report into the inbox whose body is
+`blocked (<kind>): <the question or prompt text>`. It reports once per time Claude reports it's
+blocked (Rex's `updated_at`): the same record read again isn't reported twice, a new one is, even with the same
+question, and a restarted follower doesn't repeat one it already reported (it records the `updated_at` in
+`<state>/blocked/<name>`, and removes it when it sees the agent not blocked). The controller's own Claude is
+never reported.
+These are ordinary report files, so plain `inbox`, `--peek` and `--count` see them too, though only a
+running `--follow` writes them. While Rex is down the follower skips this check and never starts Rex.
 
 The controller is told to run its one `inbox --follow` under Claude Code's Monitor tool, which wakes it on
 each report. A plain background command wakes Claude only when it exits, and `--follow` never exits. A

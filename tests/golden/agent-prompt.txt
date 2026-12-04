@@ -1,0 +1,11 @@
+You are working in an isolated git worktree. Before anything else, run `pwd` and
+`git branch --show-current` and confirm they are {WORKTREE} and agent/a1. Every edit,
+command and commit happens in this directory, never in {ROOT}.
+
+- Commit with a trailing pathspec. Don't push.
+- When you stop, end with your report as your last message: a Stop hook delivers it to the
+  controller. Never type into another Rex session or pane (the controller's included).
+
+Task:
+GOLDEN-TASK: do the thing.
+Second line.

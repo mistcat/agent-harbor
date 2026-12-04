@@ -1,0 +1,108 @@
+{
+  "schema_version": 1,
+  "sources": [
+    {
+      "slug": "rex-docs",
+      "title": "Rex documentation",
+      "kind": "api",
+      "source_urls": [
+        "https://www.superlogical.com/rex/docs/"
+      ],
+      "version": null,
+      "fetched_at": "2026-12-03T21:02:32.719444Z",
+      "content_hash": "sha256:7bf641362b4b48ec8da7a3cd509361015f7c676a52bf1b57d809473e6810f9b2",
+      "local_paths": [
+        "ai-ops/local-library/rex-docs/what-is-rex.md",
+        "ai-ops/local-library/rex-docs/what-is-rex-2.md",
+        "ai-ops/local-library/rex-docs/installation.md",
+        "ai-ops/local-library/rex-docs/session-restore.md",
+        "ai-ops/local-library/rex-docs/config.md",
+        "ai-ops/local-library/rex-docs/keyboard-shortcuts.md",
+        "ai-ops/local-library/rex-docs/key-sequences.md",
+        "ai-ops/local-library/rex-docs/key-modes.md",
+        "ai-ops/local-library/rex-docs/resume-rules.md",
+        "ai-ops/local-library/rex-docs/actions.md",
+        "ai-ops/local-library/rex-docs/custom-ui.md",
+        "ai-ops/local-library/rex-docs/cli.md",
+        "ai-ops/local-library/rex-docs/agent-skill.md",
+        "ai-ops/local-library/rex-docs/lua-scripts.md",
+        "ai-ops/local-library/rex-docs/lua-events.md",
+        "ai-ops/local-library/rex-docs/shell-scripting.md",
+        "ai-ops/local-library/rex-docs/server-api.md",
+        "ai-ops/local-library/rex-docs/program-status.md",
+        "ai-ops/local-library/rex-docs/program-resume.md",
+        "ai-ops/local-library/rex-docs/installation-2.md",
+        "ai-ops/local-library/rex-docs/installation-3.md",
+        "ai-ops/local-library/rex-docs/installation-4.md",
+        "ai-ops/local-library/rex-docs/running.md",
+        "ai-ops/local-library/rex-docs/server-modes.md",
+        "ai-ops/local-library/rex-docs/shared-server.md",
+        "ai-ops/local-library/rex-docs/login-server.md",
+        "ai-ops/local-library/rex-docs/remote-access.md",
+        "ai-ops/local-library/rex-docs/upgrading.md",
+        "ai-ops/local-library/rex-docs/cli-2.md",
+        "ai-ops/local-library/rex-docs/api.md",
+        "ai-ops/local-library/rex-docs/mac-actions.md",
+        "ai-ops/local-library/rex-docs/mac-settings.md",
+        "ai-ops/local-library/rex-docs/ios-actions.md",
+        "ai-ops/local-library/rex-docs/ios-settings.md",
+        "ai-ops/local-library/rex-docs/lua.md",
+        "ai-ops/local-library/rex-docs/events.md",
+        "ai-ops/local-library/rex-docs/privacy.md",
+        "ai-ops/local-library/rex-docs/discord.md",
+        "ai-ops/local-library/rex-docs/community-mcp.md",
+        "ai-ops/local-library/rex-docs/login.md"
+      ],
+      "summary": "Rex terminal docs: CLI, Lua API, events reference, config, actions",
+      "tags": [
+        "rex",
+        "cli",
+        "lua",
+        "automation"
+      ],
+      "related": []
+    },
+    {
+      "slug": "rex-lua-events",
+      "title": "Rex Lua events",
+      "kind": "api",
+      "source_urls": [
+        "https://www.superlogical.com/rex/docs/automate/lua-events"
+      ],
+      "version": null,
+      "fetched_at": "2026-12-03T21:00:44.771768Z",
+      "content_hash": "sha256:43be181cbf94949f550a0868b0110a39d3b146d4cc0ed2e8dadc23d29fc7742c",
+      "local_paths": [
+        "ai-ops/local-library/rex-lua-events/lua-events.md"
+      ],
+      "summary": "Rex Lua event hooks for automating sessions/panes",
+      "tags": [
+        "rex",
+        "lua",
+        "automation"
+      ],
+      "related": []
+    },
+    {
+      "slug": "rex-lua-scripts",
+      "title": "Rex Lua scripts",
+      "kind": "api",
+      "source_urls": [
+        "https://www.superlogical.com/rex/docs/automate/lua-scripts"
+      ],
+      "version": null,
+      "fetched_at": "2026-12-03T21:00:58.225307Z",
+      "content_hash": "sha256:d89f4cc1d26915af1c9f6d7ebd32ed31ff7ffaca657a661419c5760e9af94c1c",
+      "local_paths": [
+        "ai-ops/local-library/rex-lua-scripts/lua-scripts.md"
+      ],
+      "summary": "Writing and loading Rex Lua scripts",
+      "tags": [
+        "rex",
+        "lua",
+        "automation"
+      ],
+      "related": []
+    }
+  ]
+}

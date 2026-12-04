@@ -1,0 +1,322 @@
+"""Who rings, and with what (spec decision 6). Only a panel whose flagship is the controller (the main checkout)
+plays fleet sounds: the deep cannon when another ship turns blocked (and, as before, when the controller's own turn
+ends), the cannon when another ship checks in, and "Ahoy, matey" when an agent's merged worktree goes away."""
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from agent_panel.cli import parse_args
+from agent_panel.fleet import Fleet
+from agent_panel.session import Snapshot, slug_dir
+from agent_panel.sound import (AHOY_GAP_S, AHOY_WAV, ATTENTION_GAP_S, ATTENTION_WAV, CANNON_GAP_S, WAV, Attention,
+                               FleetCalls, players)
+from tests.test_fleet import git
+from tests.test_session import make_session
+from tests.test_tree import ag
+
+
+def fleet_snap(controller=True, turn_ended=False, landed=(), **ships):
+    """A flagship plus one root per ship; each ship's value is (status, turn_ended[, blocked_at[, blocked_msg]])."""
+    agents = [ag("main", None, 0, status="idle")]
+    for key, spec in ships.items():
+        status, ended, *rest = spec
+        agents.append(ag(f"{key}/main", None, 0, status=status, ship=key, turn_ended=ended,
+                         blocked_kind="question" if status == "blocked" else None,
+                         blocked_at=(rest[0] if rest else "t1") if status == "blocked" else None,
+                         blocked_msg=rest[1] if len(rest) > 1 and status == "blocked" else None))
+    return Snapshot("ctrl", agents, 0, None, turn_ended, controller=controller, landed=tuple(landed))
+
+
+def calls(fc, *snaps):
+    """Each snapshot's calls, with every deep cannon sounding as asked."""
+    out = []
+    for s in snaps:
+        out.append(fc.update(s))
+        if "blocked" in out[-1]:
+            fc.blocked_rang()
+    return out
+
+
+def test_a_blocked_call_held_by_the_gap_is_asked_again_not_dropped():
+    fc = FleetCalls()
+    fc.update(fleet_snap(a=("running", False), b=("running", False)))
+    assert fc.update(fleet_snap(a=("blocked", False), b=("running", False))) == {"blocked"}  # the gap holds it
+    assert fc.update(fleet_snap(a=("blocked", False), b=("running", False))) == {"blocked"}  # asked again
+    fc.blocked_rang()
+    assert fc.update(fleet_snap(a=("blocked", False), b=("running", False))) == set()
+    # b blocks while the gap holds it, then is answered before it could sound: nothing left to announce.
+    assert fc.update(fleet_snap(a=("blocked", False), b=("blocked", False, "t9"))) == {"blocked"}
+    assert fc.update(fleet_snap(a=("blocked", False), b=("running", False))) == set()
+
+
+def test_a_blocked_ring_makes_the_attention_call_wait_out_the_gap():
+    from agent_panel.sound import SETTLE_S
+    a, out = Attention(), []
+    a.rang(0.0)  # the deep cannon just sounded for a blocked ship
+    t = 0.0
+    for sn in [fleet_snap(turn_ended=False)] + [fleet_snap(turn_ended=True)] * 100:
+        if a.update(sn, t):
+            out.append(t)
+        t += 0.5
+    assert out == [ATTENTION_GAP_S]  # delayed past the gap, not dropped (it would have rung at 0.5 + SETTLE_S)
+    assert 0.5 + SETTLE_S < ATTENTION_GAP_S
+
+
+def test_controller_panel_deep_cannon_when_another_ship_blocks():
+    fc = FleetCalls()
+    got = calls(fc, fleet_snap(a=("running", False)), fleet_snap(a=("blocked", False)), fleet_snap(a=("blocked", False)))
+    assert got == [set(), {"blocked"}, set()]  # once per episode
+
+
+def test_a_new_blocked_episode_rings_again_but_the_same_updated_at_does_not():
+    fc = FleetCalls()
+    got = calls(fc, fleet_snap(a=("running", False)), fleet_snap(a=("blocked", False, "t1")),
+                fleet_snap(a=("blocked", False, "t1")),  # the same updated_at read again: the same episode
+                fleet_snap(a=("blocked", False, "t2", "Another?")))  # a new updated_at: a new report
+    assert got == [set(), {"blocked"}, set(), {"blocked"}]
+
+
+def test_a_new_updated_at_with_the_same_question_is_a_new_episode():
+    """Claude reporting blocked again (Rex's updated_at moved) rings again, even with the same kind and msg."""
+    fc = FleetCalls()
+    got = calls(fc, fleet_snap(a=("running", False)), fleet_snap(a=("blocked", False, "t1", "Same?")),
+                fleet_snap(a=("blocked", False, "t1", "Same?")),
+                fleet_snap(a=("blocked", False, "t2", "Same?")),
+                fleet_snap(a=("running", False)),
+                fleet_snap(a=("blocked", False, "t2", "Same?")))  # unblocked in between: a new episode
+    assert got == [set(), {"blocked"}, set(), {"blocked"}, set(), {"blocked"}]
+
+
+def test_a_status_seen_first_is_still_the_baseline():
+    fc = FleetCalls()
+    assert calls(fc, fleet_snap(a=("blocked", False, "t1", "Q?")), fleet_snap(a=("blocked", False, "t1", "Q?"))) \
+        == [set(), set()]
+
+
+def test_a_ship_first_seen_blocked_or_ended_stays_quiet():
+    fc = FleetCalls()
+    assert calls(fc, fleet_snap(a=("blocked", True)), fleet_snap(a=("blocked", True))) == [set(), set()]
+
+
+def test_controller_panel_deep_cannon_when_the_controller_itself_blocks():
+    def me(status, ended=False, at="c1"):
+        s = fleet_snap(turn_ended=ended, a=("running", False))
+        s.agents[0].status = status
+        s.agents[0].blocked_at = at if status == "blocked" else None
+        s.agents[0].turn_ended = ended
+        return s
+
+    fc = FleetCalls()
+    assert calls(fc, me("running"), me("blocked"), me("blocked"), me("running"), me("blocked", at="c2")) == \
+        [set(), {"blocked"}, set(), set(), {"blocked"}]
+    # Its turn end is the attention call's (Attention), never a check-in.
+    assert calls(FleetCalls(), me("running"), me("idle", ended=True)) == [set(), set()]
+    assert FleetCalls().update(me("blocked")) == set()  # first sight: quiet
+
+
+def test_a_ship_blocked_in_rex_does_not_hold_the_controllers_attention_call():
+    from agent_panel.sound import waiting_on_user
+    # Its open tool call (the prompt) used to read running and hold the call; blocked rings its own deep cannon.
+    assert not waiting_on_user(fleet_snap(turn_ended=True, a=("running", False)))
+    assert waiting_on_user(fleet_snap(turn_ended=True, a=("blocked", False)))
+
+
+def test_controller_panel_cannon_when_another_ship_checks_in():
+    fc = FleetCalls()
+    got = calls(fc, fleet_snap(a=("running", False)), fleet_snap(a=("idle", True)), fleet_snap(a=("idle", True)),
+                fleet_snap(a=("running", False)), fleet_snap(a=("idle", True)))
+    assert got == [set(), {"checkin"}, set(), set(), {"checkin"}]
+
+
+def test_controller_panel_ahoy_on_a_landed_ship():
+    assert FleetCalls().update(fleet_snap(landed=["alpha"])) == {"landed"}
+
+
+def test_agent_panel_plays_no_fleet_sounds():
+    fc = FleetCalls()
+    got = calls(fc, fleet_snap(False, a=("running", False)), fleet_snap(False, a=("blocked", True)),
+                fleet_snap(False, landed=["b"], a=("blocked", True, "t2")))
+    assert got == [set(), set(), set()]
+
+
+def test_controller_turn_end_still_deep_cannon_after_settle():
+    from agent_panel.sound import SETTLE_S
+    a, out = Attention(), []
+    t = 0.0
+    for sn in [fleet_snap(turn_ended=False)] + [fleet_snap(turn_ended=True)] * 20:
+        if a.update(sn, t):
+            out.append(t)
+        t += 0.5
+    assert out == [0.5 + SETTLE_S]
+    assert players(True)["deep"].wav == ATTENTION_WAV  # and it plays the deep cannon
+
+
+def test_each_sound_has_its_wav_and_its_own_gap():
+    p = players(True, player="true")
+    assert (p["cannon"].wav, p["deep"].wav, p["ahoy"].wav) == (WAV, ATTENTION_WAV, AHOY_WAV)
+    assert (p["cannon"].min_gap_s, p["deep"].min_gap_s, p["ahoy"].min_gap_s) == (CANNON_GAP_S, ATTENTION_GAP_S, AHOY_GAP_S)
+
+
+def test_each_sound_respects_its_gap():
+    p = players(True, player="true")
+    assert p["cannon"].boom(0) and p["deep"].boom(0) and p["ahoy"].boom(0)  # one sound never holds another
+    assert not p["cannon"].boom(CANNON_GAP_S - 0.1) and p["cannon"].boom(CANNON_GAP_S)
+    assert not p["deep"].boom(ATTENTION_GAP_S - 0.1) and p["deep"].boom(ATTENTION_GAP_S)
+    assert not p["ahoy"].boom(AHOY_GAP_S - 0.1) and p["ahoy"].boom(AHOY_GAP_S)
+
+
+def test_no_sound_silences_all():
+    assert not any(b.enabled for b in players(False).values())
+    assert all(b.enabled for b in players(True).values())
+
+
+def test_attention_sound_flag_removed(capsys):
+    with pytest.raises(SystemExit) as e:
+        parse_args(["--attention-sound", "ahoy"])
+    assert e.value.code == 2
+    err = capsys.readouterr().err
+    assert "--attention-sound" in err and "removed" in err and "--no-sound" in err
+    with pytest.raises(SystemExit):
+        parse_args(["--attention-sound=off"])
+    assert not hasattr(parse_args([]), "attention_sound")
+
+
+# ---- Task complete: a merged worktree leaves ----
+
+def harbor_repo(tmp_path: Path):
+    root = tmp_path / "repo"
+    root.mkdir()
+    git("init", "-q", "-b", "master", cwd=root)
+    git("commit", "-q", "--allow-empty", "-m", "init", cwd=root)
+    wts = {}
+    for n in ("alpha", "beta"):
+        wt = tmp_path / "repo-worktrees" / n
+        git("worktree", "add", "-q", "-b", f"agent/{n}", str(wt), cwd=root)
+        git("commit", "-q", "--allow-empty", "-m", f"work on {n}", cwd=wt)
+        wts[n] = wt.resolve()
+    cfg = tmp_path / "cfg"
+    for p, sid in ((root, "ctrl"), *((wt, f"s-{n}") for n, wt in wts.items())):
+        make_session(slug_dir(p.resolve(), cfg), sid)
+    return root.resolve(), wts, cfg
+
+
+def test_controller_panel_ahoy_when_merged_worktree_disappears(tmp_path):
+    root, wts, cfg = harbor_repo(tmp_path)
+    fleet = Fleet(root, cfg)
+    assert fleet.poll(now=100).landed == ()
+    git("merge", "-q", "--ff-only", "agent/alpha", cwd=root)
+    # What `agent-session done alpha` does after a merge: remove, prune, delete the merged branch.
+    git("worktree", "remove", "--force", str(wts["alpha"]), cwd=root)
+    git("worktree", "prune", cwd=root)
+    git("branch", "-D", "agent/alpha", cwd=root)
+    snap = fleet.poll(now=110)
+    assert snap.controller and snap.landed == ("alpha",)
+    assert FleetCalls().update(snap) == {"landed"}
+    assert fleet.poll(now=120).landed == ()  # once
+
+
+def test_forced_unmerged_teardown_is_silent(tmp_path):
+    root, wts, cfg = harbor_repo(tmp_path)
+    fleet = Fleet(root, cfg)
+    fleet.poll(now=100)
+    # `agent-session done beta --force` on unmerged work: the worktree goes, the branch is kept.
+    git("worktree", "remove", "--force", str(wts["beta"]), cwd=root)
+    git("worktree", "prune", cwd=root)
+    assert fleet.poll(now=110).landed == ()
+
+
+def test_an_agent_panel_never_reports_a_landing(tmp_path):
+    root, wts, cfg = harbor_repo(tmp_path)
+    fleet = Fleet(wts["beta"], cfg)
+    assert fleet.poll(now=100).controller is False
+    git("merge", "-q", "--ff-only", "agent/alpha", cwd=root)
+    git("worktree", "remove", "--force", str(wts["alpha"]), cwd=root)
+    assert fleet.poll(now=110).landed == ()
+
+
+def test_the_controller_is_known_with_no_other_ship(tmp_path):
+    root = tmp_path / "solo"
+    root.mkdir()
+    git("init", "-q", "-b", "master", cwd=root)
+    git("commit", "-q", "--allow-empty", "-m", "init", cwd=root)
+    make_session(slug_dir(root.resolve(), tmp_path / "cfg"), "ctrl")
+    assert Fleet(root, tmp_path / "cfg").poll().controller is True
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    make_session(slug_dir(plain.resolve(), tmp_path / "cfg"), "x")
+    assert Fleet(plain, tmp_path / "cfg").poll().controller is False
+
+
+def test_fleet_carries_each_ships_turn_end(tmp_path):
+    from tests.helpers import assistant, write_jsonl
+    root, wts, cfg = harbor_repo(tmp_path)
+    end = assistant("m2", "claude-opus-5-5", {"output_tokens": 1})
+    end["message"]["stop_reason"] = "end_turn"
+    write_jsonl(slug_dir(wts["alpha"], cfg) / "s-alpha.jsonl", [end])
+    r = {a.label: a for a in Fleet(root, cfg).poll().agents if a.parent_id is None}
+    assert r["alpha"].turn_ended is True and r["beta"].turn_ended is False
+
+
+def test_the_controller_panel_plays_each_fleet_sound_on_its_player():
+    import asyncio
+
+    from agent_panel.app import AgentPanelApp
+    from tests.test_effects import CountingBoomer, Stub
+
+    def run(controller):
+        cannon, deep, ahoy = CountingBoomer(), CountingBoomer(), CountingBoomer()
+        watcher = Stub(fleet_snap(controller, a=("running", False), b=("running", False)),
+                       fleet_snap(controller, a=("blocked", False), b=("running", False)),
+                       fleet_snap(controller, a=("blocked", False), b=("idle", True)),
+                       fleet_snap(controller, landed=["c"], a=("blocked", False), b=("idle", True)),
+                       fleet_snap(controller, a=("blocked", False), b=("idle", True)))
+
+        async def go():
+            app = AgentPanelApp(watcher, Path("/p/demo"), boomer=cannon, attention=deep, ahoy=ahoy)
+            async with app.run_test(size=(60, 20)) as pilot:
+                while watcher.n < 6:
+                    await pilot.pause(0.1)
+        asyncio.run(go())
+        return cannon.calls, deep.calls, ahoy.calls
+
+    assert run(True) == (1, 1, 1)
+    assert run(False) == (0, 0, 0)  # beside an agent: its own flagship only
+
+
+def test_one_worktree_listing_per_rescan(tmp_path, monkeypatch):
+    import agent_panel.fleet as fleet_mod
+    root, wts, cfg = harbor_repo(tmp_path)
+    real, listings = fleet_mod.subprocess.run, []
+
+    def counting(argv, *a, **kw):
+        if "worktree" in argv:
+            listings.append(argv)
+        return real(argv, *a, **kw)
+
+    monkeypatch.setattr(fleet_mod.subprocess, "run", counting)
+    fleet = Fleet(root, cfg)
+    fleet.poll(now=100)
+    fleet.poll(now=110)
+    assert len(listings) == 2  # one per rescan: paths and heads from the same `git worktree list --porcelain`
+
+
+def test_landing_checks_origin_base_without_a_local_copy(tmp_path):
+    from agent_panel.fleet import git_landed
+    origin = tmp_path / "origin"
+    origin.mkdir()
+    git("init", "-q", "-b", "main", cwd=origin)
+    git("commit", "-q", "--allow-empty", "-m", "init", cwd=origin)
+    git("checkout", "-q", "-b", "agent/x", cwd=origin)
+    git("commit", "-q", "--allow-empty", "-m", "work", cwd=origin)
+    sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=origin, capture_output=True, text=True).stdout.strip()
+    git("checkout", "-q", "main", cwd=origin)
+    git("merge", "-q", "--ff-only", "agent/x", cwd=origin)
+    clone = tmp_path / "clone"
+    git("clone", "-q", str(origin), str(clone), cwd=tmp_path)
+    git("checkout", "-q", "-b", "trunk", cwd=clone)
+    git("branch", "-q", "-D", "main", cwd=clone)  # no local copy of base: origin/main is the base
+    assert git_landed(clone, None, sha)
+    git("commit", "-q", "--allow-empty", "-m", "unmerged", cwd=clone)
+    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=clone, capture_output=True, text=True).stdout.strip()
+    assert not git_landed(clone, None, head)

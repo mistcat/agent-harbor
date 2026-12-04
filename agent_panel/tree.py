@@ -1,6 +1,7 @@
 """Pure renderer: agent list -> Rich Text. No terminal needed."""
 from datetime import datetime
 
+from rich.cells import cell_len
 from rich.text import Text
 
 from agent_panel.colors import model_color
@@ -9,6 +10,8 @@ from agent_panel.model import Agent
 SPINNER = "◐◓◑◒"
 BAR_STEPS = (1_000, 10_000, 50_000, 200_000, 1_000_000)
 MIN_LABEL = 4
+BLOCKED_FLAG = "⚑" if cell_len("⚑") == 1 else "!"  # a signal flag: this ship's Claude waits on you (from Rex)
+BLOCKED_STYLE = "bold red"  # as the harbor's flag
 
 
 def fmt_burn(n: int) -> str:
@@ -34,6 +37,8 @@ def _prefix(a: Agent, last: bool, frame: int) -> str:
 
 
 def _mark(a: Agent, frame: int) -> str:
+    if a.status == "blocked":
+        return f"{BLOCKED_FLAG} {a.blocked_kind or 'blocked'}"
     if a.status == "done":
         return "✓"
     if a.status == "running":
@@ -49,15 +54,18 @@ def _row(a: Agent, last: bool, width: int, frame: int) -> Text:
     show_bar = True
 
     def fixed() -> int:
-        return len(prefix) + len(a.model) + len(" · ") + len(eff) + (6 if show_bar else 0) + 1 + len(burn) + 2
+        return len(prefix) + len(a.model) + len(" · ") + len(eff) + (6 if show_bar else 0) + 1 + len(burn) + 1 + len(mark)
 
-    # Truncate order: label first, then effort, then the burn bar.
+    # Truncate order: label first, then effort, then the burn bar, then a blocked ship's kind.
     room = width - fixed()
     if room < MIN_LABEL:
         eff = ""
         room = width - fixed()
     if room < MIN_LABEL:
         show_bar = False
+        room = width - fixed()
+    if room < MIN_LABEL and a.status == "blocked":  # last, the blocked kind: the flag alone still says it
+        mark = BLOCKED_FLAG
         room = width - fixed()
     room = max(room, 1)
     if len(label) > room:
@@ -73,7 +81,7 @@ def _row(a: Agent, last: bool, width: int, frame: int) -> Text:
     if show_bar:
         t.append(" " + bar(a.burn), style=model_color(a.model) if a.status != "done" else "dim")
     t.append(f" {burn}", style=style)
-    t.append(f" {mark}", style="green" if a.status == "done" else model_color(a.model))
+    t.append(f" {mark}", style="green" if a.status == "done" else BLOCKED_STYLE if a.status == "blocked" else model_color(a.model))
     return t
 
 
