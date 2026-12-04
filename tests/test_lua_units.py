@@ -51,12 +51,14 @@ def test_lua_unit_suites_under_rex(rex_server):
 
 @pytest.fixture(scope="module")
 def wheel_names(tmp_path_factory):
-    """The file names in a wheel built from a clean copy of the tracked files. Never built in the checkout:
+    """The file names in a wheel built from a clean copy of the checkout's non-ignored files. Never built in the checkout:
     setuptools reuses a git-ignored build/ there, which can ship scripts deleted since (and the build would
     leave one behind)."""
     tmp = tmp_path_factory.mktemp("wheel")
     src, out = tmp / "src", tmp / "out"
-    files = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z"], capture_output=True, check=True).stdout
+    # Tracked plus untracked-but-not-ignored files: a new module not yet `git add`ed is still in the build.
+    files = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+                           capture_output=True, check=True).stdout
     for rel in filter(None, files.decode().split("\0")):
         f = ROOT / rel
         if f.is_file():  # tracked but deleted in the working tree: leave it out

@@ -35,7 +35,8 @@
 # `peek` prints the last lines of an agent's Agent tab. `controller` opens (or switches to) a
 # Rex session named "<prefix>controller" in the main checkout, running a Claude that
 # coordinates the agents by the practice doc. It records that session's ID next to the inbox
-# (controller-rex-id), so `controller` and `panel` still find it after a rename. The controller runs on
+# (controller-rex-id), so `controller` and `panel` still find it after a rename, and a copy in the
+# main checkout's git dir (agent-session-rex-id), so it can be found by path. The controller runs on
 # $AGENT_SESSION_CONTROLLER_MODEL (default sonnet) with the advisor on
 # $AGENT_SESSION_ADVISOR_MODEL (default fable), so its judgment calls get a stronger model.
 #
