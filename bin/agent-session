@@ -149,10 +149,11 @@ fi
 # stops a script dead on a signal, so its own rollback never runs. Fixed order, every step
 # idempotent and quiet about things that aren't there: the session (by ID, else by the label it
 # was being created under, looked for again a second later in case the create was in flight), the
-# worktree, then the branch, only if `new` recorded making it. rex.exec children (git, cp) have
+# worktree, then the branch, only if `new` recorded making it. The notice is skipped when the
+# journal says "rollback": the Lua's own rollback, cut short by the signal, had printed it. rex.exec children (git, cp) have
 # already exited by now: Rex ends them with the script (see ai-ops/local-config/rex-lua-notes.md).
 replay_journal() {
-  local line root="" wt="" label="" branch="" sid="" i
+  local line root="" wt="" label="" branch="" sid="" said="" i
   while IFS= read -r line || [[ -n "$line" ]]; do
     case "$line" in
       "root "*) root="${line#root }" ;;
@@ -160,10 +161,11 @@ replay_journal() {
       "label "*) label="${line#label }" ;;
       "branch "*) branch="${line#branch }" ;;
       "sid "*) sid="${line#sid }" ;;
+      rollback) said=1 ;; # the Lua's rollback had already printed the notice
     esac
   done <"$journal"
   [[ -n "$root" && -n "$wt" ]] || return 0
-  echo "== Setup failed; rolling back" >&2
+  [[ -n "$said" ]] || echo "== Setup failed; rolling back" >&2
   if [[ -n "$sid" ]]; then
     rex kill "$sid" >/dev/null 2>&1
   elif [[ -n "$label" ]]; then

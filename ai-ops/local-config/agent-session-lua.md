@@ -31,6 +31,25 @@ Accepted at the Task 7 review (`new`, `done`, `ls`, `peek` in Lua):
 - `done`: a failing `git status --porcelain` in the worktree is now fatal (git's error, git's status). Bash ignored it.
 - An interrupted `new` (SIGINT/SIGTERM) rolls back from the launcher's journal, as bash's EXIT trap did. Rex's own
   `Error: interrupted` line from `rex do` comes before the `== Setup failed; rolling back` notice on stderr.
+  A signal during the Lua's own rollback (after a non-signal failure) still has the launcher replay the steps,
+  but the notice is printed once: the Lua journals `rollback` before printing it (Task 10b,
+  tests/test_rollback_notice.py).
+
+Recorded at the phase-2 checkpoint (Task 10b):
+
+- Ctrl-C (or a group SIGTERM) of any subcommand, not only `new`, prints Rex's `Error: interrupted` on stderr:
+  `done`, `peek`, `ls`, `controller`, `panel`, `rexclaude --solo`, and Monitor's SIGTERM during the ~0.1 s
+  config phase of `inbox` (before the launcher execs bash). `rex do` prints it on any signal and Lua can't stop
+  it (rex-lua-notes section 3); filtering one line out of streamed stderr isn't worth the risk.
+
+## Known limits
+
+- Two concurrent `new` runs with the same name, plus a signal: the journal names the worktree before `worktree
+  add` runs, so if the loser is interrupted after the winner made the worktree, the loser's replay can `worktree
+  remove --force` the winner's worktree (the checkpoint review also flagged its session via the label fallback;
+  that needs the loser to have journalled a label, which only happens after its own `worktree add`). It needs a same-name
+  race and a signal in the same moment; a plain same-name race is safe (the loser fails on git's ref lock and
+  journals `finished`).
 
 Task 9 (`controller`, `panel`, `rexclaude --solo` in Lua):
 

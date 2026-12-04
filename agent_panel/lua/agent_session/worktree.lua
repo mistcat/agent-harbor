@@ -20,6 +20,9 @@ end
 -- as bash printed it before its EXIT trap ran.
 local function rollback(cfg, made, err)
   local code = util.report(err)
+  -- Journalled first: a signal from here on still has the launcher replay the (idempotent) steps,
+  -- but it doesn't print the notice a second time.
+  util.journal("rollback")
   io.stderr:write("== Setup failed; rolling back\n")
   io.stderr:flush()
   if made.sid then pcall(rexids.destroy, made.sid) end
