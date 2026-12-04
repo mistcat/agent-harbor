@@ -217,3 +217,12 @@ Results:
   shows `FOO=probe`); only panes start with Rex's fresh environment.
 - `com.superlogical.terminal.format` without `max_bytes` fails with `too_large` (status 413) on a few MB of
   scrollback. Pass `max_bytes = 983040`, then read the rest with `blob_read` (`id`, `offset`) until `eof`.
+
+## Live smoke in the real Rex app (2026-12-03, Task 10)
+
+`agent-session new smoke1 --prompt …` from the rewrite (worktree `bin/`) in a scratch repo, against the user's
+real Rex server and a real Claude Code 2.1.326: session created in 0.4 s; windows `Agent` (Claude block +
+`Agents` panel) and `Tests`; `ls` showed it open; `peek` returned the agent's screen. Claude's first-run
+"trust this folder" prompt reported as program status `{"state":"blocked","kind":"permission","msg":"trust this folder"}`,
+which confirms `kind=permission` for permission-style waits. `done smoke1 --force` closed the session, removed the
+worktree and deleted the merged branch. Not exercised: the app switch (`show_in_app`).
