@@ -83,6 +83,14 @@ find_lua() {
            "$HERE"/../lib/python*/site-packages/agent_panel/lua/agent-session.lua; do
     [[ -f "$f" ]] && { (cd "$(dirname "$f")" && echo "$(pwd -P)/$(basename "$f")"); return 0; }
   done
+  # An editable install (pip install -e) copies this script into the venv's bin/ but has no package
+  # under site-packages: ask the Python beside us where the package is.
+  if [[ -x "$HERE/python" ]]; then
+    local pkg
+    pkg="$("$HERE/python" -c 'import agent_panel, os; print(os.path.dirname(agent_panel.__file__))' 2>/dev/null)" || pkg=""
+    f="$pkg/lua/agent-session.lua"
+    [[ -n "$pkg" && -f "$f" ]] && { (cd "$(dirname "$f")" && echo "$(pwd -P)/$(basename "$f")"); return 0; }
+  fi
   return 1
 }
 LUA="$(find_lua)" || die "can't find the shipped agent-session.lua"
