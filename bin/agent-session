@@ -87,6 +87,10 @@ find_lua() {
 }
 LUA="$(find_lua)" || die "can't find the shipped agent-session.lua"
 command -v rex >/dev/null || die "rex not found"
+# AGENT_SESSION_NO_AUTOSTART=1 (set by the inbox follower's status check) never starts a Rex server:
+# with none running, the command fails instead.
+REX=(rex)
+[[ "${AGENT_SESSION_NO_AUTOSTART:-}" != 1 ]] || REX+=(--autostart=false)
 
 json_str() { # json_str <text>: REPLY = <text> as a JSON string
   local s="$1" out="" c i
@@ -127,9 +131,10 @@ json+="}}"
 printf '%s' "$json" >"$tmp" || die "can't write $tmp"
 
 # Rex's own failures (no server, say) print "Error: ..."; check the server first (which also
-# autostarts it) and say any failure as ours, so no Rex wording or Lua trace reaches the user. Its
-# stderr goes to a file, not a pipe, so a server it autostarts can't hold the launcher open.
-rex ls --json >/dev/null 2>"$tmp.err" || {
+# autostarts it, unless AGENT_SESSION_NO_AUTOSTART=1) and say any failure as ours, so no Rex wording
+# or Lua trace reaches the user. Its stderr goes to a file, not a pipe, so a server it autostarts
+# can't hold the launcher open.
+"${REX[@]}" ls --json >/dev/null 2>"$tmp.err" || {
   status=$?
   msg="couldn't reach the Rex server"
   while IFS= read -r line || [[ -n "$line" ]]; do
@@ -140,7 +145,7 @@ rex ls --json >/dev/null 2>"$tmp.err" || {
 }
 
 if [[ "${1:-}" == inbox ]]; then
-  inbox="$(rex do "$LUA" --args "@$tmp")" || exit
+  inbox="$("${REX[@]}" do "$LUA" --args "@$tmp")" || exit
   rm -f "$tmp" "$tmp.err" "$journal"
   trap - EXIT INT TERM
   exec "$HERE/agent-session-inbox" "$inbox" "${@:2}"
@@ -189,7 +194,7 @@ replay_journal() {
 sig=""
 trap 'sig=130' INT
 trap 'sig=143' TERM
-rex do "$LUA" --args "@$tmp"
+"${REX[@]}" do "$LUA" --args "@$tmp"
 status=$?
 if [[ -s "$journal" ]] && ! grep -qx finished "$journal"; then
   trap '' INT TERM # finish the rollback

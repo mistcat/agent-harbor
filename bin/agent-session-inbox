@@ -8,14 +8,15 @@
 #
 # Unread reports are the files in the inbox, oldest first; reading one moves it to inbox/read/.
 #
-# `--follow` also reports agents whose Claude is blocked (a question or a permission prompt): each pass
+# `--follow` also reports agents whose Claude is blocked (a question or a permission prompt). Each pass
 # it reads every ship from `agent-session __ships --json` (the launcher beside this script, by absolute
-# path) and, for each agent (never the controller) whose root Rex program status is `blocked` with an
-# updated_at it hasn't reported, writes an inbox report like the Stop hook's, then records that
-# updated_at in <state>/blocked/<name>. Report first, record second: an interrupt can only repeat a
-# report, never lose one. A report written in one pass prints on the next, an interval later. If the
-# call fails (Rex down, say), that pass skips the check silently. Plain `inbox`, --wait, --peek and
-# --count never ask Rex; they see these reports as files like any other.
+# path, with AGENT_SESSION_NO_AUTOSTART=1 so it never starts Rex) and, for each agent (never the
+# controller) whose root Rex program status is `blocked` with an updated_at it hasn't reported, writes an
+# inbox report like the Stop hook's, then records that updated_at in <state>/blocked/<name>. Report
+# first, record second: an interrupt can only repeat a report, never lose one. The report prints in the
+# same pass. A failed call (Rex down, say) or one slower than 10 seconds or 3 intervals skips the check
+# for that pass, silently. Plain `inbox`, --wait, --peek and --count never ask Rex; they see these
+# reports as files like any other.
 set -euo pipefail
 
 die() { echo "agent-session: $*" >&2; exit 1; }
@@ -90,15 +91,19 @@ print_inbox() { # print every unread report it can; PRINTED says how many it did
 }
 
 LAUNCHER="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/agent-session"
+stop=0        # set by follow_inbox's trap
+ships_pid=""  # the __ships call in flight, if any
+SHIPS_TICKS=100 # how long one __ships call may take, in tenths of a second (follow_inbox sets it)
 
 write_blocked_report() { # write_blocked_report <ships json> <name>: the report file, tmp + rename (as the Stop hook)
-  local file tmp
+  local file tmp when
+  when="$(date '+%Y-%m-%d %H:%M:%S %Z')" && [[ -n "$when" ]] || return 1
   file="$INBOX/$2-$(date +%s)"
   if [[ -e "$file" ]]; then file="$file.$$"; fi
   tmp="$INBOX/.${file##*/}.tmp"
   if {
     echo "agent: $2"
-    echo "time:  $(date '+%Y-%m-%d %H:%M:%S %Z')"
+    echo "time:  $when"
     echo
     jq -r --arg n "$2" '.ships[] | select(.name == $n) | .status
       | "blocked" + (if (.kind // "") != "" then " (\(.kind))" else "" end) + ": " + (.msg // "")' <<<"$1"
@@ -109,13 +114,46 @@ write_blocked_report() { # write_blocked_report <ships json> <name>: the report 
   return 1
 }
 
+end_ships_call() { # stop the __ships call in flight: its children (rex do) first, so it exits now
+  [[ -n "$ships_pid" ]] || return 0
+  pkill -TERM -P "$ships_pid" 2>/dev/null || true
+  kill "$ships_pid" 2>/dev/null || true
+  ships_pid=""
+}
+
+get_ships() { # get_ships: REPLY = `agent-session __ships --json`, or fail (error, stop, or too slow)
+  local out ticks=0 status=0
+  REPLY=""
+  out="$(mktemp "${TMPDIR:-/tmp}/agent-session-ships.XXXXXX")" || return 1
+  # In the background, so a signal or a wedged Rex never holds the follower: the trap only sets
+  # `stop`, which this loop sees within a tenth of a second. Never autostarts Rex.
+  AGENT_SESSION_NO_AUTOSTART=1 "$LAUNCHER" __ships --json >"$out" 2>/dev/null </dev/null &
+  ships_pid=$!
+  while kill -0 "$ships_pid" 2>/dev/null; do
+    if [[ "$stop" != 0 ]] || ((ticks >= SHIPS_TICKS)); then
+      end_ships_call
+      rm -f "$out"
+      return 1
+    fi
+    sleep 0.1
+    ticks=$((ticks + 1))
+  done
+  wait "$ships_pid" 2>/dev/null || status=$?
+  ships_pid=""
+  if [[ "$status" == 0 ]]; then REPLY="$(cat "$out")" || status=1; fi
+  rm -f "$out"
+  return "$status"
+}
+
 report_blocked() { # one pass: an inbox report for each agent newly blocked in Rex (see the header)
   local ships state name updated dedupe seen
-  ships="$("$LAUNCHER" __ships --json 2>/dev/null)" || return 0
+  get_ships || return 0
+  ships="$REPLY"
   state="$(jq -r '.state // empty' <<<"$ships" 2>/dev/null)" || return 0
   [[ "$state" == /* ]] || return 0
   while IFS=$'\t' read -r name updated; do
-    [[ -n "$name" && "$name" != */* && -n "$updated" ]] || continue
+    # new's names only (as the Stop hook checks), and only records Rex dated (it always does).
+    [[ "$name" =~ ^[a-z0-9][a-z0-9-]*$ && ${#name} -le 41 && -n "$updated" ]] || continue
     dedupe="$state/blocked/$name"
     seen=""
     if [[ -f "$dedupe" ]]; then read -r seen <"$dedupe" || true; fi
@@ -128,15 +166,16 @@ report_blocked() { # one pass: an inbox report for each agent newly blocked in R
 }
 
 follow_inbox() { # follow_inbox <interval>: print reports as they land until SIGINT/SIGTERM
-  local interval="$1" stop=0 sleeper=""
+  local interval="$1" sleeper=""
+  # A __ships call may take the larger of 10 seconds or 3 intervals; past that the pass skips it.
+  SHIPS_TICKS="$(awk -v i="$interval" 'BEGIN { t = int(i * 30 + 0.999); print (t < 100 ? 100 : t) }')"
   # The trap only sets a flag (and cuts the sleep short), so a report being printed is
   # always finished before we exit. print_reports claims each report before printing it,
   # so one running alongside a plain `inbox` never prints a report twice.
   trap 'stop=1; [[ -z "$sleeper" ]] || kill "$sleeper" 2>/dev/null || true' INT TERM
   while [[ "$stop" == 0 ]]; do
-    print_inbox
-    [[ "$stop" == 0 ]] || break
     report_blocked || true
+    print_inbox
     [[ "$stop" == 0 ]] || break
     sleep "$interval" &
     sleeper=$!

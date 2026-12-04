@@ -295,6 +295,14 @@ seconds, default 3600). `--follow` and `--wait` can't be combined. `agent-sessio
 unread reports without archiving them and `--count` prints how many there are; use these for anything that
 only checks the inbox, so it never eats a report meant for the controller.
 
+`--follow` also reports agents that are waiting on someone. Whenever an agent's Claude turns `blocked` in Rex
+(a question or a permission prompt), the follower writes a report into the inbox whose body is
+`blocked (<kind>): <the question or prompt text>`. It reports once per episode: an agent that blocks, carries
+on and blocks again is reported again, but a restarted follower doesn't repeat an episode it already
+reported (it records each one in `<state>/blocked/<name>`). The controller's own Claude is never reported.
+These are ordinary report files, so plain `inbox`, `--peek` and `--count` see them too, though only a
+running `--follow` writes them. While Rex is down the follower skips this check and never starts Rex.
+
 The controller is told to run its one `inbox --follow` under Claude Code's Monitor tool, which wakes it on
 each report. A plain background command wakes Claude only when it exits, and `--follow` never exits. A
 monitor expires after 30 minutes at most, so the controller starts it again each time it expires.

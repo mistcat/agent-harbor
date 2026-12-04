@@ -1687,49 +1687,115 @@ def test_new_blocked_episode_reported_again(world, status, followers):
     f.stop()
 
 
-def test_plain_inbox_sees_blocked_report_written_by_follow(world, status, followers):
+def test_plain_inbox_sees_blocked_report_written_by_follow(world, status):
+    """The follower's blocked report is an ordinary inbox file. A follower whose output has closed
+    writes the report, can't print it, leaves it unread and exits; plain `inbox` then gets it."""
     new(world, "a1")
     status.set("a1", "blocked", "question", "Plain?")
     status.wait("a1", "blocked")
-    f = follower(world, "--interval", "30")  # writes the report, then sleeps before printing again
-    followers.append(f)
-    Follower = type(f)
-    assert Follower.eventually(lambda: blocked_dedupe(world, "a1").exists(), timeout=15)
-    for args in (("inbox", "--count"), ("inbox", "--peek")):
-        r = world.session(*args)
-        assert r.returncode == 0, r.stderr
+    proc = subprocess.Popen([str(SESSION), "inbox", "--follow", "--interval", "0.2"], cwd=world.repo,
+                            env=world.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    proc.stdout.close()
+    try:
+        assert proc.wait(timeout=20) == 1
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+    assert "output closed; left a1-" in proc.stderr.read()
+    assert blocked_dedupe(world, "a1").exists()
     assert world.session("inbox", "--count").stdout == "1\n"
     r = world.session("inbox")
     assert r.returncode == 0, r.stderr
     m = REPORT.fullmatch(r.stdout)
     assert m and (m["name"], m["body"]) == ("a1", "blocked (question): Plain?"), r.stdout
-    assert f.quiet(0.5)
+
+
+def test_blocked_report_keeps_a_long_message_with_quotes(world, status, followers):
+    # Rex discards a msg holding a control character (newline, tab: OSC 7501 msg is one line), so this
+    # is the worst a follower can be given: shell and jq metacharacters, non-ASCII, at Rex's 2048-byte cap.
+    msg = "-n \"double\" 'single' \\ $HOME `ticks` %s \\(x) caf\u00e9 " + "x" * 1990
+    assert 2000 < len(msg.encode()) <= 2048
+    new(world, "a1")
+    status.set("a1", "blocked", "question", msg)
+    assert status.wait("a1", "blocked")["msg"] == msg
+    f = follower(world)
+    followers.append(f)
+    assert read_report(f)["body"] == "blocked (question): " + msg
     assert f.stop() == 0
 
 
-def test_follow_survives_rex_being_unreachable(world, status, followers):
-    """While every rex call fails, the follower skips its status check silently and keeps going."""
-    new(world, "a1")
-    down = world.tmp / "rex-down"
+def rex_wrapper(world):
+    """A `rex` first on PATH that behaves like the private server's until a flag file says otherwise:
+    "down": no server; a call that allows autostart then "starts" one (makes the `autostarted` file)
+    and still fails. "slow": `rex do` never answers."""
+    flags = world.tmp / "rexflags"
+    flags.mkdir()
     wrap = world.tmp / "wrapbin"
     wrap.mkdir()
-    (wrap / "rex").write_text(f'#!/bin/sh\n[ -e "{down}" ] && {{ echo "Error: no server" >&2; exit 1; }}\n'
-                              f'exec "{world.server.bin / "rex"}" "$@"\n')
+    (wrap / "rex").write_text(f"""#!/bin/sh
+if [ -e "{flags}/down" ]; then
+  case " $* " in
+    *" --autostart=false "*) ;;
+    *) touch "{flags}/autostarted" ;;
+  esac
+  echo "Error: no Rex server is running" >&2
+  exit 4
+fi
+if [ -e "{flags}/slow" ]; then
+  case " $* " in *" do "*) exec sleep 600 ;; esac
+fi
+exec "{world.server.bin / "rex"}" "$@"
+""")
     (wrap / "rex").chmod(0o755)
-    env = {**world.env, "PATH": f"{wrap}:{world.env['PATH']}"}
+    return flags, {**world.env, "PATH": f"{wrap}:{world.env['PATH']}"}
+
+
+def started_follower(world, followers, env):
+    """A follower (through `env`), returned once it is past the launcher and printing reports."""
     f = follower(world, env=env)
     followers.append(f)
-    world.inbox.mkdir(parents=True)
+    world.inbox.mkdir(parents=True, exist_ok=True)
     (world.inbox / "x-100").write_text("before\n")
-    assert f.read(3, timeout=15) == "== x-100\nbefore\n\n"  # the follower is running
-    down.touch()
+    assert f.read(3, timeout=15) == "== x-100\nbefore\n\n"
+    return f
+
+
+def test_follow_survives_rex_being_unreachable_and_never_autostarts_it(world, status, followers):
+    """While Rex is down, the follower skips its status check silently, never tries to start Rex,
+    and keeps printing the Stop hook's reports."""
+    new(world, "a1")
+    flags, env = rex_wrapper(world)
+    f = started_follower(world, followers, env)
+    (flags / "down").touch()
     status.set("a1", "blocked", "question", "Anyone there?")
     status.wait("a1", "blocked")
     assert f.quiet(1.5)
     assert f.proc.poll() is None, f.proc.stderr.read()
-    (world.inbox / "y-200").write_text("stop report\n")  # inbox reports still print while Rex is down
+    (world.inbox / "y-200").write_text("stop report\n")
     assert f.read(3) == "== y-200\nstop report\n\n"
-    down.unlink()
+    assert not (flags / "autostarted").exists()
+    (flags / "down").unlink()
     assert read_report(f)["body"] == "blocked (question): Anyone there?"
     assert f.stop() == 0
     assert f.proc.stderr.read() == ""
+
+
+@pytest.mark.slow
+def test_follow_skips_a_hung_status_check_and_still_stops_promptly(world, status, followers):
+    """A __ships call that never answers is given up after 10 seconds (the interval here is 0.2), so
+    hook reports keep printing; SIGTERM during a hung call still exits at once, with no report."""
+    new(world, "a1")
+    flags, env = rex_wrapper(world)
+    f = started_follower(world, followers, env)
+    (flags / "slow").touch()
+    status.set("a1", "blocked", "question", "Hung?")
+    status.wait("a1", "blocked")
+    (world.inbox / "y-200").write_text("stop report\n")
+    assert f.read(3, timeout=25) == "== y-200\nstop report\n\n"
+    time.sleep(1)  # inside the next hung call
+    t0 = time.monotonic()
+    assert f.stop() == 0
+    assert time.monotonic() - t0 < 3
+    assert f.proc.stderr.read() == ""
+    assert not blocked_dedupe(world, "a1").exists()
+    assert sorted(inbox_files(world)) == ["x-100", "y-200"]
