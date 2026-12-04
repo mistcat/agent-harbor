@@ -109,7 +109,8 @@ write_blocked_report() { # write_blocked_report <ships json> <name>: the report 
     echo
     jq -r --arg n "$2" '.ships[] | select(.role == "agent" and .name == $n) | .status
       | "blocked" + (if (.kind // "") != "" then " (\(.kind))" else "" end) + ": " + (.msg // "")' <<<"$1"
-  } >"$tmp" && { ln "$tmp" "$file" 2>/dev/null || ln "$tmp" "$file.$$"; }; then
+  } >"$tmp" && { ln "$tmp" "$file" 2>/dev/null || ln "$tmp" "$file.$$" 2>/dev/null ||
+                   { [[ ! -e "$file.$$" ]] && mv "$tmp" "$file.$$"; }; }; then
     # Published without overwriting: the hook can take the same name in the same second.
     rm -f "$tmp"
     return 0

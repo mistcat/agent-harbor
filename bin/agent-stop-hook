@@ -96,7 +96,8 @@ if [[ -n "${CLAUDE_PROJECT_DIR:-}" ]] && wired_elsewhere 2>/dev/null; then exit 
     printf '\n%s\n' "$message"
   } >"$tmp" || { rm -f "$tmp"; exit 0; }
   # Publish without overwriting: another stop or the follower can take the same name in the same second.
-  ln "$tmp" "$file" || ln "$tmp" "$file.$$"
+  # (A filesystem without hard links: a plain rename to the pid name, which nothing else takes.)
+  ln "$tmp" "$file" || ln "$tmp" "$file.$$" || { [[ -e "$file.$$" ]] || mv "$tmp" "$file.$$"; }
   rm -f "$tmp"
 } 2>/dev/null
 
