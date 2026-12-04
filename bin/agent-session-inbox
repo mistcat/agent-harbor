@@ -11,8 +11,11 @@
 # `--follow` also reports agents whose Claude is blocked (a question or a permission prompt). Each pass
 # it reads every ship from `agent-session __ships --json` (the launcher beside this script, by absolute
 # path, with AGENT_SESSION_NO_AUTOSTART=1 so it never starts Rex) and, for each agent (never the
-# controller) whose root Rex program status is `blocked` with an updated_at it hasn't reported, writes an
-# inbox report like the Stop hook's, then records that updated_at in <state>/blocked/<name>. Report
+# controller) whose root Rex program status is `blocked` in an episode it hasn't reported, writes an
+# inbox report like the Stop hook's, then records the episode: its kind and msg in
+# <state>/blocked/<name>.key (the dedupe key) and its updated_at in <state>/blocked/<name>. Rex moves
+# updated_at whenever Claude re-sends the same status, so the key is kind and msg, not updated_at; an
+# episode ends when a pass sees that agent not blocked (or gone), which removes both files. Report
 # first, record second: an interrupt can only repeat a report, never lose one. The report prints in the
 # same pass. A failed call (Rex down, say) or one slower than 10 seconds or 3 intervals skips the check
 # for that pass, silently. Plain `inbox`, --wait, --peek and --count never ask Rex; they see these
@@ -105,7 +108,7 @@ write_blocked_report() { # write_blocked_report <ships json> <name>: the report 
     echo "agent: $2"
     echo "time:  $when"
     echo
-    jq -r --arg n "$2" '.ships[] | select(.name == $n) | .status
+    jq -r --arg n "$2" '.ships[] | select(.role == "agent" and .name == $n) | .status
       | "blocked" + (if (.kind // "") != "" then " (\(.kind))" else "" end) + ": " + (.msg // "")' <<<"$1"
   } >"$tmp" && mv "$tmp" "$file"; then
     return 0
@@ -146,23 +149,38 @@ get_ships() { # get_ships: REPLY = `agent-session __ships --json`, or fail (erro
 }
 
 report_blocked() { # one pass: an inbox report for each agent newly blocked in Rex (see the header)
-  local ships state name updated dedupe seen
+  local ships state listing name updated key dedupe seen f blocked_now=$'\n'
   get_ships || return 0
   ships="$REPLY"
   state="$(jq -r '.state // empty' <<<"$ships" 2>/dev/null)" || return 0
   [[ "$state" == /* ]] || return 0
-  while IFS=$'\t' read -r name updated; do
+  # One line per blocked agent: name, updated_at, and the episode key (kind and msg as one JSON string).
+  # A parse failure skips the pass, so it never reads as "nobody blocked" and clears the markers.
+  listing="$(jq -r '.ships[] | select(.role == "agent" and .open == true and .status.state? == "blocked")
+                    | [.name, (.status.updated_at // "" | tostring),
+                       ([.status.kind // "", .status.msg // ""] | tojson)] | @tsv' <<<"$ships" 2>/dev/null)" || return 0
+  while IFS=$'\t' read -r name updated key; do
+    [[ -n "$name" ]] || continue
+    blocked_now+="$name"$'\n'
     # new's names only (as the Stop hook checks), and only records Rex dated (it always does).
     [[ "$name" =~ ^[a-z0-9][a-z0-9-]*$ && ${#name} -le 41 && -n "$updated" ]] || continue
     dedupe="$state/blocked/$name"
     seen=""
-    if [[ -f "$dedupe" ]]; then read -r seen <"$dedupe" || true; fi
-    [[ "$seen" != "$updated" ]] || continue
+    if [[ -f "$dedupe.key" ]]; then IFS= read -r seen <"$dedupe.key" || true; fi
+    [[ "$seen" != "$key" ]] || continue # the same episode, re-sent (Rex moves updated_at each time)
     mkdir -p "$INBOX" "$state/blocked" 2>/dev/null || continue
     write_blocked_report "$ships" "$name" 2>/dev/null || continue
+    printf '%s\n' "$key" >"$dedupe.key.tmp" 2>/dev/null && mv "$dedupe.key.tmp" "$dedupe.key" 2>/dev/null || true
     printf '%s\n' "$updated" >"$dedupe.tmp" 2>/dev/null && mv "$dedupe.tmp" "$dedupe" 2>/dev/null || true
-  done < <(jq -r '.ships[] | select(.role == "agent" and .open == true and .status.state? == "blocked")
-                   | [.name, (.status.updated_at // "" | tostring)] | @tsv' <<<"$ships" 2>/dev/null)
+  done <<<"$listing"
+  # An agent not blocked this pass (working, idle, closed or gone) has ended its episode: forget it, so
+  # the same question asked again is a new one.
+  for f in "$state/blocked"/*; do
+    [[ -f "$f" ]] || continue
+    name="${f##*/}"
+    name="${name%.key}"
+    [[ "$blocked_now" == *$'\n'"$name"$'\n'* ]] || rm -f "$f" 2>/dev/null || true
+  done
 }
 
 follow_inbox() { # follow_inbox <interval>: print reports as they land until SIGINT/SIGTERM

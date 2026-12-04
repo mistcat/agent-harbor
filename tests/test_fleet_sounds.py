@@ -17,13 +17,14 @@ from tests.test_tree import ag
 
 
 def fleet_snap(controller=True, turn_ended=False, landed=(), **ships):
-    """A flagship plus one root per ship; each ship's value is (status, turn_ended[, blocked_at])."""
+    """A flagship plus one root per ship; each ship's value is (status, turn_ended[, blocked_at[, blocked_msg]])."""
     agents = [ag("main", None, 0, status="idle")]
     for key, spec in ships.items():
-        status, ended, *at = spec
+        status, ended, *rest = spec
         agents.append(ag(f"{key}/main", None, 0, status=status, ship=key, turn_ended=ended,
                          blocked_kind="question" if status == "blocked" else None,
-                         blocked_at=(at[0] if at else "t1") if status == "blocked" else None))
+                         blocked_at=(rest[0] if rest else "t1") if status == "blocked" else None,
+                         blocked_msg=rest[1] if len(rest) > 1 and status == "blocked" else None))
     return Snapshot("ctrl", agents, 0, None, turn_ended, controller=controller, landed=tuple(landed))
 
 
@@ -73,8 +74,25 @@ def test_a_new_blocked_episode_rings_again_but_a_recovered_read_does_not():
     got = calls(fc, fleet_snap(a=("running", False)), fleet_snap(a=("blocked", False, "t1")),
                 fleet_snap(a=("running", False)),  # Rex unreadable for a poll: transcript status
                 fleet_snap(a=("blocked", False, "t1")),  # the same episode again
-                fleet_snap(a=("blocked", False, "t2")))  # a new question
+                fleet_snap(a=("blocked", False, "t2", "Another?")))  # a new question
     assert got == [set(), {"blocked"}, set(), set(), {"blocked"}]
+
+
+def test_a_re_sent_blocked_status_is_one_episode_until_the_ship_is_seen_unblocked():
+    """Rex re-dates a blocked record each time Claude re-sends it: the same kind and msg is the same episode."""
+    fc = FleetCalls()
+    got = calls(fc, fleet_snap(a=("running", False)), fleet_snap(a=("blocked", False, "t1", "Same?")),
+                fleet_snap(a=("blocked", False, "t2", "Same?")),  # re-sent: no second deep cannon
+                fleet_snap(a=("blocked", False, "t3", "Other?")),  # a different question with no unblock seen
+                fleet_snap(a=("running", False)),
+                fleet_snap(a=("blocked", False, "t4", "Other?")))  # unblocked in between: a new episode
+    assert got == [set(), {"blocked"}, set(), {"blocked"}, set(), {"blocked"}]
+
+
+def test_a_re_sent_status_seen_first_is_still_the_baseline():
+    fc = FleetCalls()
+    assert calls(fc, fleet_snap(a=("blocked", False, "t1", "Q?")), fleet_snap(a=("blocked", False, "t2", "Q?"))) \
+        == [set(), set()]
 
 
 def test_a_ship_first_seen_blocked_or_ended_stays_quiet():

@@ -98,6 +98,21 @@ Reproduction and commands: rex-lua-notes.md, "Restore reproduction".
 - **Manual case:** whether Rex trusts the resume report of a real Claude launched as `/usr/bin/env K=V … claude
   "<prompt>"` (the built-in `claude` rule) is unverified; one-time check in rex-lua-notes.md.
 
+## Blocked episodes (final review I1)
+
+- **Dedupe key changed from `updated_at` to (kind, msg).** The final review showed that Rex moves a record's
+  `updated_at` whenever Claude re-sends an identical `blocked` status, so dedupe on `updated_at` reported one wait
+  many times and re-armed the deep cannon. Now an episode is its kind and msg; it ends when the follower (or the
+  controller's panel) sees that ship not blocked. The follower also ends it when the agent is closed or gone, so
+  `done` then `new` of the same name with the same question is reported.
+- **Storage:** the follower keeps `<state>/blocked/<name>` as before (the reported record's `updated_at`, one
+  line; the outcome tests pin it) and adds `<state>/blocked/<name>.key` (one line: `[kind, msg]` as JSON), which
+  is the key it compares. A pass that sees the agent not blocked removes both. A pass whose `__ships` call or
+  parse fails changes nothing. FleetCalls keeps the same key in memory; a re-read with the same `updated_at` is
+  still the same episode, so a poll where Rex was unreadable doesn't re-ring it.
+- **Cost:** a real unblock and re-block with the identical question inside one poll interval (2 s) isn't
+  reported again.
+
 ## Trigger assumptions for the rewrite
 
 Some outcome tests induce their condition through today's mechanics; the rewrite must keep these:

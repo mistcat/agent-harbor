@@ -1687,6 +1687,61 @@ def test_new_blocked_episode_reported_again(world, status, followers):
     f.stop()
 
 
+def test_reemitted_blocked_status_is_one_episode(world, status, followers):
+    """Rex moves updated_at when Claude re-sends an identical blocked status (a redraw, say): that is still
+    one episode, reported once. A non-blocked state in between ends it, so the same question again is new."""
+    new(world, "a1")
+    status.set("a1", "blocked", "question", "Same?")
+    first = status.wait("a1", "blocked")
+    f = follower(world)
+    followers.append(f)
+    assert read_report(f)["body"] == "blocked (question): Same?"
+    status.set("a1", "blocked", "question", "Same?")
+    status.wait("a1", "blocked", after=first["updated_at"])  # updated_at really moved
+    assert f.quiet(1.5)
+    assert len(inbox_files(world)) == 1
+    status.set("a1", "working")
+    status.wait("a1", "working")
+    f.eventually(lambda: not blocked_dedupe(world, "a1").exists(), timeout=10)  # the follower saw it
+    status.set("a1", "blocked", "question", "Same?")
+    assert read_report(f)["body"] == "blocked (question): Same?"
+    assert len(inbox_files(world)) == 2
+    assert f.stop() == 0
+    assert f.proc.stderr.read() == ""
+
+
+def test_blocked_reported_again_after_done_and_new(world, status, followers):
+    """`done` ends an agent's episode: the same question from a re-made agent of that name is reported."""
+    new(world, "a1")
+    status.set("a1", "blocked", "question", "Again?")
+    status.wait("a1", "blocked")
+    f = follower(world)
+    followers.append(f)
+    assert read_report(f)["body"] == "blocked (question): Again?"
+    r = world.session("done", "a1", "--force")
+    assert r.returncode == 0, r.stderr
+    f.eventually(lambda: not blocked_dedupe(world, "a1").exists(), timeout=10)
+    status.steps["a1"] = 0
+    for p in status.ctl.glob("a1-*"):
+        p.unlink()
+    new(world, "a1")
+    status.set("a1", "blocked", "question", "Again?")
+    assert read_report(f)["body"] == "blocked (question): Again?"
+    assert f.stop() == 0
+
+
+def test_agent_named_controller_reports_its_own_status(world, status, followers):
+    """An agent may be called `controller`: its report holds its own status, not the controller ship's too."""
+    new(world, "controller")
+    status.set("controller", "blocked", "question", "Mine?")
+    f = follower(world)
+    followers.append(f)
+    m = read_report(f)
+    assert (m["name"], m["body"]) == ("controller", "blocked (question): Mine?")
+    assert f.quiet(1)
+    assert f.stop() == 0
+
+
 def test_plain_inbox_sees_blocked_report_written_by_follow(world, status):
     """The follower's blocked report is an ordinary inbox file. A follower whose output has closed
     writes the report, can't print it, leaves it unread and exits; plain `inbox` then gets it."""
