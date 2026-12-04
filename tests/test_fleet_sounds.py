@@ -82,6 +82,29 @@ def test_a_ship_first_seen_blocked_or_ended_stays_quiet():
     assert calls(fc, fleet_snap(a=("blocked", True)), fleet_snap(a=("blocked", True))) == [set(), set()]
 
 
+def test_controller_panel_deep_cannon_when_the_controller_itself_blocks():
+    def me(status, ended=False, at="c1"):
+        s = fleet_snap(turn_ended=ended, a=("running", False))
+        s.agents[0].status = status
+        s.agents[0].blocked_at = at if status == "blocked" else None
+        s.agents[0].turn_ended = ended
+        return s
+
+    fc = FleetCalls()
+    assert calls(fc, me("running"), me("blocked"), me("blocked"), me("running"), me("blocked", at="c2")) == \
+        [set(), {"blocked"}, set(), set(), {"blocked"}]
+    # Its turn end is the attention call's (Attention), never a check-in.
+    assert calls(FleetCalls(), me("running"), me("idle", ended=True)) == [set(), set()]
+    assert FleetCalls().update(me("blocked")) == set()  # first sight: quiet
+
+
+def test_a_ship_blocked_in_rex_does_not_hold_the_controllers_attention_call():
+    from agent_panel.sound import waiting_on_user
+    # Its open tool call (the prompt) used to read running and hold the call; blocked rings its own deep cannon.
+    assert not waiting_on_user(fleet_snap(turn_ended=True, a=("running", False)))
+    assert waiting_on_user(fleet_snap(turn_ended=True, a=("blocked", False)))
+
+
 def test_controller_panel_cannon_when_another_ship_checks_in():
     fc = FleetCalls()
     got = calls(fc, fleet_snap(a=("running", False)), fleet_snap(a=("idle", True)), fleet_snap(a=("idle", True)),
@@ -242,3 +265,41 @@ def test_the_controller_panel_plays_each_fleet_sound_on_its_player():
 
     assert run(True) == (1, 1, 1)
     assert run(False) == (0, 0, 0)  # beside an agent: its own flagship only
+
+
+def test_one_worktree_listing_per_rescan(tmp_path, monkeypatch):
+    import agent_panel.fleet as fleet_mod
+    root, wts, cfg = harbor_repo(tmp_path)
+    real, listings = fleet_mod.subprocess.run, []
+
+    def counting(argv, *a, **kw):
+        if "worktree" in argv:
+            listings.append(argv)
+        return real(argv, *a, **kw)
+
+    monkeypatch.setattr(fleet_mod.subprocess, "run", counting)
+    fleet = Fleet(root, cfg)
+    fleet.poll(now=100)
+    fleet.poll(now=110)
+    assert len(listings) == 2  # one per rescan: paths and heads from the same `git worktree list --porcelain`
+
+
+def test_landing_checks_origin_base_without_a_local_copy(tmp_path):
+    from agent_panel.fleet import git_landed
+    origin = tmp_path / "origin"
+    origin.mkdir()
+    git("init", "-q", "-b", "main", cwd=origin)
+    git("commit", "-q", "--allow-empty", "-m", "init", cwd=origin)
+    git("checkout", "-q", "-b", "agent/x", cwd=origin)
+    git("commit", "-q", "--allow-empty", "-m", "work", cwd=origin)
+    sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=origin, capture_output=True, text=True).stdout.strip()
+    git("checkout", "-q", "main", cwd=origin)
+    git("merge", "-q", "--ff-only", "agent/x", cwd=origin)
+    clone = tmp_path / "clone"
+    git("clone", "-q", str(origin), str(clone), cwd=tmp_path)
+    git("checkout", "-q", "-b", "trunk", cwd=clone)
+    git("branch", "-q", "-D", "main", cwd=clone)  # no local copy of base: origin/main is the base
+    assert git_landed(clone, None, sha)
+    git("commit", "-q", "--allow-empty", "-m", "unmerged", cwd=clone)
+    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=clone, capture_output=True, text=True).stdout.strip()
+    assert not git_landed(clone, None, head)

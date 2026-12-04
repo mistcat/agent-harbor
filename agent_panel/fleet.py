@@ -47,7 +47,7 @@ def git_worktrees(cwd: Path) -> list[Path]:
 
 def _git_ok(root: Path, *args: str) -> bool:
     try:
-        return subprocess.run(["git", "-C", str(root), *args], capture_output=True, timeout=5).returncode == 0
+        return subprocess.run(["git", "-C", str(root), *args], capture_output=True, timeout=2).returncode == 0
     except (OSError, subprocess.SubprocessError):
         return False
 
@@ -55,21 +55,23 @@ def _git_ok(root: Path, *args: str) -> bool:
 def git_landed(root: Path, branch: str | None, sha: str | None) -> bool:
     """Whether a removed worktree's work is merged into base, as `agent-session done` judges it: its branch (or,
     once `done` has deleted that merged branch, the commit last seen checked out) is an ancestor of base. Base is
-    origin's default branch (origin/HEAD), else master."""
+    origin's default branch (origin/HEAD), else master; origin/<base> when there is no local copy of it."""
     try:
         r = subprocess.run(["git", "-C", str(root), "symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
-                           capture_output=True, text=True, timeout=5)
+                           capture_output=True, text=True, timeout=2)
         base = r.stdout.strip().removeprefix("origin/") if r.returncode == 0 else ""
     except (OSError, subprocess.SubprocessError):
         return False
     base = base or "master"
+    if not _git_ok(root, "rev-parse", "--verify", "--quiet", f"refs/heads/{base}"):
+        base = f"origin/{base}"
     if branch and _git_ok(root, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"):
         ref = branch  # still there: `done` keeps an unmerged branch
     elif sha:
         ref = sha
     else:
         return False
-    return branch != base and _git_ok(root, "merge-base", "--is-ancestor", ref, base)
+    return branch != base.removeprefix("origin/") and _git_ok(root, "merge-base", "--is-ancestor", ref, base)
 
 
 def _rename(snap: Snapshot, key: str, path: Path, controller: bool) -> list:
@@ -134,13 +136,15 @@ class Fleet:
         """The flagship runs in its repo's main checkout."""
         return self._own is not None and self._main is not None and _same(self._own, self._main)
 
-    def _watch_landings(self, keys: dict[Path, str]) -> None:
+    def _watch_landings(self, keys: dict[Path, str], heads: dict | None) -> None:
         """On a controller's rescan: an agent worktree that left the listing with its work merged has landed. A
-        listing that can't be read is no news; the first one is the baseline."""
+        listing that can't be read is no news; the first one is the baseline. `heads` is this rescan's listing
+        when it already read one (the default lister), else it is read here."""
         if not self.controller:
             self._heads = None
             return
-        heads = self._heads_of(self._main)
+        if heads is None:
+            heads = self._heads_of(self._main)
         if not heads:
             return
         if self._heads is not None:
@@ -150,7 +154,9 @@ class Fleet:
         self._heads = heads
 
     def _rescan(self) -> None:
-        paths = self._list(self.cwd)
+        # With the default lister, one `git worktree list --porcelain` gives both the paths and their heads.
+        heads = self._heads_of(self.cwd) if self._list is git_worktrees else None
+        paths = list(heads or {}) if self._list is git_worktrees else self._list(self.cwd)
         # The flagship's own worktree is skipped, also when --cwd is a folder inside it (the deepest match,
         # since a worktree can sit inside the main checkout).
         mine = [self.cwd, *self.cwd.parents]
@@ -175,7 +181,7 @@ class Fleet:
                 taken.add(key)
         self._projs = {p: resolve_project(p, self.config_dir) for p in paths}
         self.ships = {p: self.ships.get(p) or Watcher(lambda p=p: self._projs[p]) for p in paths}
-        self._watch_landings(before)
+        self._watch_landings(before, heads)
 
     def poll(self, now: float | None = None) -> Snapshot | None:
         now = time.time() if now is None else now

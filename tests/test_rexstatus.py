@@ -5,6 +5,8 @@ import subprocess
 import time
 from pathlib import Path
 
+import pytest
+
 from agent_panel.fleet import Fleet
 from agent_panel.rexstatus import TIMEOUT_S, RexStatus
 from tests.test_fleet import flotilla, repo_with_worktrees
@@ -149,10 +151,7 @@ def test_agent_panel_sees_its_own_flagship_blocked(tmp_path):
     assert run.calls[0][1]["cwd"] == str(root)  # asked from the main checkout
 
 
-
 def test_run_bounded_stops_the_whole_group_on_timeout(tmp_path):
-    import pytest
-
     from agent_panel.rexstatus import run_bounded
     marker = tmp_path / "child-survived"
     # The child (as `rex do` under the launcher) must stop with its parent: it would write the marker after 1.5 s.

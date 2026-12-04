@@ -2,8 +2,8 @@
 
 Every panel booms the cannon for its flagship's advisor calls and the deep cannon when its flagship's turn ends
 and it waits on the user (Attention). A controller's panel (its flagship in the main checkout) also plays the
-fleet's sounds (spec decision 6, see FleetCalls): the deep cannon when another ship turns blocked, the cannon when
-another ship checks in, and "Ahoy, matey" when an agent's merged work lands."""
+fleet's sounds (spec decision 6, see FleetCalls): the deep cannon when any ship turns blocked, the controller
+included, the cannon when another ship checks in, and "Ahoy, matey" when an agent's merged work lands."""
 import shutil
 import subprocess
 from pathlib import Path
@@ -109,8 +109,8 @@ class Attention:
 
 
 class FleetCalls:
-    """What the fleet asks of a controller's panel, per snapshot: a set of "blocked" (another ship's Rex status
-    turned blocked: the deep cannon), "checkin" (another ship's turn ended: the cannon) and "landed" (an agent's
+    """What the fleet asks of a controller's panel, per snapshot: a set of "blocked" (any ship's Rex status turned
+    blocked, the controller included: the deep cannon), "checkin" (another ship's turn ended: the cannon) and "landed" (an agent's
     merged worktree went away: "Ahoy, matey"). Pure: feed it snapshots.
 
     A panel beside an agent (snap.controller False) gets nothing. A ship seen for the first time is a baseline,
@@ -133,14 +133,16 @@ class FleetCalls:
             self._ended, self._episode, self._blocked, self._unrung = {}, {}, {}, set()
             return set()
         out = {"landed"} if snap.landed else set()
-        ships = {a.ship: a for a in snap.agents if a.parent_id is None and a.ship}
+        # Every ship's root, the flagship's (the controller's, key "") too: its blocked episodes ring like any
+        # other ship's, while its turn end stays Attention's (no check-in for it).
+        ships = {a.ship: a for a in snap.agents if a.parent_id is None}
         for key, a in ships.items():
             episode = a.blocked_at if a.status == "blocked" else self._episode.get(key)
             if key in self._ended:
                 new = episode != self._episode.get(key) or episode is None and not self._blocked[key]
                 if a.status == "blocked" and new:  # (a record without updated_at: each turn to blocked)
                     self._unrung.add(key)
-                if a.turn_ended and not self._ended[key]:
+                if key and a.turn_ended and not self._ended[key]:
                     out.add("checkin")
             self._ended[key], self._episode[key], self._blocked[key] = a.turn_ended, episode, a.status == "blocked"
             if a.status != "blocked":
