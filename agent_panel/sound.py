@@ -117,8 +117,8 @@ class FleetCalls:
     so a panel opening on a fleet already blocked or idle stays quiet. A blocked episode is its Rex record's kind
     and msg: Rex re-dates the record (updated_at) whenever Claude re-sends the same status, so that alone is no
     new episode. An episode ends when a snapshot shows the ship not blocked; the same question after that is a new
-    one. The same updated_at read again is always the same episode, so a poll where Rex was unreadable (the ship
-    showed its transcript status) doesn't ring it twice. "blocked" is asked for on every snapshot until
+    one. The same updated_at read again is always the same episode. A failed Rex read doesn't end one either:
+    RexStatus keeps the last good read for up to STALE_S, so the ship stays blocked across it. "blocked" is asked for on every snapshot until
     `blocked_rang()` says the deep cannon sounded (its gap can hold it), or until no unannounced episode is still
     blocked."""
 

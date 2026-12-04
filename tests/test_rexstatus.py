@@ -8,7 +8,8 @@ from pathlib import Path
 import pytest
 
 from agent_panel.fleet import Fleet
-from agent_panel.rexstatus import TIMEOUT_S, RexStatus
+from agent_panel.rexstatus import BACKOFF_S, REFRESH_S, STALE_S, TIMEOUT_S, RexStatus
+from agent_panel.sound import FleetCalls
 from tests.test_fleet import flotilla, repo_with_worktrees
 
 EXE = "/opt/bin/agent-session"
@@ -204,3 +205,64 @@ def test_only_the_controllers_panel_reads_rex_every_2_s(tmp_path):
         clock[0] += 1
     assert len(ctrl_run.calls) == 6  # t = 0, 2, 4, 6, 8, 10
     assert len(agent_run.calls) == 2  # t = 0, 10
+
+
+# ---- A failed read keeps the last good one ----
+
+class SeqRunner:
+    """Each call's answer in turn: a str is ships JSON (exit 0); None fails (exit 1); an exception is raised."""
+    def __init__(self, *answers):
+        self.answers = list(answers)
+        self.calls = 0
+
+    def __call__(self, argv, **kw):
+        a = self.answers[min(self.calls, len(self.answers) - 1)]
+        self.calls += 1
+        if isinstance(a, BaseException):
+            raise a
+        return subprocess.CompletedProcess(argv, 1 if a is None else 0, a or "", None)
+
+
+def test_failed_read_keeps_the_last_good_result_until_stale(tmp_path):
+    good = ships_json(tmp_path, {}, {"controller": blocked()})
+    run = SeqRunner(good, None, subprocess.TimeoutExpired(["x"], 2), None)
+    clock = [100.0]
+    rex = RexStatus(runner=run, exe=EXE, background=False, clock=lambda: clock[0])
+    assert rex.statuses(tmp_path) == {str(tmp_path): blocked()}
+    clock[0] += REFRESH_S
+    assert rex.statuses(tmp_path) == {str(tmp_path): blocked()}  # failed: the last good one stands
+    assert rex.age(tmp_path) == REFRESH_S
+    clock[0] += BACKOFF_S - 0.1
+    rex.statuses(tmp_path)
+    assert run.calls == 2  # the backoff still holds the next call off
+    clock[0] += 0.1
+    assert rex.statuses(tmp_path) == {str(tmp_path): blocked()}  # timed out: still the last good one
+    assert run.calls == 3
+    clock[0] = 100.0 + STALE_S + 0.1
+    assert rex.statuses(tmp_path) is None  # too old to trust: transcript-only again
+    assert rex.age(tmp_path) > STALE_S
+
+
+def test_a_failed_read_mid_episode_neither_drops_the_flag_nor_rings_again(tmp_path):
+    root, (alpha, beta) = repo_with_worktrees(tmp_path)
+    cfg = tmp_path / "cfg"
+    for p, sid in ((root, "ctrl"), (alpha, "sa"), (beta, "sb")):
+        flotilla(cfg, p, sid)
+    wts = {"alpha": alpha, "beta": beta}
+    first = ships_json(root, wts, {"alpha": blocked(at="2026-12-03T10:00:00Z")})
+    resent = ships_json(root, wts, {"alpha": blocked(at="2026-12-03T10:00:05Z")})  # same question, re-dated
+    clock = [100.0]
+    rex = RexStatus(runner=SeqRunner(None, first, None, resent), exe=EXE, background=False, clock=lambda: clock[0])
+    fleet = Fleet(root, cfg, rex=rex)
+    calls = FleetCalls()
+    calls.update(fleet.poll())  # Rex not readable yet: the baseline
+    clock[0] += BACKOFF_S
+    rang = []
+    for step in range(3):  # good, failed, good
+        snap = fleet.poll()
+        assert roots(snap)["alpha"].status == "blocked", step  # no gap in the flag
+        if "blocked" in calls.update(snap):
+            rang.append(step)
+            calls.blocked_rang()
+        clock[0] += BACKOFF_S
+    assert rang == [0]  # one deep cannon for the one episode

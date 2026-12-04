@@ -109,7 +109,14 @@ Reproduction and commands: rex-lua-notes.md, "Restore reproduction".
   line; the outcome tests pin it) and adds `<state>/blocked/<name>.key` (one line: `[kind, msg]` as JSON), which
   is the key it compares. A pass that sees the agent not blocked removes both. A pass whose `__ships` call or
   parse fails changes nothing. FleetCalls keeps the same key in memory; a re-read with the same `updated_at` is
-  still the same episode, so a poll where Rex was unreadable doesn't re-ring it.
+  still the same episode.
+- **A failed panel read no longer counts as "not blocked" (PR #16 review).** `RexStatus` used to return None on a
+  failed or timed-out `__ships` call, so the ship fell back to its transcript status for that poll: its blocked
+  flag flickered off, and FleetCalls took the gap as the episode's end, so the next good read (Rex re-dates the
+  record) rang the deep cannon again. Now a failed call keeps the last good result; `statuses()` returns None only
+  before the first good read or once the last good one is older than `STALE_S` (60 s, six 10 s backoffs).
+  `age(root)` says how old it is. The backoff after a failure is unchanged. Cost: for up to a minute after Rex
+  really goes away, a ship that was blocked still shows blocked.
 - **Cost:** a real unblock and re-block with the identical question inside one poll interval (2 s) isn't
   reported again.
 
