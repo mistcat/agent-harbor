@@ -45,9 +45,11 @@ end
 
 function M.ships(args, cfg, usage)
   if args.argv[2] ~= "--json" or args.argv[3] ~= nil then usage() end
-  local list = { ship("controller", "controller", cfg.root, rexids.controller_sid(cfg)) }
+  -- One session listing for every lookup (it is the same moment's snapshot anyway).
+  local open = rexids.sessions()
+  local list = { ship("controller", "controller", cfg.root, rexids.controller_sid(cfg, open)) }
   for _, name in ipairs(inspect.worktree_names(cfg)) do
-    list[#list + 1] = ship(name, "agent", cfg.worktrees .. "/" .. name, rexids.agent_sid(cfg, name))
+    list[#list + 1] = ship(name, "agent", cfg.worktrees .. "/" .. name, rexids.agent_sid(cfg, name, open))
   end
   io.stdout:write(util.json(util.json_object({
     { "state", cfg.state }, { "inbox", cfg.inbox }, { "worktrees", cfg.worktrees }, { "prefix", cfg.prefix },

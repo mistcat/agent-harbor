@@ -7,22 +7,26 @@ local M = {}
 
 -- Every open session. A failed listing dies rather than look like "none open" (which could, for
 -- one, start a second controller).
-local function sessions()
+--
+-- The lookups below (session_open, by_label, agent_sid, controller_sid) list the sessions
+-- themselves, once per call; a caller making many of them (`__ships`) lists once with
+-- M.sessions() and passes that list as their last argument.
+function M.sessions()
   local r, err = rex.call("session.list")
   if not r then util.die("can't list Rex sessions: " .. tostring(err)) end
   return r.sessions or {}
 end
 
-function M.session_open(id)
-  for _, s in ipairs(sessions()) do
+function M.session_open(id, list)
+  for _, s in ipairs(list or M.sessions()) do
     if s.session_id == id then return true end
   end
   return false
 end
 
 -- The first open session with this label, or nil.
-function M.by_label(label)
-  for _, s in ipairs(sessions()) do
+function M.by_label(label, list)
+  for _, s in ipairs(list or M.sessions()) do
     if s.label == label then return s.session_id end
   end
   return nil
@@ -131,10 +135,10 @@ function M.save_inbox(worktree, inbox)
 end
 
 -- The agent's open Rex session, by saved ID (else by label), or nil.
-function M.agent_sid(cfg, name)
+function M.agent_sid(cfg, name, list)
   local id = M.saved(cfg.worktrees .. "/" .. name)
-  if id == nil then return M.by_label(cfg.prefix .. name) end
-  if M.session_open(id) then return id end
+  if id == nil then return M.by_label(cfg.prefix .. name, list) end
+  if M.session_open(id, list) then return id end
   return nil
 end
 
@@ -195,11 +199,12 @@ end
 
 -- The controller's Rex session: the ID `controller` recorded, while that session is open (it
 -- survives a rename), else the one labelled <prefix>controller.
-function M.controller_sid(cfg)
+function M.controller_sid(cfg, list)
+  list = list or M.sessions()
   local id = util.read(cfg.controller_id_file)
   id = id and util.strip_newlines(id) or ""
-  if id ~= "" and M.session_open(id) then return id end
-  return M.by_label(cfg.controller)
+  if id ~= "" and M.session_open(id, list) then return id end
+  return M.by_label(cfg.controller, list)
 end
 
 return M
