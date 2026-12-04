@@ -175,6 +175,7 @@ follow_inbox() { # follow_inbox <interval>: print reports as they land until SIG
   trap 'stop=1; [[ -z "$sleeper" ]] || kill "$sleeper" 2>/dev/null || true' INT TERM
   while [[ "$stop" == 0 ]]; do
     report_blocked || true
+    [[ "$stop" == 0 ]] || break # a stopping follower claims nothing more
     print_inbox
     [[ "$stop" == 0 ]] || break
     sleep "$interval" &

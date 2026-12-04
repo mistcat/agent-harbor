@@ -1799,3 +1799,17 @@ def test_follow_skips_a_hung_status_check_and_still_stops_promptly(world, status
     assert f.proc.stderr.read() == ""
     assert not blocked_dedupe(world, "a1").exists()
     assert sorted(inbox_files(world)) == ["x-100", "y-200"]
+
+
+def test_follow_stopped_during_a_hung_status_check_claims_nothing(world, status, followers):
+    """A report that lands while the status check hangs is left unread when SIGTERM ends the follower."""
+    new(world, "a1")
+    flags, env = rex_wrapper(world)
+    f = started_follower(world, followers, env)
+    (flags / "slow").touch()
+    time.sleep(1)  # the next pass is inside a hung __ships call
+    (world.inbox / "z-300").write_text("arrived while hung\n")
+    assert f.stop() == 0
+    assert f.quiet(0.3)
+    assert (world.inbox / "z-300").exists()
+    assert not (world.inbox / "read" / "z-300").exists()
