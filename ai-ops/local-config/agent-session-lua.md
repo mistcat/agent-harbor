@@ -57,3 +57,11 @@ Some outcome tests induce their condition through today's mechanics; the rewrite
   rewrite must preserve the copied file's mode and append in place, as the bash does today.
 - test_new_layout_and_tests_tab and test_controller_layout_and_shell_tab set `$SHELL` to a recording fake: the
   Tests/Shell tabs must exec the caller's `$SHELL` explicitly (bin/agent-session:287, :546), not Rex's default shell.
+
+Line references in "Trigger assumptions" point at the removed bash `bin/agent-session` (see git history before 7676243).
+
+## Manual cases
+
+- A failed `rex split` can't be induced against a real Rex server, so "a panel problem never fails or rolls
+  back `new`" is covered only by the missing-agent-panel tests.
+- The app switch (`show_in_app`) needs a connected Rex app; it is unit-tested with a stubbed exec only.
