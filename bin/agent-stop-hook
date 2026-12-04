@@ -21,19 +21,27 @@ name="${AGENT_SESSION_NAME:-}" inbox="${AGENT_SESSION_INBOX:-}"
 # The first line of a file, or nothing.
 first_line() { local line=""; [[ -f "$1" ]] && IFS= read -r line <"$1"; printf '%s' "$line"; }
 # Identity from the project dir, as `new` saved it (never from config: `new` resolved the inbox).
+# The dir must be a linked worktree <parent>/<repo>-worktrees/<name> of the repo <parent>/<repo>,
+# with a valid agent name (new's rule, 41 chars at most), a saved Rex ID and an absolute saved inbox.
 from_worktree() {
-  local dir="${CLAUDE_PROJECT_DIR%/}" gitdir id
+  local dir="${CLAUDE_PROJECT_DIR%/}" base parent main common gitdir id
   [[ -n "$dir" && -f "$dir/.git" ]] || return 1            # a linked worktree, not the main checkout
-  [[ "$(basename "$(dirname "$dir")")" == *-worktrees ]] || return 1
-  [[ "$(basename "$dir")" =~ ^[a-z0-9][a-z0-9-]*$ ]] || return 1
+  base="$(basename "$dir")" parent="$(dirname "$dir")"
+  [[ "$base" =~ ^[a-z0-9][a-z0-9-]*$ && ${#base} -le 41 ]] || return 1
+  [[ "$(basename "$parent")" == ?*-worktrees ]] || return 1
+  main="$(dirname "$parent")/$(basename "$parent" -worktrees)"
+  main="$(CDPATH= cd "$main" 2>/dev/null && pwd -P)" || return 1
+  common="$(git -C "$dir" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 1
+  common="$(CDPATH= cd "$common" 2>/dev/null && pwd -P)" || return 1
+  [[ "$common" == "$main/.git" ]] || return 1               # really a worktree of that repo
   gitdir="$(git -C "$dir" rev-parse --absolute-git-dir 2>/dev/null)" || return 1
   id="$( { grep -E '^AGENT_SESSION_REX_ID=' "$dir/.env" 2>/dev/null || true; } | tail -n 1)"
   id="${id#AGENT_SESSION_REX_ID=}" id="${id//[$'\r'\"\' ]/}"
   [[ -n "$id" ]] || id="$(first_line "$gitdir/agent-session-rex-id")"
   [[ -n "$id" ]] || return 1
   inbox="$(first_line "$gitdir/agent-session-inbox")"
-  [[ -n "$inbox" ]] || return 1
-  name="$(basename "$dir")"
+  [[ "$inbox" == /* ]] || return 1
+  name="$base"
 }
 if [[ -z "$name" || -z "$inbox" ]]; then
   from_worktree 2>/dev/null || exit 0

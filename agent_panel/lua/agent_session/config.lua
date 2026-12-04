@@ -104,6 +104,8 @@ function M.load(root)
   local state_home = util.getenv("XDG_STATE_HOME") or ((util.args.env.HOME or "") .. "/.local/state")
   cfg.state = state_home .. "/agent-session/" .. (cfg.prefix:gsub("%-$", ""))
   cfg.inbox = util.getenv("AGENT_SESSION_INBOX") or (cfg.state .. "/inbox")
+  -- Absolute, so the path `new` saves for a restored agent's hook (which runs elsewhere) means the same dir.
+  if cfg.inbox:sub(1, 1) ~= "/" then cfg.inbox = (util.args.cwd or ".") .. "/" .. cfg.inbox end
   cfg.controller_id_file = cfg.state .. "/controller-rex-id"
   cfg.worktrees = util.dirname(root) .. "/" .. util.basename(root) .. "-worktrees"
   cfg.base = base_branch(root)

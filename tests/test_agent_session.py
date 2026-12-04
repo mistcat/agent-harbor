@@ -58,10 +58,10 @@ def test_inbox_env_override_and_reading(world):
     assert "override" in world.session("inbox").stdout
 
 
-def hook(env, stdin, **extra):
+def hook(env, stdin, _cwd=None, **extra):
     e = {k: v for k, v in env.items() if not k.startswith("AGENT_SESSION_")}
     e.update(extra)
-    return run([str(HOOK)], None, e, input=stdin)
+    return run([str(HOOK)], _cwd, e, input=stdin)
 
 
 def test_hook_writes_report_only_when_both_vars_set(world, tmp_path):
@@ -201,27 +201,30 @@ def git_in(cwd, *args):
     return r.stdout.strip()
 
 
-def managed_worktree(tmp_path, rex_id="git-dir", inbox=True, parent="proj-worktrees"):
-    """A repo `proj` and a linked worktree <parent>/a1, holding what `new` saves: the Rex ID (in the
-    worktree's .env, its git dir, or nowhere) and the inbox path (in its git dir). Returns (wt, inbox)."""
+def managed_worktree(tmp_path, rex_id="git-dir", inbox=True, parent="proj-worktrees", name="a1"):
+    """A repo `proj` and a linked worktree <parent>/<name>, holding what `new` saves: the Rex ID (in the
+    worktree's .env, plain or quoted with CRLF, in its git dir, or nowhere) and the inbox path (in its git dir;
+    True for an absolute one, or the text to save). Returns (wt, inbox)."""
     repo = tmp_path / "proj"
     repo.mkdir()
     git_in(repo, "init", "-q", "-b", "trunk")
     git_in(repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "init")
-    wt = tmp_path / parent / "a1"
-    git_in(repo, "worktree", "add", "-q", "-b", "agent/a1", str(wt))
+    wt = tmp_path / parent / name
+    git_in(repo, "worktree", "add", "-q", "-b", "agent/x", str(wt))
     gitdir = Path(git_in(wt, "rev-parse", "--absolute-git-dir"))
     box = tmp_path / "saved box"
     if rex_id == "env":
         (wt / ".env").write_text("SECRET=1\nAGENT_SESSION_REX_ID=session:abc\n")
+    elif rex_id == "env-quoted-crlf":
+        (wt / ".env").write_bytes(b'SECRET=1\r\nAGENT_SESSION_REX_ID="session:abc"\r\n')
     elif rex_id == "git-dir":
         (gitdir / "agent-session-rex-id").write_text("session:abc\n")
     if inbox:
-        (gitdir / "agent-session-inbox").write_text(f"{box}\n")
+        (gitdir / "agent-session-inbox").write_text(f"{box if inbox is True else inbox}\n")
     return wt, box
 
 
-@pytest.mark.parametrize("rex_id", ["env", "git-dir"])
+@pytest.mark.parametrize("rex_id", ["env", "env-quoted-crlf", "git-dir"])
 def test_hook_reports_without_env_in_a_new_made_worktree(world, tmp_path, rex_id):
     wt, box = managed_worktree(tmp_path, rex_id=rex_id)
     r = hook(world.env, json.dumps({"last_assistant_message": "restored report"}), CLAUDE_PROJECT_DIR=str(wt))
@@ -231,22 +234,33 @@ def test_hook_reports_without_env_in_a_new_made_worktree(world, tmp_path, rex_id
     assert report.read_text().startswith("agent: a1\n") and "restored report" in report.read_text()
 
 
-@pytest.mark.parametrize("case", ["no-rex-id", "no-inbox", "main-checkout", "not-under-worktrees"])
+@pytest.mark.parametrize("case", ["no-rex-id", "no-inbox", "relative-inbox", "main-checkout", "not-under-worktrees",
+                                  "invalid-name", "name-too-long", "fake-worktree"])
 def test_hook_ignores_unmanaged_worktree(world, tmp_path, case):
-    """Path identity needs everything `new` leaves: a linked worktree at <repo>-worktrees/<name> with a saved
-    Rex ID and a saved inbox. The main checkout's git dir holds the controller's Rex ID: never an agent."""
-    wt, box = managed_worktree(tmp_path, rex_id=None if case == "no-rex-id" else "git-dir",
-                               inbox=case != "no-inbox",
-                               parent="elsewhere" if case == "not-under-worktrees" else "proj-worktrees")
+    """Path identity needs everything `new` leaves: a linked worktree of <repo> at <repo>-worktrees/<name> (a
+    valid agent name) with a saved Rex ID and an absolute saved inbox. The main checkout's git dir holds the
+    controller's Rex ID: never an agent."""
+    wt, box = managed_worktree(
+        tmp_path, rex_id=None if case == "no-rex-id" else "git-dir",
+        inbox={"no-inbox": False, "relative-inbox": "relbox"}.get(case, True),
+        parent="elsewhere" if case == "not-under-worktrees" else "proj-worktrees",
+        name={"invalid-name": "Bad_Name", "name-too-long": "a" * 42}.get(case, "a1"))
     project = wt
     if case == "main-checkout":
         project = tmp_path / "proj"
         gitdir = Path(git_in(project, "rev-parse", "--absolute-git-dir"))
         (gitdir / "agent-session-rex-id").write_text("session:ctl\n")
         (gitdir / "agent-session-inbox").write_text(f"{box}\n")
-    r = hook(world.env, json.dumps({"last_assistant_message": "x"}), CLAUDE_PROJECT_DIR=str(project))
+    if case == "fake-worktree":
+        # foo-worktrees/a1 whose .git points at proj's worktree: not a worktree of foo.
+        (tmp_path / "foo").mkdir()
+        git_in(tmp_path / "foo", "init", "-q")
+        project = tmp_path / "foo-worktrees" / "a1"
+        project.mkdir(parents=True)
+        (project / ".git").write_text((wt / ".git").read_text())
+    r = hook(world.env, json.dumps({"last_assistant_message": "x"}), _cwd=tmp_path, CLAUDE_PROJECT_DIR=str(project))
     assert r.returncode == 0
-    assert not box.exists()
+    assert not box.exists() and not (tmp_path / "relbox").exists()
 
 
 def test_hook_env_wins_over_saved_identity(world, tmp_path):
