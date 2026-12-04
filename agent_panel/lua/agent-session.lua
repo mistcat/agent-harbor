@@ -65,6 +65,11 @@ function COMMANDS.inbox(args, root)
   return 0
 end
 
+-- Hidden (not in usage): phase 3's read-only snapshot, see agent_session/ships.lua.
+COMMANDS.__ships = function(args, root)
+  return load("agent_session.ships").ships(args, config.load(root), usage)
+end
+
 util.main(function(args)
   local cmd = COMMANDS[args.argv[1] or ""]
   if not cmd then usage() end

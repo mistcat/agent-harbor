@@ -289,6 +289,46 @@ function M.basename(path)
   return p:match("([^/]*)$")
 end
 
+-- JSON text for value, written here rather than with rex.json.encode, which leaves out nil fields
+-- (consumers need an explicit null) and gives keys in no fixed order. nil is null; a table made by
+-- util.json_object is an object with its keys in the order given; any other table is an array.
+local Object = {}
+
+-- An ordered JSON object from a list of { key, value } pairs (a nil value is null).
+function M.json_object(pairs_list)
+  return setmetatable(pairs_list, Object)
+end
+
+local function json_string(s)
+  return '"' .. s:gsub('[%c"\\]', function(c)
+    if c == '"' then return '\\"' end
+    if c == "\\" then return "\\\\" end
+    if c == "\n" then return "\\n" end
+    if c == "\r" then return "\\r" end
+    if c == "\t" then return "\\t" end
+    return string.format("\\u%04x", c:byte())
+  end) .. '"'
+end
+
+function M.json(value)
+  local t = type(value)
+  if value == nil then return "null" end
+  if t == "boolean" then return tostring(value) end
+  if t == "number" then
+    if value == math.floor(value) and value > -2^53 and value < 2^53 then return string.format("%d", value) end
+    return string.format("%.17g", value)
+  end
+  if t == "string" then return json_string(value) end
+  if t ~= "table" then error("can't encode a " .. t .. " as JSON") end
+  local parts = {}
+  if getmetatable(value) == Object then
+    for _, kv in ipairs(value) do parts[#parts + 1] = json_string(kv[1]) .. ":" .. M.json(kv[2]) end
+    return "{" .. table.concat(parts, ",") .. "}"
+  end
+  for i = 1, #value do parts[i] = M.json(value[i]) end
+  return "[" .. table.concat(parts, ",") .. "]"
+end
+
 -- The directory holding agent-session.lua (this file is in its agent_session/ subdirectory).
 function M.lua_dir()
   local src = debug.getinfo(1, "S").source

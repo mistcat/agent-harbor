@@ -224,4 +224,19 @@ function TestUtil:test_journal_appends_one_line_per_entry()
   H.rmtree(dir)
 end
 
+TestJson = {}
+
+function TestJson:test_scalars_and_null()
+  lu.assertEquals(util.json(nil), "null")
+  lu.assertEquals(util.json(true), "true")
+  lu.assertEquals(util.json(42), "42")
+  lu.assertEquals(util.json(1.5), "1.5")
+  lu.assertEquals(util.json('a "b" \\ c\n\t\r\1é'), '"a \\"b\\" \\\\ c\\n\\t\\r\\u0001é"')
+end
+
+function TestJson:test_ordered_objects_keep_nulls()
+  local obj = util.json_object({ { "z", 1 }, { "a", nil }, { "list", { "x", util.json_object({}) } }, { "empty", {} } })
+  lu.assertEquals(util.json(obj), '{"z":1,"a":null,"list":["x",{}],"empty":[]}')
+end
+
 os.exit(lu.LuaUnit.run())

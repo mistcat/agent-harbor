@@ -74,6 +74,10 @@ function M.controller(args, cfg)
   util.must({ "mkdir", "-p", util.dirname(cfg.controller_id_file) })
   local ok, err = util.write_atomic(cfg.controller_id_file, sid .. "\n")
   if not ok then util.die(tostring(err)) end
+  -- Also by path, in the main checkout's git dir, so a reader that knows only the checkout (the
+  -- panel) finds the controller the way it finds an agent. Never .env: worktrees copy it.
+  local gok, gerr = rexids.save_in_git_dir(cfg.root, sid)
+  if not gok then util.die(gerr or ("can't find the git dir of " .. cfg.root)) end
   local w, werr = rex.call("session.new_window", {
     session_id = sid, window_label = "Shell", focus = false,
     layout = { block = { flavor = panel.FLAVOR, options = { command = { shell }, cwd = cfg.root,

@@ -10,7 +10,7 @@ local MAX_BYTES = 983040
 
 -- The worktree names under cfg.worktrees, as `"$WORKTREES"/*/` lists them: directories (or links
 -- to them), no dotfiles, sorted.
-local function worktree_names(cfg)
+function M.worktree_names(cfg)
   local r = util.run({ "ls", "-1", cfg.worktrees }, { stderr = false })
   local names = {}
   if not r.ok then return names end
@@ -24,7 +24,7 @@ local function worktree_names(cfg)
 end
 
 function M.ls(args, cfg)
-  for _, name in ipairs(worktree_names(cfg)) do
+  for _, name in ipairs(M.worktree_names(cfg)) do
     local wt = cfg.worktrees .. "/" .. name
     local branch = util.strip_newlines(util.sh({ "git", "-C", wt, "branch", "--show-current" }).stdout)
     local state = rexids.agent_sid(cfg, name) and "open" or "closed"

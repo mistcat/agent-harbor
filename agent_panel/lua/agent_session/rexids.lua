@@ -99,13 +99,20 @@ function M.save(worktree, id)
     if not ok or not cok then util.die(tostring(werr or cerr)) end
     return
   end
-  local f = id_file(worktree)
-  if f then
-    local ok, err = util.write_atomic(f, id .. "\n")
-    if not ok then util.die(tostring(err)) end
-  else
-    util.warn("warning: couldn't save the Rex session ID; it will be found by its label")
-  end
+  local ok, err = M.save_in_git_dir(worktree, id)
+  if ok then return end
+  if err then util.die(err) end
+  util.warn("warning: couldn't save the Rex session ID; it will be found by its label")
+end
+
+-- Write the ID to the checkout's own git dir (agent-session-rex-id, as M.saved reads it). Returns
+-- true; or nil and nil when there is no git dir to find; or nil and the write error.
+function M.save_in_git_dir(checkout, id)
+  local f = id_file(checkout)
+  if not f then return nil, nil end
+  local ok, err = util.write_atomic(f, id .. "\n")
+  if not ok then return nil, tostring(err) end
+  return true
 end
 
 -- The agent's open Rex session, by saved ID (else by label), or nil.
