@@ -274,3 +274,93 @@ are closed; a config or session-listing error is one `agent-session:` line on st
 - For the bash follower calling it each interval: discard its stderr (a group SIGTERM makes `rex do` print
   `Error: interrupted`, see section 3), and write the report (tmp + rename) **before** the dedupe marker, so an
   interrupt costs a duplicate report, not a lost one.
+
+## Restore reproduction (Task 11, 2026-12-03, Rex 0.1.0-preview.25)
+
+What an agent made by `new` keeps across a Rex **server restart** (`--restore=true`, persistent state dir), on
+a private server only. A fake `claude` stood in for Claude Code; no real Claude ran.
+
+### How it was run
+
+A Python harness (`.venv/bin/python repro.py`, run from the worktree root so it can import `tests.*`):
+
+- `root = mkdtemp(prefix="rx.", dir="/tmp")`; server
+  `rex server run --listen <root>/s --state-dir <root>/state --restore=true --config <root>/init.lua`, every client
+  `rex -S <root>/s --autostart=false …`; a `rex` shim first on PATH for `agent-session`.
+- `init.lua` adds a trust rule for the fake (the built-in `claude` rule was **not** used, see below):
+  `rex.set("resume.trust.fakeclaude", { command = { "<root>/fk/claude", "--resume", rex.match.uuid } })`
+- The fake `claude` (Python, on PATH as `claude`) appends `{argv, pid, cwd, has_token, env (AGENT_*, CLAUDE_*,
+  REX_*, HOME, SHELL, PATH, TERM*)}` to a log, then, when `OSC7577_TOKEN` is set, reports itself the way Rex's
+  Claude hook reports for Claude:
+  ```python
+  body = "pid=%d:time=%d:argv=%s:cwd=%s" % (os.getpid(), int(time.time()),
+         ",".join(b64(a) for a in [SELF, "--resume", UUID]), b64(os.getcwd()))
+  mac = hashlib.sha256((body + ":" + tok).encode()).hexdigest()
+  sys.stdout.write("\x1b]7577;" + body + ":mac=" + mac + "\x1b\\")
+  ```
+  then sleeps.
+- A temp repo like the outcome tests' world; `agent-session new r1 --prompt "do the thing"` with
+  `CLAUDE_CONFIG_DIR=<home>/.claude-agent-profile`, `PANEL=0`. So the pane ran, exactly as `new` launches Claude:
+  `/usr/bin/env CLAUDE_CONFIG_DIR=… AGENT_SESSION_NAME=r1 AGENT_SESSION_INBOX=… <fake> "<preamble+prompt>"`.
+- Before and after: `rex ls --json`, `rex do -s <sid> -e 'return rex.session.view{}'`, per Agent block
+  `rex.block.call("com.superlogical.terminal", "program_resume_records", {session_id=…, block_id=…})`, the fake's
+  log, the server log, `agent-session ls` and `__ships --json`. Restart = `rex server stop`, then the same
+  `server run` again. Teardown: `rex kill` each session, `server stop`, `pkill -f <fake>`, `rm -rf <root>`.
+
+### Results
+
+- **IDs and labels survive the restart unchanged:** session id, both window ids, both block ids, session label
+  `proj-r1`, window labels `Agent`/`Tests`, block label `Claude`. `agent-session ls` showed `r1 … rex open` and
+  `__ships` found the same session and `claude_block` after the restart. (server2's log said
+  `restored saved sessions … clean_shutdown=false` after a `rex server stop`; this covers that restart path.)
+  **So spec decision 7 keeps today's rule**: `agent_sid` trusts the saved ID and does not fall back to the label
+  when the saved session is gone; no label fallback was added.
+- **A program launched through `/usr/bin/env K=V prog` is resumable:** `env` execs, so the reporter is the pane's
+  first process. Before the restart the record was `{"chosen":true,"trusted":true,"rule":"fakeclaude",
+  "command":["<fake>","--resume","<uuid>"],"cwd":"<worktree>","owner":{"name":"Python",…}}`; the log then said
+  `terminal: not replaying creation options on restore dropped=[command]` and
+  `terminal: resuming saved program program=claude rule=fakeclaude`.
+- **Resumed argv:** `<fake> --resume <uuid>` only: the prompt and everything else from the first launch is gone,
+  so a restored agent is not re-prompted. cwd was the worktree (from the report's `cwd`).
+- **Resumed environment: none of the launch env.** `AGENT_SESSION_NAME` and `AGENT_SESSION_INBOX` were absent.
+  The resumed program ran under a **login shell of the account** (screen began `Last login: …`): `HOME` was the
+  real home (not the server's `HOME`), `PATH` the user's real one (mise, ~/.local/bin, Homebrew), and
+  `CLAUDE_CONFIG_DIR` was whatever the real `~/.zshrc` exports (here `~/.claude-personal`), not the
+  `.claude-agent-profile` the agent was launched with. The stand-in `.zshrc`/`.profile` written into the server's
+  temp `HOME` were not read. In short: **the launch value of `CLAUDE_CONFIG_DIR` is lost; a resumed Claude gets the
+  login shell's.** (This run did execute the user's real `~/.zshrc` once, in a private-server pane.)
+- `OSC7577_TOKEN` was present again after the restart (a fresh one), and the resumed fake's own report was
+  accepted (`program resume record set … pid=<new pid>`).
+
+### Not verified (needs one manual check with a real Claude)
+
+The built-in `claude` rule was never exercised: the fake's rule names an absolute path and has no `flags`, so Rex
+never read the launch command line. Whether Rex trusts the report its hook (`rex __internal session-start --agent
+claude`) makes for a Claude started as `/usr/bin/env CLAUDE_CONFIG_DIR=… AGENT_SESSION_NAME=… AGENT_SESSION_INBOX=…
+/abs/claude "<prompt>"` is still open. Not tested with the built-in rule on purpose: a resumed pane gets the user's
+real PATH, so a restore would start a real Claude.
+
+One-time manual check, in the real Rex app: start an agent with `agent-session new <name> --prompt …`, wait for
+Claude's first prompt, then in that agent's Tests tab (or any shell; `-b` takes the Claude block's id from
+`agent-session __ships --json`):
+
+```
+rex block call -b <claude block id> program_resume_records
+```
+
+Expect one record with `"trusted":true`, `"rule":"claude"`, `"command":["claude","--resume","<uuid>"]`. An
+`untrusted_reason` (`wrapped`, `launch_unreadable`, `flag_not_listed`, …) means agents are never resumed and the
+pane comes back as a shell in the worktree. If trusted, restart the Rex server once and check the agent's Claude
+came back in the same conversation and that its next turn end lands in the inbox.
+
+### Why no launcher wrapper carries the config dir (spec decision 3)
+
+- The built-in `claude` rule (`rex config check --json`, `resume_rules[claude]`) rebuilds the command as
+  `claude --resume <uuid>` plus the kept flags; its kept flags include `--settings <1 value>`, `--add-dir`,
+  `--model`, `--name`, but nothing that sets the config directory.
+- `resume-rules.md`: a rule's program name matches only that name, the reporting process must be the program
+  the command starts, and a program running under a non-shell parent is `wrapped` (not resumed). A wrapper
+  under another name would need its own trust rule in the user's `init.lua` and would have to report the
+  Claude session id itself. That is user config this project must not write, and fragile.
+- So the launch profile is a documented limit (README, agent-session-lua.md). Name and inbox don't need the env:
+  the Stop hook derives them from the worktree (spec decision 4).
