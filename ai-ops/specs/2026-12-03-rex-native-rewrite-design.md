@@ -2,6 +2,8 @@
 
 Date: 2026-12-03. Status: approved in conversation (shape and order); written up for review.
 
+**As built (2026-12-04):** some decisions below changed during the build. `inbox` stays bash (`bin/agent-session-inbox`, Task 5 spike); the inbox path is saved in `<git-dir>/agent-session-inbox`, not `.env`; phase-3 consumers read ship identity and Rex status from `agent-session __ships --json`; the Claude block is labelled `Claude`; a blocked episode dedupes on (kind, msg). The record of what shipped and every deviation from the old bash is `ai-ops/local-config/agent-session-lua.md`, with verified Rex behaviour in `ai-ops/local-config/rex-lua-notes.md`.
+
 ## Intent
 
 agent-harbor drives Rex from the outside: bash scripts chain `rex` CLI calls and `jq`, the panel guesses
