@@ -136,4 +136,8 @@ Line references in "Trigger assumptions" point at the removed bash `bin/agent-se
 
 - A failed `rex split` can't be induced against a real Rex server, so "a panel problem never fails or rolls
   back `new`" is covered only by the missing-agent-panel tests.
+- `panel`'s own failures (attach or view of the session failing, the split failing) can't be induced on the private
+  server either; tests/lua/test_panel_cmd.lua checks with a stubbed Rex that each says its real error
+  (`can't read Rex session '<label>': …`, `rex split failed: …`) and that "no Agent tab" is kept for a session
+  that really has none.
 - The app switch (`show_in_app`) needs a connected Rex app; it is unit-tested with a stubbed exec only.

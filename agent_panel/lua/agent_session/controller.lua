@@ -111,9 +111,12 @@ function M.panel(args, cfg)
   local sid
   if name ~= "" then sid = rexids.agent_sid(cfg, name) else sid = rexids.controller_sid(cfg) end
   if not sid then util.die("no Rex session named '" .. label .. "' is open") end
-  local block = rexids.agent_block(sid)
+  -- A failed attach or read says so; "no Agent tab" only when the session really has none.
+  local block, err = rexids.agent_block(sid)
+  if err then util.die("can't read Rex session '" .. label .. "': " .. err) end
   if not block then util.die("no Agent tab in Rex session '" .. label .. "'") end
-  if not panel.split(sid, block, panel_bin, dir) then util.die("rex split failed") end
+  local ok, serr = panel.split(sid, block, panel_bin, dir)
+  if not ok then util.die("rex split failed: " .. tostring(serr)) end
   io.stdout:write("Panel opened beside the Agent tab of '", label, "'.\n")
   return 0
 end
