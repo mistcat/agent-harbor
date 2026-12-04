@@ -4,6 +4,23 @@ Tooling for watching and running Claude Code agents in [Rex](https://www.superlo
 panes. Rex is a terminal app by [Superlogical](https://www.superlogical.com/), currently in public testing
 ([announcement](https://www.superlogical.com/updates/public-testing-beginning)).
 
+## What it does
+
+- **`agent-panel`** follows a Claude Code session and its subagents (and, beside a controller, the whole fleet
+  of worktree agents): a tree with model, effort and token burn, and a harbor where each agent is a boat.
+- **`agent-session`** runs parallel agents, one git worktree and Rex session each, coordinated by a controller
+  session that hears from them through an inbox.
+- **`rexclaude`** starts Claude in Rex with the panel beside it.
+
+Since v0.5 it is built on Rex itself. `agent-session` runs as Lua through `rex do`. Claude Code reports its own
+status to Rex, so the tools know when an agent is blocked on a question or a permission prompt:
+- the inbox gets a report;
+- the panel flags the boat;
+- the controller's panel fires a deep cannon.
+
+Agents restored by Rex keep reporting, and an opt-in Rex palette action jumps to a blocked agent
+(`examples/rex/`).
+
 ## Simple agent table with token burn, effort, etc.
 The boring view...
 ![Key info about your agent situation at a glance](media/agent-harbor-agent-table.png)

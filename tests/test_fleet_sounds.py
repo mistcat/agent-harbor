@@ -69,7 +69,7 @@ def test_controller_panel_deep_cannon_when_another_ship_blocks():
     assert got == [set(), {"blocked"}, set()]  # once per episode
 
 
-def test_a_new_blocked_episode_rings_again_but_a_recovered_read_does_not():
+def test_a_new_blocked_episode_rings_again_but_the_same_updated_at_does_not():
     fc = FleetCalls()
     got = calls(fc, fleet_snap(a=("running", False)), fleet_snap(a=("blocked", False, "t1")),
                 fleet_snap(a=("blocked", False, "t1")),  # the same updated_at read again: the same episode

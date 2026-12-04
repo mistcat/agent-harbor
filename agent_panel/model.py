@@ -25,7 +25,7 @@ class Agent:
     turn_ended: bool = False  # a ship's root: its session's last turn is over (the flagship's is on the Snapshot)
     blocked_kind: str | None = None  # with status "blocked": Rex's kind (permission, question, auth), if it gave one
     blocked_msg: str | None = None
-    blocked_at: str | None = None  # the blocked record's updated_at (Rex re-dates a re-sent status; see FleetCalls)
+    blocked_at: str | None = None  # the blocked record's updated_at: FleetCalls' episode id
 
     @property
     def flagship(self) -> bool:

@@ -250,9 +250,8 @@ def test_a_failed_read_mid_episode_neither_drops_the_flag_nor_rings_again(tmp_pa
         flotilla(cfg, p, sid)
     wts = {"alpha": alpha, "beta": beta}
     first = ships_json(root, wts, {"alpha": blocked(at="2026-12-03T10:00:00Z")})
-    resent = ships_json(root, wts, {"alpha": blocked(at="2026-12-03T10:00:00Z")})  # the same record, read again
     clock = [100.0]
-    rex = RexStatus(runner=SeqRunner(None, first, None, resent), exe=EXE, background=False, clock=lambda: clock[0])
+    rex = RexStatus(runner=SeqRunner(None, first, None, first), exe=EXE, background=False, clock=lambda: clock[0])
     fleet = Fleet(root, cfg, rex=rex)
     calls = FleetCalls()
     calls.update(fleet.poll())  # Rex not readable yet: the baseline

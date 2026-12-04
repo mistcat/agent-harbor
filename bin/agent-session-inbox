@@ -16,9 +16,8 @@
 # <state>/blocked/<name>. One report per time Claude reports it's blocked: a record whose updated_at
 # differs from the stored one is a new episode (even with the same question); an episode's marker is
 # removed when a pass sees that agent not blocked (or gone). A stale <name>.key (an earlier scheme) is
-# deleted when seen. Report
-# first, record second: an interrupt can only repeat a report, never lose one. The report prints in the
-# same pass. A failed call (Rex down, say) or one slower than 10 seconds or 3 intervals skips the check
+# deleted when seen. Report first, record second: an interrupt can only repeat a report, never lose
+# one. The report prints in the same pass. A failed call (Rex down, say) or one slower than 10 seconds or 3 intervals skips the check
 # for that pass, silently. Plain `inbox`, --wait, --peek and --count don't poll Rex: they only read the
 # inbox, and see these reports as files like any other. (Every form still needs Rex once, before this
 # script starts: bin/agent-session checks the server and resolves the config and inbox path in Lua.)
@@ -169,7 +168,6 @@ report_blocked() { # one pass: an inbox report for each agent newly blocked in R
     [[ "$name" =~ ^[a-z0-9][a-z0-9-]*$ && ${#name} -le 41 && -n "$updated" ]] || continue
     dedupe="$state/blocked/$name"
     seen=""
-    rm -f "$dedupe.key" 2>/dev/null || true # stale file of an earlier scheme
     if [[ -f "$dedupe" ]]; then IFS= read -r seen <"$dedupe" || true; fi
     [[ "$seen" != "$updated" ]] || continue # the same episode: Claude hasn't reported blocked again
     mkdir -p "$INBOX" "$state/blocked" 2>/dev/null || continue
