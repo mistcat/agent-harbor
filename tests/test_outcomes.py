@@ -1687,27 +1687,34 @@ def test_new_blocked_episode_reported_again(world, status, followers):
     f.stop()
 
 
-def test_reemitted_blocked_status_is_one_episode(world, status, followers):
-    """Rex moves updated_at when Claude re-sends an identical blocked status (a redraw, say): that is still
-    one episode, reported once. A non-blocked state in between ends it, so the same question again is new."""
+def test_same_updated_at_is_one_episode_and_a_new_one_with_same_question_is_reported(world, status, followers):
+    """An episode is Rex's updated_at: the same value re-read (and a restarted follower) reports nothing; Claude
+    reporting blocked again with the SAME kind and msg (updated_at moved) is a new report. A stale .key is removed."""
     new(world, "a1")
     status.set("a1", "blocked", "question", "Same?")
     first = status.wait("a1", "blocked")
+    stale = blocked_dedupe(world, "a1").with_name("a1.key")
+    stale.parent.mkdir(parents=True, exist_ok=True)
+    stale.write_text('["question", "Same?"]\n')
     f = follower(world)
     followers.append(f)
     assert read_report(f)["body"] == "blocked (question): Same?"
-    status.set("a1", "blocked", "question", "Same?")
-    status.wait("a1", "blocked", after=first["updated_at"])  # updated_at really moved
-    assert f.quiet(1.5)
+    assert f.quiet(1.5)  # the same updated_at read again: no second report
     assert len(inbox_files(world)) == 1
-    status.set("a1", "working")
-    status.wait("a1", "working")
-    f.eventually(lambda: not blocked_dedupe(world, "a1").exists(), timeout=10)  # the follower saw it
-    status.set("a1", "blocked", "question", "Same?")
-    assert read_report(f)["body"] == "blocked (question): Same?"
-    assert len(inbox_files(world)) == 2
+    assert not stale.exists()
     assert f.stop() == 0
-    assert f.proc.stderr.read() == ""
+    g = follower(world)
+    followers.append(g)
+    assert g.quiet(1.5)  # a restarted follower doesn't repeat it
+    assert len(inbox_files(world)) == 1
+    status.set("a1", "blocked", "question", "Same?")
+    second = status.wait("a1", "blocked", after=first["updated_at"])  # updated_at really moved
+    assert read_report(g)["body"] == "blocked (question): Same?"
+    assert blocked_dedupe(world, "a1").read_text() == second["updated_at"] + "\n"
+    assert len(inbox_files(world)) == 2
+    assert not stale.exists()
+    assert g.stop() == 0
+    assert g.proc.stderr.read() == ""
 
 
 def test_blocked_reported_again_after_done_and_new(world, status, followers):

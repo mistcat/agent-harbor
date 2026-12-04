@@ -98,18 +98,18 @@ Reproduction and commands: rex-lua-notes.md, "Restore reproduction".
 - **Manual case:** whether Rex trusts the resume report of a real Claude launched as `/usr/bin/env K=V … claude
   "<prompt>"` (the built-in `claude` rule) is unverified; one-time check in rex-lua-notes.md.
 
-## Blocked episodes (final review I1)
+## Blocked episodes
 
-- **Dedupe key changed from `updated_at` to (kind, msg).** The final review showed that Rex moves a record's
-  `updated_at` whenever Claude re-sends an identical `blocked` status, so dedupe on `updated_at` reported one wait
-  many times and re-armed the deep cannon. Now an episode is its kind and msg; it ends when the follower (or the
-  controller's panel) sees that ship not blocked. The follower also ends it when the agent is closed or gone, so
-  `done` then `new` of the same name with the same question is reported.
-- **Storage:** the follower keeps `<state>/blocked/<name>` as before (the reported record's `updated_at`, one
-  line; the outcome tests pin it) and adds `<state>/blocked/<name>.key` (one line: `[kind, msg]` as JSON), which
-  is the key it compares. A pass that sees the agent not blocked removes both. A pass whose `__ships` call or
-  parse fails changes nothing. FleetCalls keeps the same key in memory; a re-read with the same `updated_at` is
-  still the same episode.
+- **Rule: one report per time Claude reports it's blocked, i.e. Rex's `updated_at`.** The follower keeps
+  `<state>/blocked/<name>` (the reported record's `updated_at`, one line); a different `updated_at` is a new
+  episode, the same one is not. The marker is removed when a pass sees the agent not blocked (or closed or gone).
+  A failed `__ships` call or parse changes nothing. FleetCalls keeps the same `updated_at` in memory per ship; a
+  non-blocked snapshot ends the episode. A stale `<name>.key` from an earlier scheme is deleted when seen.
+- **The (kind, msg) rule was tried and reverted.** The final review (I1) feared Rex moves `updated_at` whenever
+  Claude re-sends an identical `blocked` status, so it keyed episodes on (kind, msg) plus a `.key` file. A live
+  check with a real Claude showed it never re-sends its blocked status while waiting: `updated_at` stayed fixed
+  for 60 s. Meanwhile (kind, msg) could miss a real alert when the same question is asked twice quickly. So the
+  rule went back to `updated_at`.
 - **A failed panel read no longer counts as "not blocked" (PR #16 review).** `RexStatus` used to return None on a
   failed or timed-out `__ships` call, so the ship fell back to its transcript status for that poll: its blocked
   flag flickered off, and FleetCalls took the gap as the episode's end, so the next good read (Rex re-dates the
@@ -117,8 +117,6 @@ Reproduction and commands: rex-lua-notes.md, "Restore reproduction".
   before the first good read or once the last good one is older than `STALE_S` (60 s, six 10 s backoffs).
   `age(root)` says how old it is. The backoff after a failure is unchanged. Cost: for up to a minute after Rex
   really goes away, a ship that was blocked still shows blocked.
-- **Cost:** a real unblock and re-block with the identical question inside one poll interval (2 s) isn't
-  reported again.
 
 ## Trigger assumptions for the rewrite
 

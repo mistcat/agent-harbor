@@ -114,34 +114,28 @@ class FleetCalls:
     merged worktree went away: "Ahoy, matey"). Pure: feed it snapshots.
 
     A panel beside an agent (snap.controller False) gets nothing. A ship seen for the first time is a baseline,
-    so a panel opening on a fleet already blocked or idle stays quiet. A blocked episode is its Rex record's kind
-    and msg: Rex re-dates the record (updated_at) whenever Claude re-sends the same status, so that alone is no
-    new episode. An episode ends when a snapshot shows the ship not blocked; the same question after that is a new
-    one. The same updated_at read again is always the same episode. A failed Rex read doesn't end one either:
+    so a panel opening on a fleet already blocked or idle stays quiet. A blocked episode is one time Claude
+    reported it's blocked: its Rex record's updated_at. The same updated_at read again is the same episode, a
+    new updated_at (even with the same question) is a new one, and a snapshot showing the ship not blocked
+    ends it. A failed Rex read doesn't end one either:
     RexStatus keeps the last good read for up to STALE_S, so the ship stays blocked across it. "blocked" is asked for on every snapshot until
     `blocked_rang()` says the deep cannon sounded (its gap can hold it), or until no unannounced episode is still
     blocked."""
 
     def __init__(self):
         self._ended: dict[str, bool] = {}
-        self._episode: dict[str, tuple] = {}  # each ship's last blocked episode: (updated_at, kind, msg)
-        self._cleared: dict[str, bool] = {}  # seen not blocked since that episode
+        self._episode: dict[str, str | None] = {}  # each ship's last blocked episode: its updated_at
         self._unrung: set[str] = set()  # ships with a blocked episode the deep cannon hasn't announced yet
 
     def blocked_rang(self) -> None:
         self._unrung.clear()
 
     def _same_episode(self, key: str, a) -> bool:
-        prev = self._episode.get(key)
-        if prev is None:
-            return False
-        if a.blocked_at is not None and a.blocked_at == prev[0]:
-            return True
-        return not self._cleared.get(key, True) and (a.blocked_kind, a.blocked_msg) == prev[1:]
+        return key in self._episode and a.blocked_at == self._episode[key]
 
     def update(self, snap) -> set[str]:
         if not snap.controller:
-            self._ended, self._episode, self._cleared, self._unrung = {}, {}, {}, set()
+            self._ended, self._episode, self._unrung = {}, {}, set()
             return set()
         out = {"landed"} if snap.landed else set()
         # Every ship's root, the flagship's (the controller's, key "") too: its blocked episodes ring like any
@@ -155,11 +149,11 @@ class FleetCalls:
                     out.add("checkin")
             self._ended[key] = a.turn_ended
             if a.status == "blocked":
-                self._episode[key], self._cleared[key] = (a.blocked_at, a.blocked_kind, a.blocked_msg), False
+                self._episode[key] = a.blocked_at
             else:
-                self._cleared[key] = True
+                self._episode.pop(key, None)
                 self._unrung.discard(key)
-        for seen in (self._ended, self._episode, self._cleared):
+        for seen in (self._ended, self._episode):
             for k in [k for k in seen if k not in ships]:
                 del seen[k]
         self._unrung &= set(ships)

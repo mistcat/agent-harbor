@@ -95,7 +95,7 @@ ship of its own, with its own flotilla.
 - **Blocked ships:** when a ship's Claude waits on you in Rex (a permission prompt, a question, a login), its row ends in a red signal flag and the kind, `⚑ permission`, and its boat anchors flying `⚑permission` where an idle boat shows `zzz` (the captain calls it on the main ship). The panel reads this from Rex through `agent-session __ships --json` every 2 seconds on the controller's panel (every 10 on a panel beside an agent, which plays no fleet sounds), matching ships by path, and never starts a Rex server for it. Only Rex's `blocked` changes a status; running, idle and done stay as the transcripts say. It runs the `agent-session` beside it (on PATH, else in the panel's own install). Without Rex or `agent-session`, the panel shows the transcripts alone. Ships from `--also-repo` show transcript status only. To jump to a blocked agent from Rex's command palette, see the opt-in action in [examples/rex/README.md](examples/rex/README.md).
 - **The attention call:** when the main session ends a turn and is waiting on you, a deeper, longer cannon booms once. Only the main session ending a turn arms it, at most one call per turn. It waits until nothing else has run for 6 seconds (no subagent, no other worktree's session), so a controller that is about to carry on by itself stays quiet; a new turn cancels it. Calls are at least 30 seconds apart, and a call that comes sooner is delayed, not dropped. It never sounds on the first look at a session that is already idle. A turn that ends without `end_turn`, such as one you interrupt, doesn't call.
 - **Fleet sounds:** only a panel whose main session is the controller (in the repo's main checkout) plays them; a panel beside an agent keeps to its own session's cannon and attention call.
-  - **Blocked, the deep cannon:** any ship turns blocked in Rex, the controller included, once per episode (the same kind and text re-sent is the same episode, until the ship is seen not blocked). A ship blocked in Rex no longer holds the controller's own turn-end call (its open prompt used to read as running); it rings its own deep cannon instead.
+  - **Blocked, the deep cannon:** any ship turns blocked in Rex, the controller included, once each time Claude reports it's blocked (a new Rex `updated_at`). A ship blocked in Rex no longer holds the controller's own turn-end call (its open prompt used to read as running); it rings its own deep cannon instead.
   - **Checking in, the cannon:** another ship's session ends a turn (the same moment its Stop hook reports).
   - **Task complete, "Ahoy, matey":** an agent's worktree leaves `git worktree list` with its work merged into base (origin's default branch, else `master`), as `agent-session done` does after a merge. Tearing down unmerged work with `done --force` stays silent.
 
@@ -311,11 +311,10 @@ only checks the inbox, so it never eats a report meant for the controller.
 
 `--follow` also reports agents that are waiting on someone. Whenever an agent's Claude turns `blocked` in Rex
 (a question or a permission prompt), the follower writes a report into the inbox whose body is
-`blocked (<kind>): <the question or prompt text>`. It reports once per episode. An episode is the kind and
-text of the wait, so Claude sending the same blocked status again (Rex re-dates it each time) isn't a new
-one; it ends when the follower sees the agent not blocked. An agent that blocks, carries on and blocks again
-is reported again, even with the same question, but a restarted follower doesn't repeat an episode it already
-reported (it records each one in `<state>/blocked/<name>` and `<name>.key`). The controller's own Claude is
+`blocked (<kind>): <the question or prompt text>`. It reports once per time Claude reports it's
+blocked (Rex's `updated_at`): the same record read again isn't reported twice, a new one is, even with the same
+question, and a restarted follower doesn't repeat one it already reported (it records the `updated_at` in
+`<state>/blocked/<name>`, and removes it when it sees the agent not blocked). The controller's own Claude is
 never reported.
 These are ordinary report files, so plain `inbox`, `--peek` and `--count` see them too, though only a
 running `--follow` writes them. While Rex is down the follower skips this check and never starts Rex.

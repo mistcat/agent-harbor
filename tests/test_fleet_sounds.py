@@ -72,26 +72,25 @@ def test_controller_panel_deep_cannon_when_another_ship_blocks():
 def test_a_new_blocked_episode_rings_again_but_a_recovered_read_does_not():
     fc = FleetCalls()
     got = calls(fc, fleet_snap(a=("running", False)), fleet_snap(a=("blocked", False, "t1")),
-                fleet_snap(a=("running", False)),  # Rex unreadable for a poll: transcript status
-                fleet_snap(a=("blocked", False, "t1")),  # the same episode again
-                fleet_snap(a=("blocked", False, "t2", "Another?")))  # a new question
-    assert got == [set(), {"blocked"}, set(), set(), {"blocked"}]
+                fleet_snap(a=("blocked", False, "t1")),  # the same updated_at read again: the same episode
+                fleet_snap(a=("blocked", False, "t2", "Another?")))  # a new updated_at: a new report
+    assert got == [set(), {"blocked"}, set(), {"blocked"}]
 
 
-def test_a_re_sent_blocked_status_is_one_episode_until_the_ship_is_seen_unblocked():
-    """Rex re-dates a blocked record each time Claude re-sends it: the same kind and msg is the same episode."""
+def test_a_new_updated_at_with_the_same_question_is_a_new_episode():
+    """Claude reporting blocked again (Rex's updated_at moved) rings again, even with the same kind and msg."""
     fc = FleetCalls()
     got = calls(fc, fleet_snap(a=("running", False)), fleet_snap(a=("blocked", False, "t1", "Same?")),
-                fleet_snap(a=("blocked", False, "t2", "Same?")),  # re-sent: no second deep cannon
-                fleet_snap(a=("blocked", False, "t3", "Other?")),  # a different question with no unblock seen
+                fleet_snap(a=("blocked", False, "t1", "Same?")),
+                fleet_snap(a=("blocked", False, "t2", "Same?")),
                 fleet_snap(a=("running", False)),
-                fleet_snap(a=("blocked", False, "t4", "Other?")))  # unblocked in between: a new episode
+                fleet_snap(a=("blocked", False, "t2", "Same?")))  # unblocked in between: a new episode
     assert got == [set(), {"blocked"}, set(), {"blocked"}, set(), {"blocked"}]
 
 
-def test_a_re_sent_status_seen_first_is_still_the_baseline():
+def test_a_status_seen_first_is_still_the_baseline():
     fc = FleetCalls()
-    assert calls(fc, fleet_snap(a=("blocked", False, "t1", "Q?")), fleet_snap(a=("blocked", False, "t2", "Q?"))) \
+    assert calls(fc, fleet_snap(a=("blocked", False, "t1", "Q?")), fleet_snap(a=("blocked", False, "t1", "Q?"))) \
         == [set(), set()]
 
 
