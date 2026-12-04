@@ -1,4 +1,9 @@
-"""The cannon boom and the attention call. Playing a local WAV (or `say`) is the one side effect besides drawing."""
+"""The panel's sounds. Playing a bundled WAV is the one side effect besides drawing.
+
+Every panel booms the cannon for its flagship's advisor calls and the deep cannon when its flagship's turn ends
+and it waits on the user (Attention). A controller's panel (its flagship in the main checkout) also plays the
+fleet's sounds (spec decision 6, see FleetCalls): the deep cannon when another ship turns blocked, the cannon when
+another ship checks in, and "Ahoy, matey" when an agent's merged work lands."""
 import shutil
 import subprocess
 from pathlib import Path
@@ -7,8 +12,9 @@ ASSETS = Path(__file__).parent / "assets"
 WAV = ASSETS / "cannon.wav"
 ATTENTION_WAV = ASSETS / "attention.wav"  # a deeper cannon with a longer tail
 AHOY_WAV = ASSETS / "ahoy.wav"  # a gravelly "Ah-hoy ... may-tee" in the Daniel voice (scripts/make_ahoy.sh)
-AHOY = "Ahoy, matey"
-ATTENTION_GAP_S = 30.0  # the attention call never repeats sooner than this
+CANNON_GAP_S = 2.0  # the cannon (advisor shots and check-ins) never repeats sooner than this
+ATTENTION_GAP_S = 30.0  # the deep cannon (the attention call and blocked ships) never repeats sooner than this
+AHOY_GAP_S = 10.0  # "Ahoy, matey" never repeats sooner than this
 SETTLE_S = 6.0  # the call waits this long with nothing running, so a controller about to resume stays quiet
 
 
@@ -43,15 +49,12 @@ class Boomer:
         return True
 
 
-def attention_player(mode: str, enabled: bool) -> Boomer:
-    """The attention call for --attention-sound: "boom" (attention.wav), "ahoy" (ahoy.wav), "say" (macOS `say`)
-    or "off"."""
-    on = enabled and mode != "off"
-    if mode == "say":
-        return Boomer(on, ATTENTION_GAP_S, player="say", args=[AHOY])
-    if mode == "ahoy":
-        return Boomer(on, ATTENTION_GAP_S, wav=AHOY_WAV)
-    return Boomer(on, ATTENTION_GAP_S, wav=ATTENTION_WAV)
+def players(enabled: bool, player: str = "afplay") -> dict[str, Boomer]:
+    """The panel's three sounds, each with its own gap so a burst plays once: "cannon", "deep" and "ahoy".
+    --no-sound (enabled=False) silences them all."""
+    return {"cannon": Boomer(enabled, CANNON_GAP_S, player, WAV),
+            "deep": Boomer(enabled, ATTENTION_GAP_S, player, ATTENTION_WAV),
+            "ahoy": Boomer(enabled, AHOY_GAP_S, player, AHOY_WAV)}
 
 
 def waiting_on_user(snap) -> bool:
@@ -99,3 +102,38 @@ class Attention:
             return False
         self._pending, self._last = False, now
         return True
+
+
+class FleetCalls:
+    """What the fleet asks of a controller's panel, per snapshot: a set of "blocked" (another ship's Rex status
+    turned blocked: the deep cannon), "checkin" (another ship's turn ended: the cannon) and "landed" (an agent's
+    merged worktree went away: "Ahoy, matey"). Pure: feed it snapshots.
+
+    A panel beside an agent (snap.controller False) gets nothing. A ship seen for the first time is a baseline,
+    so a panel opening on a fleet already blocked or idle stays quiet. A blocked episode is its Rex record's
+    updated_at, so the same episode read again after a gap (Rex unreadable for a poll) rings once."""
+
+    def __init__(self):
+        self._ended: dict[str, bool] = {}
+        self._episode: dict[str, str | None] = {}
+        self._blocked: dict[str, bool] = {}
+
+    def update(self, snap) -> set[str]:
+        if not snap.controller:
+            self._ended, self._episode, self._blocked = {}, {}, {}
+            return set()
+        out = {"landed"} if snap.landed else set()
+        ships = {a.ship: a for a in snap.agents if a.parent_id is None and a.ship}
+        for key, a in ships.items():
+            episode = a.blocked_at if a.status == "blocked" else self._episode.get(key)
+            if key in self._ended:
+                new = episode != self._episode.get(key) or episode is None and not self._blocked[key]
+                if a.status == "blocked" and new:  # (a record without updated_at: each turn to blocked)
+                    out.add("blocked")
+                if a.turn_ended and not self._ended[key]:
+                    out.add("checkin")
+            self._ended[key], self._episode[key], self._blocked[key] = a.turn_ended, episode, a.status == "blocked"
+        for seen in (self._ended, self._episode, self._blocked):
+            for k in [k for k in seen if k not in ships]:
+                del seen[k]
+        return out

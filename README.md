@@ -46,7 +46,7 @@ Developed and tested on macOS. I haven't tested other platforms.
 - Claude Code (`claude` on PATH).
 - Python 3.11+, `git` and `jq`.
 - [uv](https://docs.astral.sh/uv/), for the `uv tool install` path below.
-- Optional: `afplay` (built into macOS) plays the cannon and attention sounds, and `say` speaks the attention call with `--attention-sound say`; where either is missing that sound is silently skipped.
+- Optional: `afplay` (built into macOS) plays agent-panel's sounds; where it is missing they are silently skipped.
   `direnv` is optional too.
 
 - **`agent-panel`**: a live, read-only view of a Claude session's agents (below).
@@ -92,11 +92,24 @@ ship of its own, with its own flotilla.
 - **Top, the tree:** one row per agent, nested by parent, with model, effort, token burn and status.
 - **Bottom, the harbor:** the same agents as boats on the water. Running boats sail with a wake, idle ships anchor and snooze (see "Running and idle" below), finished subagents moor at a pier, and children sail behind their parent as a flotilla. An advisor call makes the main ship fire a cannon, with a sound.
 - **The captain:** a small pirate in a white tricorn with a yellow skull stands on the main ship's deck, at any size of boat. Arms down while idle (with `zzz` when the whole flotilla is anchored), an arm raised while any subagent runs, and a "Fire!" call-out during the cannon flash. Subagent boats have no captain. It is dropped, not clipped, when it doesn't fit; `--no-captain` turns it off.
-- **The attention call:** when the main session ends a turn and is waiting on you, a deeper, longer cannon booms once. `--attention-sound ahoy` plays a deep, gravelly recorded "Ahoy, matey" instead, `say` speaks it with macOS `say`, and `off` silences it. Only the main session ending a turn arms it, at most one call per turn. It waits until nothing else has run for 6 seconds (no subagent, no other worktree's session), so a controller that is about to carry on by itself stays quiet; a new turn cancels it. Calls are at least 30 seconds apart, and a call that comes sooner is delayed, not dropped. It never sounds on the first look at a session that is already idle. A turn that ends without `end_turn`, such as one you interrupt, doesn't call.
+- **Blocked ships:** when a ship's Claude waits on you in Rex (a permission prompt, a question, a login), its row ends in a red signal flag and the kind, `⚑ permission`, and its boat anchors flying `⚑permission` where an idle boat shows `zzz` (the captain calls it on the main ship). The panel reads this from Rex through `agent-session __ships --json` every 2 seconds, matching ships by path, and never starts a Rex server for it. Only Rex's `blocked` changes a status; running, idle and done stay as the transcripts say. Without Rex (or without `agent-session` on PATH) the panel shows the transcripts alone. Ships from `--also-repo` show transcript status only.
+- **The attention call:** when the main session ends a turn and is waiting on you, a deeper, longer cannon booms once. Only the main session ending a turn arms it, at most one call per turn. It waits until nothing else has run for 6 seconds (no subagent, no other worktree's session), so a controller that is about to carry on by itself stays quiet; a new turn cancels it. Calls are at least 30 seconds apart, and a call that comes sooner is delayed, not dropped. It never sounds on the first look at a session that is already idle. A turn that ends without `end_turn`, such as one you interrupt, doesn't call.
+- **Fleet sounds:** only a panel whose main session is the controller (in the repo's main checkout) plays them; a panel beside an agent keeps to its own session's cannon and attention call.
+  - **Blocked, the deep cannon:** another ship turns blocked in Rex, once per episode.
+  - **Checking in, the cannon:** another ship's session ends a turn (the same moment its Stop hook reports).
+  - **Task complete, "Ahoy, matey":** an agent's worktree leaves `git worktree list` with its work merged into base (origin's default branch, else `master`), as `agent-session done` does after a merge. Tearing down unmerged work with `done --force` stays silent.
+
+  A ship seen for the first time never sounds. Each sound has its own minimum gap (cannon 2 s, deep cannon 30 s, ahoy 10 s), so a burst plays once. `--no-sound` silences everything; `--attention-sound` is gone.
 
 ## Read-only promise
 
-agent-panel only reads transcript files under the Claude config dir. It never writes there, installs hooks, edits settings, sends input to a session or touches the network. It runs three commands: `git worktree list`, read-only, every few seconds to find the fleet; `afplay` to play the bundled cannon and attention WAVs; and, only with `--attention-sound say`, `say` to speak the attention call (`--no-sound` turns all sound off). Playing sound is its one side effect besides drawing.
+agent-panel only reads transcript files under the Claude config dir. It never writes there, installs hooks, edits settings, sends input to a session or touches the network. It runs these commands:
+
+- `git worktree list`, read-only, every few seconds to find the fleet. A controller's panel also reads each worktree's branch and commit from it, and when one leaves, checks with read-only git (`symbolic-ref`, `rev-parse --verify`, `merge-base --is-ancestor`) whether its work was merged.
+- `agent-session __ships --json`, at most every 2 seconds and never on the drawing thread, with `AGENT_SESSION_NO_AUTOSTART=1` so it never starts a Rex server, a 2-second limit and its errors discarded. It only lists Rex sessions and reads their program status (read-only Rex API calls); it creates, closes, focuses and types into nothing. The launcher makes and removes its own temp files.
+- `afplay` to play the bundled WAVs (`--no-sound` turns all sound off).
+
+Playing sound is its one side effect besides drawing.
 
 ## Install
 
@@ -160,8 +173,7 @@ Rex split panes do not inherit `CLAUDE_CONFIG_DIR`. When it is unset, agent-pane
 | `--session ID` | pin one session instead of following the newest |
 | `--also-repo PATH` | also show the worktree sessions of another git repo (repeatable) |
 | `--config-dir PATH` | Claude config dir to read |
-| `--no-sound` | no sound at all (cannon and attention call) |
-| `--attention-sound {boom,ahoy,say,off}` | the sound when the main session waits on you (default `boom`) |
+| `--no-sound` | no sound at all |
 | `--no-captain` | no pirate captain on the main ship |
 | `--keep-done SECONDS` | how long a finished subagent stays on screen (default 180) |
 
@@ -183,7 +195,7 @@ Finished subagents (ones not leading a running one) stop sailing and moor at a p
 
 With more than one ship on screen, every boat carries a dim label under its hull saying who it is. The controller, the session in the repo's main checkout, reads `Captain`; so does the flagship when it runs there or outside any worktree. Every other ship's own session reads the ticket id its worktree name starts with, `def-<digits>` or `feat-<digits>` in any case, kept whole (`def-127-grading` becomes `def-127`, `feat-255-wizard` becomes `feat-255`), or else the name up to its first `-` when that is 8 characters or fewer (`harbor-ahoy` becomes `harbor`), or else the fixed label `agent`; a label is never cut short with `…`. A subagent reads its role, from the first fitting word of its description, then its agent type: `review` ("Opus review of the diff", a code-reviewer agent), `plan`, `fix`, `test`, `explore` ("Find the callers", an Explore agent), `docs` or `build`, and `crew` when nothing fits. So an agent and its reviewer read `def-197` and `review`. Two ships never share a label, ignoring case: ones that still would (the same worktree name in two repos, or `def-127-a` beside `def-127-b`) are numbered instead, `harbor-1` and `harbor-2` (a ticket id keeps all its digits, `def-127-1`), and no ship reads `Captain`, `crew` or a role unless it is that (a worktree named `crew-x` or `review-fixes` gets a numbered label). A label counts as part of its boat, so labels never touch another boat or label, and the pile is named once under it when its boats' labels fit. Labels are the first thing to go: none below 50 columns, and none when their extra row per lane would cost the harbor one of its first two lanes. With a single ship nothing changes.
 
-**Running and idle.** A session is running while it is busy, however quiet its transcript is: a tool call is open (a long test run, a long shell command, a foreground subagent), the model owes a reply (a tool result or a prompt came in and it is thinking), or a watch it started is live (a Monitor or a background command it will be woken by, as a controller waiting on its inbox is). It also runs for 10 seconds after any write. It is idle, and its boat anchors and snoozes, when its turn has ended (or you interrupted it) and nothing it started is still live. Each busy state has a bound so a crash or a killed tool can't keep a boat sailing forever: an open tool call or a background command counts for 30 minutes with no write and no result, a reply owed for 5 minutes, and a Monitor until its own timeout, at most 30 minutes. A subagent follows the same rule; the `finished` mark in its meta file stays authoritative, and without one it is done once it is busy with nothing and its file has been quiet 30 seconds. A main session whose foreground subagent is still running runs too, past any bound. A controller ship that only keeps watch doesn't hold the attention call. The transcript can't show a permission prompt, so a session waiting on one shows running until you answer it, or for 30 minutes.
+**Running and idle.** A session is running while it is busy, however quiet its transcript is: a tool call is open (a long test run, a long shell command, a foreground subagent), the model owes a reply (a tool result or a prompt came in and it is thinking), or a watch it started is live (a Monitor or a background command it will be woken by, as a controller waiting on its inbox is). It also runs for 10 seconds after any write. It is idle, and its boat anchors and snoozes, when its turn has ended (or you interrupted it) and nothing it started is still live. Each busy state has a bound so a crash or a killed tool can't keep a boat sailing forever: an open tool call or a background command counts for 30 minutes with no write and no result, a reply owed for 5 minutes, and a Monitor until its own timeout, at most 30 minutes. A subagent follows the same rule; the `finished` mark in its meta file stays authoritative, and without one it is done once it is busy with nothing and its file has been quiet 30 seconds. A main session whose foreground subagent is still running runs too, past any bound. A controller ship that only keeps watch doesn't hold the attention call. The transcript can't show a permission prompt; Rex can, so a session waiting on one shows blocked (see "Blocked ships" above). Without Rex it shows running until you answer it, or for 30 minutes.
 
 A finished subagent leaves both the tree and the harbor 180 seconds after its last transcript entry (`--keep-done` changes this), and the header counts them, e.g. `· 20 done`. Ships never leave, and neither does a subagent that is running, leads a running one, or has a finished subagent of its own still on screen.
 
@@ -197,7 +209,7 @@ Boat size follows token burn (input + cache creation + output, counted once per 
 | 50k to 300k | sloop |
 | 300k and up | galleon |
 
-Row marks: `✓` done, a spinner for running, `·` idle. A `?` after a label means the subagent could not be matched to a parent call and is shown under main; so is one of two subagents whose transcripts each name the other as parent.
+Row marks: `✓` done, a spinner for running, `·` idle, `⚑ <kind>` blocked (just `⚑` when the row is too narrow). A `?` after a label means the subagent could not be matched to a parent call and is shown under main; so is one of two subagents whose transcripts each name the other as parent.
 
 Quit with ctrl+q.
 

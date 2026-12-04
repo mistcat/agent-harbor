@@ -10,7 +10,7 @@ from agent_panel.harbor import KEEP_DONE_S, Boat, flagship_boat, layout, render_
 from agent_panel.model import Agent
 from agent_panel.fleet import Fleet
 from agent_panel.session import Snapshot, Watcher
-from agent_panel.sound import Attention, Boomer
+from agent_panel.sound import Attention, Boomer, FleetCalls
 from agent_panel.tree import render_tree
 
 POLL_S = 0.5
@@ -30,11 +30,14 @@ class AgentPanelApp(App):
     """
 
     def __init__(self, watcher: Watcher | Fleet | None, waiting_dir: Path, boomer: Boomer | None = None, captain: bool = True,
-                 keep_done: float = KEEP_DONE_S, attention: Boomer | None = None, pinned: str | None = None):
+                 keep_done: float = KEEP_DONE_S, attention: Boomer | None = None, pinned: str | None = None,
+                 ahoy: Boomer | None = None):
         super().__init__()
         self.pinned = pinned
         self.attention = Attention()
-        self.attention_player = attention if attention is not None else Boomer(False)
+        self.attention_player = attention if attention is not None else Boomer(False)  # the deep cannon
+        self.fleet_calls = FleetCalls()
+        self.ahoy_player = ahoy if ahoy is not None else Boomer(False)
         self.keep_done = keep_done
         self.captain = captain
         self.boomer = boomer if boomer is not None else Boomer(True)
@@ -71,6 +74,8 @@ class AgentPanelApp(App):
             self.fire_shots(self.snapshot.new_shots)
         if self.snapshot and self.attention.update(self.snapshot, time.monotonic()):
             self.attention_player.boom(time.monotonic())
+        if self.snapshot:
+            self.play_fleet(self.fleet_calls.update(self.snapshot))
         self.set_fps(10 if self.shots or self.flash else fps_for(self.snapshot.agents) if self.snapshot else 2)
 
     def set_fps(self, fps: float) -> None:
@@ -86,6 +91,13 @@ class AgentPanelApp(App):
             self.shots += [fire(main, i) for i in range(n)]
             self.flash = FLASH_FRAMES
         self.boomer.boom(time.monotonic())
+
+    def play_fleet(self, calls: set[str]) -> None:
+        """A controller's fleet sounds (spec decision 6): blocked -> deep cannon, check-in -> cannon, landed -> ahoy."""
+        now = time.monotonic()
+        for call, player in (("blocked", self.attention_player), ("checkin", self.boomer), ("landed", self.ahoy_player)):
+            if call in calls:
+                player.boom(now)
 
     def tick(self) -> None:
         now = time.monotonic()
