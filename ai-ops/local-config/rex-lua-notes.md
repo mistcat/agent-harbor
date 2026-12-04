@@ -304,8 +304,8 @@ A Python harness (`.venv/bin/python repro.py`, run from the worktree root so it 
   `/usr/bin/env CLAUDE_CONFIG_DIR=… AGENT_SESSION_NAME=r1 AGENT_SESSION_INBOX=… <fake> "<preamble+prompt>"`.
 - Before and after: `rex ls --json`, `rex do -s <sid> -e 'return rex.session.view{}'`, per Agent block
   `rex.block.call("com.superlogical.terminal", "program_resume_records", {session_id=…, block_id=…})`, the fake's
-  log, the server log, `agent-session ls` and `__ships --json`. Restart = `rex server stop`, then the same
-  `server run` again. Teardown: `rex kill` each session, `server stop`, `pkill -f <fake>`, `rm -rf <root>`.
+  log, the server log, `agent-session ls` and `__ships --json`. Restart = `rex -S <root>/s --autostart=false server stop`, then
+  the same `server run` again. Teardown: `rex kill` each session, `server stop`, `pkill -f <fake>`, `rm -rf <root>`.
 
 ### Results
 

@@ -267,6 +267,7 @@ agent's Claude back in the same conversation (`claude --resume <id>`), but in a 
 worktree's git dir (`agent-session-inbox`), and when the env vars are missing the hook takes the name from the
 worktree (`<repo>-worktrees/<name>`) and the inbox from that file. It does this only in a worktree `new` made:
 one holding a saved Rex ID and a saved inbox. Env vars, when set, still win.
+So any Claude you start by hand inside such a worktree (e.g. in its Tests tab) also reports to the inbox as that agent.
 
 One thing a restore can't keep is the Claude profile. A resumed Claude gets the `CLAUDE_CONFIG_DIR` your
 login shell sets (e.g. in `~/.zshrc`), not the one the agent was started with; Rex's resume rule for Claude

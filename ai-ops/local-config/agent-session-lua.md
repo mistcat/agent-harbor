@@ -82,8 +82,9 @@ Reproduction and commands: rex-lua-notes.md, "Restore reproduction".
   launch env carries the inbox; only a restored agent needs the file).
 - **The hook (bash, Rex-free) uses path identity** only when `AGENT_SESSION_NAME`/`AGENT_SESSION_INBOX` aren't
   both set, and only if `CLAUDE_PROJECT_DIR` is a linked worktree (`.git` is a file) named
-  `<something>-worktrees/<name>` (valid agent name) holding a saved Rex ID (`.env` or git dir, same rules as
-  `rexids.saved`) AND `agent-session-inbox`. The saved ID alone isn't enough: the main checkout's git dir holds
+  `<repo>-worktrees/<name>` (valid agent name, at most 41 chars) whose `git-common-dir` is `<repo>/.git`, holding
+  a saved Rex ID (`.env` or git dir, same rules as `rexids.saved`) AND an absolute `agent-session-inbox`
+  (`config.lua` makes `cfg.inbox` absolute, resolving a relative `AGENT_SESSION_INBOX` against the cwd). The saved ID alone isn't enough: the main checkout's git dir holds
   the controller's ID. The hook never reads `.agent-session/config`. Env vars, when both set, win.
 - **Decision 7:** session, window and block IDs and labels survive a server restart, so `agent_sid` keeps today's
   rule (a closed saved ID is closed; no label fallback).
