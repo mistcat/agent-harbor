@@ -5,6 +5,9 @@ local rexids = require("agent_session.rexids")
 
 local M = {}
 
+-- The most a format or blob_read reply may carry (the server's own cap, 960 KiB).
+local MAX_BYTES = 983040
+
 -- The worktree names under cfg.worktrees, as `"$WORKTREES"/*/` lists them: directories (or links
 -- to them), no dotfiles, sorted.
 local function worktree_names(cfg)
@@ -45,10 +48,28 @@ local function agent_screen(sid)
     end
   end
   if not block then util.die("no Agent tab in Rex session " .. sid) end
+  local function fail(err) util.die("can't read the Agent tab of Rex session " .. sid .. ": " .. tostring(err)) end
+  -- A long-running agent's scrollback can be megabytes, more than one reply holds (the server
+  -- refuses it as too_large), so take it in parts: format's first part, then blob_read the rest.
   local r, ferr = rex.block.call("com.superlogical.terminal", "format",
-                                 { session_id = sid, block_id = block, trim = true, unwrap = true })
-  if not r then util.die("can't read the Agent tab of Rex session " .. sid .. ": " .. tostring(ferr)) end
-  return (r.content or "") .. "\n"
+                                 { session_id = sid, block_id = block, trim = true, unwrap = true,
+                                   max_bytes = MAX_BYTES })
+  if not r then fail(ferr) end
+  local parts = { r.content or "" }
+  if r.id then
+    local offset = #parts[1]
+    while true do
+      local b, berr = rex.block.call("com.superlogical.terminal", "blob_read",
+                                     { session_id = sid, block_id = block, id = r.id, offset = offset,
+                                       max_bytes = MAX_BYTES })
+      if not b then fail(berr) end
+      parts[#parts + 1] = b.data
+      offset = offset + #b.data
+      if b.eof then break end
+      if b.data == "" then fail("the screen text stopped short") end
+    end
+  end
+  return table.concat(parts) .. "\n"
 end
 
 function M.peek(args, cfg, usage)
