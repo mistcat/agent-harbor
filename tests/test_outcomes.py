@@ -4,11 +4,13 @@ They assert outcomes only (Rex state, git state, files, stdout/stderr, exit code
 command lines the script sent, so they must pass unchanged against any implementation. The
 `world` fixture is shared with the other outcome-test modules.
 """
+import base64
 import json
 import os
 import re
 import shutil
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -1510,3 +1512,224 @@ def test_in_pane_controller_open_reopen_and_panel(world):
     assert window_blocks(world, sid)["Agent"].count("Agents") == 1
     assert window_blocks(world, caller) == shape
     assert len(world.server.sessions()) == 2
+
+
+# ---- inbox --follow reports blocked agents (Rex program status, OSC 7501) ---------------------
+
+# A fake claude whose Rex status the test drives: each file <ctl>/<who>-<n> (who = the agent's name, or
+# "controller") holds one OSC 7501 payload, written in order n = 0, 1, ...
+STATUS_CLAUDE = '''#!{python}
+import os, sys, time
+who = os.environ.get("AGENT_SESSION_NAME") or "controller"
+print("FAKE-AGENT-MARKER claude", flush=True)
+step = 0
+while True:
+    trig = os.path.join({ctl!r}, f"{{who}}-{{step}}")
+    if os.path.exists(trig):
+        sys.stdout.write("\\033]7501;" + open(trig).read().strip() + "\\033\\\\")
+        sys.stdout.flush()
+        step += 1
+    time.sleep(0.05)
+'''
+
+
+class Status:
+    """Drives the STATUS_CLAUDE fakes' Rex status."""
+
+    def __init__(self, world):
+        self.world = world
+        self.ctl = world.tmp / "status-ctl"
+        self.ctl.mkdir()
+        self.steps = {}
+        fake = world.fakes.dir / "claude"
+        fake.write_text(STATUS_CLAUDE.format(python=sys.executable, ctl=str(self.ctl)))
+        fake.chmod(0o755)
+
+    def set(self, who, state, kind=None, msg=None):
+        payload = f"state={state}"
+        if kind:
+            payload += f":kind={kind}"
+        payload += ":app=claude-code"
+        if msg is not None:
+            payload += ":msg=" + base64.b64encode(msg.encode()).decode()
+        n = self.steps.get(who, 0)
+        self.steps[who] = n + 1
+        tmp = self.ctl / f".{who}-{n}"
+        tmp.write_text(payload)
+        tmp.rename(self.ctl / f"{who}-{n}")
+
+    def ship(self, name):
+        r = self.world.session("__ships", "--json")
+        assert r.returncode == 0, r.stderr
+        return next(s for s in json.loads(r.stdout)["ships"] if s["name"] == name)
+
+    def wait(self, name, state, after=None, timeout=15):
+        """The ship's status once it is `state` (with an updated_at other than `after`)."""
+        deadline = time.monotonic() + timeout
+        while True:
+            st = self.ship(name)["status"] or {}
+            if st.get("state") == state and st.get("updated_at") != after:
+                return st
+            assert time.monotonic() < deadline, f"{name} never became {state}: {st}"
+            time.sleep(0.2)
+
+
+@pytest.fixture
+def status(world):
+    return Status(world)
+
+
+def follower(world, *extra, env=None):
+    from tests.test_agent_session import Follower
+    if env is not None:
+        saved, world.env = world.env, env
+        try:
+            return Follower(world, *extra)
+        finally:
+            world.env = saved
+    return Follower(world, *extra)
+
+
+@pytest.fixture
+def followers():
+    started = []
+    yield started
+    for f in started:
+        if f.proc.poll() is None:
+            f.proc.kill()
+            f.proc.wait()
+
+
+def blocked_dedupe(world, name):
+    return world.state / "agent-session" / "proj" / "blocked" / name
+
+
+def inbox_files(world):
+    """Every report file the inbox has, unread or read."""
+    if not world.inbox.exists():
+        return []
+    return sorted(p.name for p in [*world.inbox.iterdir(), *(world.inbox / "read").glob("*")]
+                  if p.is_file())
+
+
+REPORT = re.compile(r"== (?P<file>(?P<name>[^\n]+)-\d+(\.\d+)?)\nagent: (?P=name)\n"
+                    r"time:  \d{4}-\d\d-\d\d \d\d:\d\d:\d\d \S+\n\n(?P<body>.*)\n\n", re.S)
+
+
+def read_report(f, lines=6):
+    out = f.read(lines, timeout=15)
+    m = REPORT.fullmatch(out)
+    assert m, out
+    return m
+
+
+def test_follow_reports_blocked_agent_once(world, status, followers):
+    controller(world)
+    new(world, "a1")
+    new(world, "a2")
+    status.set("controller", "blocked", "permission", "May I run rm?")
+    status.set("a1", "blocked", "question", "Which branch should I use?")
+    status.wait("controller", "blocked")
+    st = status.wait("a1", "blocked")
+    f = follower(world)
+    followers.append(f)
+    m = read_report(f)
+    assert (m["name"], m["body"]) == ("a1", "blocked (question): Which branch should I use?")
+    assert f.quiet(1.5)  # not again, and never the controller
+    assert blocked_dedupe(world, "a1").read_text() == st["updated_at"] + "\n"
+    assert not blocked_dedupe(world, "controller").exists()
+    assert inbox_files(world) == [m["file"]]
+    assert f.stop() == 0
+    assert f.proc.stderr.read() == ""
+
+
+def test_blocked_report_without_kind(world, status, followers):
+    new(world, "a1")
+    status.set("a1", "blocked", None, "Stuck")
+    status.wait("a1", "blocked")
+    f = follower(world)
+    followers.append(f)
+    assert read_report(f)["body"] == "blocked: Stuck"
+    f.stop()
+
+
+def test_blocked_reported_once_across_follower_restart(world, status, followers):
+    new(world, "a1")
+    status.set("a1", "blocked", "question", "Go?")
+    status.wait("a1", "blocked")
+    f = follower(world)
+    followers.append(f)
+    first = read_report(f)["file"]
+    assert f.stop() == 0
+    g = follower(world)
+    followers.append(g)
+    assert g.quiet(1.5)
+    assert inbox_files(world) == [first]
+    assert g.stop() == 0
+
+
+def test_new_blocked_episode_reported_again(world, status, followers):
+    new(world, "a1")
+    status.set("a1", "blocked", "question", "First?")
+    first = status.wait("a1", "blocked")
+    f = follower(world)
+    followers.append(f)
+    assert read_report(f)["body"] == "blocked (question): First?"
+    status.set("a1", "working")
+    status.wait("a1", "working")
+    assert f.quiet(0.6)
+    status.set("a1", "blocked", "permission", "Second?")
+    second = status.wait("a1", "blocked", after=first["updated_at"])
+    assert read_report(f)["body"] == "blocked (permission): Second?"
+    assert f.quiet(1)
+    assert blocked_dedupe(world, "a1").read_text() == second["updated_at"] + "\n"
+    assert len(inbox_files(world)) == 2
+    f.stop()
+
+
+def test_plain_inbox_sees_blocked_report_written_by_follow(world, status, followers):
+    new(world, "a1")
+    status.set("a1", "blocked", "question", "Plain?")
+    status.wait("a1", "blocked")
+    f = follower(world, "--interval", "30")  # writes the report, then sleeps before printing again
+    followers.append(f)
+    Follower = type(f)
+    assert Follower.eventually(lambda: blocked_dedupe(world, "a1").exists(), timeout=15)
+    for args in (("inbox", "--count"), ("inbox", "--peek")):
+        r = world.session(*args)
+        assert r.returncode == 0, r.stderr
+    assert world.session("inbox", "--count").stdout == "1\n"
+    r = world.session("inbox")
+    assert r.returncode == 0, r.stderr
+    m = REPORT.fullmatch(r.stdout)
+    assert m and (m["name"], m["body"]) == ("a1", "blocked (question): Plain?"), r.stdout
+    assert f.quiet(0.5)
+    assert f.stop() == 0
+
+
+def test_follow_survives_rex_being_unreachable(world, status, followers):
+    """While every rex call fails, the follower skips its status check silently and keeps going."""
+    new(world, "a1")
+    down = world.tmp / "rex-down"
+    wrap = world.tmp / "wrapbin"
+    wrap.mkdir()
+    (wrap / "rex").write_text(f'#!/bin/sh\n[ -e "{down}" ] && {{ echo "Error: no server" >&2; exit 1; }}\n'
+                              f'exec "{world.server.bin / "rex"}" "$@"\n')
+    (wrap / "rex").chmod(0o755)
+    env = {**world.env, "PATH": f"{wrap}:{world.env['PATH']}"}
+    f = follower(world, env=env)
+    followers.append(f)
+    world.inbox.mkdir(parents=True)
+    (world.inbox / "x-100").write_text("before\n")
+    assert f.read(3, timeout=15) == "== x-100\nbefore\n\n"  # the follower is running
+    down.touch()
+    status.set("a1", "blocked", "question", "Anyone there?")
+    status.wait("a1", "blocked")
+    assert f.quiet(1.5)
+    assert f.proc.poll() is None, f.proc.stderr.read()
+    (world.inbox / "y-200").write_text("stop report\n")  # inbox reports still print while Rex is down
+    assert f.read(3) == "== y-200\nstop report\n\n"
+    down.unlink()
+    assert read_report(f)["body"] == "blocked (question): Anyone there?"
+    assert f.stop() == 0
+    assert f.proc.stderr.read() == ""
