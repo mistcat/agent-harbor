@@ -709,3 +709,10 @@ def test_inbox_usage_text_matches_the_lua_usage():
     inbox_usage = inbox.split("cat <<'USAGE'\n", 1)[1].split("\nUSAGE\n", 1)[0] + "\n"
     assert "agent-session inbox [" in lua_usage
     assert inbox_usage == lua_usage
+
+
+def test_the_block_flavor_is_defined_once():
+    """panel.FLAVOR is the one terminal-block flavor every module opens blocks with."""
+    lua = BIN.parent / "agent_panel" / "lua"
+    defs = [f.name for f in lua.rglob("*.lua") if '"com.superlogical.terminal.shell"' in f.read_text()]
+    assert defs == ["panel.lua"]

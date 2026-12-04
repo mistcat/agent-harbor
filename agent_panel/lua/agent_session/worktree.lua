@@ -7,7 +7,7 @@ local panel = require("agent_session.panel")
 
 local M = {}
 
-local FLAVOR = "com.superlogical.terminal.shell"
+local FLAVOR = panel.FLAVOR
 
 function M.valid_name(name)
   if not (name:match("^[a-z0-9][a-z0-9%-]*$") and #name <= 41) then

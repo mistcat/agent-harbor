@@ -18,8 +18,9 @@
 # episode ends when a pass sees that agent not blocked (or gone), which removes both files. Report
 # first, record second: an interrupt can only repeat a report, never lose one. The report prints in the
 # same pass. A failed call (Rex down, say) or one slower than 10 seconds or 3 intervals skips the check
-# for that pass, silently. Plain `inbox`, --wait, --peek and --count never ask Rex; they see these
-# reports as files like any other.
+# for that pass, silently. Plain `inbox`, --wait, --peek and --count don't poll Rex: they only read the
+# inbox, and see these reports as files like any other. (Every form still needs Rex once, before this
+# script starts: bin/agent-session checks the server and resolves the config and inbox path in Lua.)
 set -euo pipefail
 
 die() { echo "agent-session: $*" >&2; exit 1; }
