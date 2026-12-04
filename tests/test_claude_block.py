@@ -1,0 +1,77 @@
+"""Which block is Claude: the block labelled `Claude` in the window labelled `Agent`, else (sessions made
+before the label) the first block in that window not labelled `Agents`. `peek` and `panel` both use that
+rule (rexids.agent_block), so neither follows the window's focus. Private Rex server only.
+"""
+import time
+
+from tests.test_outcomes import claude_run, controller, controller_sid_from, new, window_blocks
+
+
+def focus(world, sid, block):
+    code = f'return rex.call("session.focus_block", {{session_id = "{sid}", block_id = "{block}"}})'
+    r = world.server.rex("do", "-s", sid, "-e", code)
+    assert r.returncode == 0, r.stderr
+
+
+def agent_window(world, sid):
+    return next(w for w in world.server.view(sid)["windows"] if w["label"] == "Agent")
+
+
+def labels_by_id(window):
+    return {b["block_id"]: b.get("label") for layer in window.get("layers", []) for b in layer.get("blocks", [])}
+
+
+def split_pairs(node, out):
+    """(before block, after block) for every split whose two sides are single blocks."""
+    split = (node or {}).get("split")
+    if split:
+        before, after = split.get("before") or {}, split.get("after") or {}
+        if before.get("block_id") and after.get("block_id"):
+            out.append((before["block_id"], after["block_id"]))
+        split_pairs(before, out)
+        split_pairs(after, out)
+    return out
+
+
+def test_new_labels_the_claude_block(world):
+    new(world, "a1")
+    sid = world.sid_of("proj-a1")
+    assert sorted(window_blocks(world, sid)["Agent"]) == ["Agents", "Claude"]
+
+
+def test_controller_and_solo_label_the_claude_block(world):
+    sid = controller_sid_from(controller(world))
+    assert sorted(window_blocks(world, sid)["Agent"]) == ["Agents", "Claude"]
+    assert world.rexclaude("--solo").returncode == 0
+    assert sorted(window_blocks(world, world.sid_of("proj-solo"))["Agent"]) == ["Agents", "Claude"]
+
+
+def wait_marker(world, sid):
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        r = world.server.rex("capture", "-s", sid, "-w", "Agent")
+        if "FAKE-AGENT-MARKER claude" in r.stdout:
+            return
+        time.sleep(0.2)
+    raise AssertionError("marker never reached the screen")
+
+
+def test_peek_and_panel_ignore_focus_on_the_panel(world):
+    new(world, "a1")
+    sid = world.sid_of("proj-a1")
+    claude = claude_run(world)["env"]["REX_BLOCK"]
+    panel = world.fakes.wait_recorded("agent-panel", 1)[0]["env"]["REX_BLOCK"]
+    wait_marker(world, sid)
+    focus(world, sid, panel)  # the user clicks into the panel
+    assert agent_window(world, sid)["focused_block_id"] == panel
+
+    r = world.session("peek", "a1")
+    assert r.returncode == 0, r.stderr
+    assert "FAKE-AGENT-MARKER claude" in r.stdout and "agent-panel" not in r.stdout
+
+    r = world.session("panel", "a1")
+    assert r.returncode == 0, r.stderr
+    window = agent_window(world, sid)
+    new_panel = next(b for b, label in labels_by_id(window).items() if label == "Agents" and b != panel)
+    pairs = split_pairs(window["layers"][0].get("layout"), [])
+    assert (claude, new_panel) in pairs, window

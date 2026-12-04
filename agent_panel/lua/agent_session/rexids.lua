@@ -116,6 +116,43 @@ function M.agent_sid(cfg, name)
   return nil
 end
 
+-- Which block in a session is Claude's, from its session.view: the block labelled "Claude" in the
+-- window labelled exactly "Agent"; in a session made before that label, the first block in that
+-- window (layers in order, blocks in order) not labelled "Agents" (the panel). Never the focused
+-- block: the user may have clicked into the panel. Returns the block ID, or nil.
+M.AGENT_WINDOW = "Agent"
+M.CLAUDE_LABEL = "Claude"
+
+function M.claude_block_in(view)
+  for _, w in ipairs(type(view) == "table" and view.windows or {}) do
+    if w.label == M.AGENT_WINDOW then
+      local fallback
+      for _, layer in ipairs(w.layers or {}) do
+        for _, b in ipairs(layer.blocks or {}) do
+          if b.block_id then
+            if b.label == M.CLAUDE_LABEL then return b.block_id end
+            -- "Agents" is panel.LABEL (not required here: panel requires this module).
+            if fallback == nil and b.label ~= "Agents" then fallback = b.block_id end
+          end
+        end
+      end
+      return fallback
+    end
+  end
+  return nil
+end
+
+-- Claude's block in open session id (see claude_block_in). Returns the block ID; or nil and nil
+-- when the session has no such block; or nil and the error when attaching or reading it failed.
+-- Read-only: attaches this script and reads the view, nothing else.
+function M.agent_block(id)
+  local ok, err = M.attach(id)
+  if not ok then return nil, tostring(err) end
+  local view, verr = rex.call("session.view", { session_id = id })
+  if not view then return nil, tostring(verr) end
+  return M.claude_block_in(view), nil
+end
+
 -- Bring a session up in the first connected Rex app, if there is one, the way the CLI does it:
 -- `rex client ls --json`, then `rex -C <app> do session.select session_id=<id>`. Best effort and
 -- silent: no app, a failed listing or a failed select never fails (or prints from) the command.

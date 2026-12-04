@@ -135,6 +135,29 @@ function TestRexIds:test_parse_env_id()
   lu.assertNil(rexids.parse_env_id(" AGENT_SESSION_REX_ID=x\n# AGENT_SESSION_REX_ID=y\n"))
 end
 
+-- One Agent-window layer of blocks {id, label} for claude_block_in.
+local function view_with(window_label, blocks, focused)
+  local list = {}
+  for _, b in ipairs(blocks) do list[#list + 1] = { block_id = b[1], label = b[2] } end
+  return { windows = {
+    { label = "Tests", layers = { { blocks = { { block_id = "t1", label = "Claude" } } } } },
+    { label = window_label, focused_block_id = focused, layers = { { blocks = list } } },
+  } }
+end
+
+function TestRexIds:test_claude_block_by_label_not_focus()
+  lu.assertEquals(rexids.claude_block_in(view_with("Agent", { { "p1", "Agents" }, { "c1", "Claude" } }, "p1")), "c1")
+end
+
+function TestRexIds:test_claude_block_fallback_for_older_sessions()
+  -- No Claude label (the server named it "shell"): the first block that isn't the panel.
+  lu.assertEquals(rexids.claude_block_in(view_with("Agent", { { "p1", "Agents" }, { "s1", "shell" } }, "p1")), "s1")
+  lu.assertEquals(rexids.claude_block_in(view_with("Agent", { { "s1", nil }, { "p1", "Agents" } })), "s1")
+  lu.assertNil(rexids.claude_block_in(view_with("Agent", { { "p1", "Agents" } })))
+  lu.assertNil(rexids.claude_block_in(view_with("agent", { { "c1", "Claude" } })))  -- exact window label
+  lu.assertNil(rexids.claude_block_in({}))
+end
+
 -- show_in_app against a canned `rex client ls --json` (decoded by a stub: plain Lua has no JSON).
 local function show_in_app_with(listing, exec_ok)
   rex.json = { decode = function(text)

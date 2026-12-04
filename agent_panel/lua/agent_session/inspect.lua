@@ -33,20 +33,11 @@ function M.ls(args, cfg)
   return 0
 end
 
--- The Agent window's screen as `rex capture --trim --unwrap` prints it: soft-wrapped lines joined,
+-- Claude's screen (rexids.agent_block) as `rex capture --trim --unwrap` prints it: soft-wrapped lines joined,
 -- no trailing blanks, ending in a newline.
 local function agent_screen(sid)
-  local ok, err = rexids.attach(sid)
-  if not ok then util.die("can't read Rex session " .. sid .. ": " .. tostring(err)) end
-  local view, verr = rex.call("session.view", { session_id = sid })
-  if not view then util.die("can't read Rex session " .. sid .. ": " .. tostring(verr)) end
-  local block
-  for _, w in ipairs(view.windows or {}) do
-    if (w.label or ""):lower() == "agent" then
-      block = w.focused_block_id
-      break
-    end
-  end
+  local block, err = rexids.agent_block(sid)
+  if err then util.die("can't read Rex session " .. sid .. ": " .. err) end
   if not block then util.die("no Agent tab in Rex session " .. sid) end
   local function fail(err) util.die("can't read the Agent tab of Rex session " .. sid .. ": " .. tostring(err)) end
   -- A long-running agent's scrollback can be megabytes, more than one reply holds (the server

@@ -45,7 +45,8 @@ local function open_session(cfg, made, name, wt, branch, prompt, claude)
   local agent = { "/usr/bin/env", util.claude_config_env(),
                   "AGENT_SESSION_NAME=" .. name, "AGENT_SESSION_INBOX=" .. cfg.inbox, claude }
   if prompt ~= "" then agent[#agent + 1] = prompts.preamble(cfg, wt, branch) .. "\n" .. prompt end
-  local layout = { block = { flavor = FLAVOR, options = { command = agent, cwd = wt } } }
+  local layout = { block = { flavor = FLAVOR, label = rexids.CLAUDE_LABEL,
+                           options = { command = agent, cwd = wt } } }
   if panel_bin then layout = panel.beside(layout, panel_bin, wt) end
   util.journal("label", label)
   local s, err = rex.call("session.create", { label = label,

@@ -226,3 +226,18 @@ real Rex server and a real Claude Code 2.1.326: session created in 0.4 s; window
 "trust this folder" prompt reported as program status `{"state":"blocked","kind":"permission","msg":"trust this folder"}`,
 which confirms `kind=permission` for permission-style waits. `done smoke1 --force` closed the session, removed the
 worktree and deleted the merged branch. Not exercised: the app switch (`show_in_app`).
+
+## Which block is Claude (one rule for every reader)
+
+`rexids.agent_block(sid)` / `rexids.claude_block_in(view)`, used by `peek`, `panel` and `__ships`. Phase-3
+readers (the bash inbox follower, the Python panel) must use this rule, or better, read `claude_block` from
+`agent-session __ships --json` rather than re-implement it:
+
+1. In `session.view`, the window whose label is exactly `Agent`.
+2. In it, the block labelled `Claude` (`new`, `controller` and `rexclaude --solo` set that label at creation).
+3. Else, for sessions made before the label: the first block in that window, layers in order and blocks in
+   order, whose label isn't `Agents` (the panel).
+4. Never the window's `focused_block_id`: once the user clicks into the panel, focus is the panel, which reports
+   no program status. Verified on the private server: after `session.focus_block` on the panel, focus-based
+   `peek` printed the panel's screen.
+

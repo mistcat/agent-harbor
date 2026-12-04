@@ -24,7 +24,10 @@ Accepted at the Task 7 review (`new`, `done`, `ls`, `peek` in Lua):
   exits 1. Bash died with "unbound variable".
 - With `SHELL` unset, `new` dies cleanly (`agent-session: SHELL is not set`) and rolls back.
 - `jq` is no longer required by `new`, `done`, `ls` or `peek`.
-- The Claude block in the Agent tab has no label of its own; the server names it `shell`.
+- The Claude block in the Agent tab is labelled `Claude` (Task 10b; it used to have no label of its own, so the
+  server named it `shell`). `peek` and `panel` find it by that label, not by the window's focus, so `peek` reads
+  Claude even after the user clicks into the panel (bash's `rex capture -w Agent` read the focused block). The
+  window must be labelled exactly `Agent`; `peek` used to accept any case. The rule is in rex-lua-notes.md.
 - `done`: a failing `git status --porcelain` in the worktree is now fatal (git's error, git's status). Bash ignored it.
 - An interrupted `new` (SIGINT/SIGTERM) rolls back from the launcher's journal, as bash's EXIT trap did. Rex's own
   `Error: interrupted` line from `rex do` comes before the `== Setup failed; rolling back` notice on stderr.

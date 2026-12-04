@@ -37,7 +37,8 @@ local function open_session(label, dir, command, with_panel)
     panel_bin = util.which("agent-panel")
     panel_missing = panel_bin == nil
   end
-  local layout = { block = { flavor = panel.FLAVOR, options = { command = command, cwd = dir } } }
+  local layout = { block = { flavor = panel.FLAVOR, label = rexids.CLAUDE_LABEL,
+                           options = { command = command, cwd = dir } } }
   if panel_bin then layout = panel.beside(layout, panel_bin, dir) end
   local s, err = rex.call("session.create", { label = label,
                                                initial_windows = { { window_label = "Agent", layout = layout } } })
@@ -85,22 +86,6 @@ function M.controller(args, cfg)
   return 0
 end
 
--- The first block of the session's window labelled exactly "Agent" (Claude's pane: the panel is
--- split after it), or nil.
-local function agent_block(sid)
-  if not rexids.attach(sid) then return nil end
-  local view = rex.call("session.view", { session_id = sid })
-  for _, w in ipairs(view and view.windows or {}) do
-    if w.label == "Agent" then
-      for _, layer in ipairs(w.layers or {}) do
-        local b = (layer.blocks or {})[1]
-        if b and b.block_id then return b.block_id end
-      end
-    end
-  end
-  return nil
-end
-
 -- `panel [name]`: a panel by hand beside the controller's Agent tab, or agent <name>'s. PANEL=0
 -- doesn't apply (it only stops the automatic one).
 function M.panel(args, cfg)
@@ -116,7 +101,7 @@ function M.panel(args, cfg)
   local sid
   if name ~= "" then sid = rexids.agent_sid(cfg, name) else sid = rexids.controller_sid(cfg) end
   if not sid then util.die("no Rex session named '" .. label .. "' is open") end
-  local block = agent_block(sid)
+  local block = rexids.agent_block(sid)
   if not block then util.die("no Agent tab in Rex session '" .. label .. "'") end
   if not panel.split(sid, block, panel_bin, dir) then util.die("rex split failed") end
   io.stdout:write("Panel opened beside the Agent tab of '", label, "'.\n")
