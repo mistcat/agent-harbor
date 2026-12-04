@@ -158,6 +158,46 @@ function TestRexIds:test_claude_block_fallback_for_older_sessions()
   lu.assertNil(rexids.claude_block_in({}))
 end
 
+-- examples/rex/harbor-actions.lua carries its own copy of the rule (a user's config can't require
+-- agent_panel's modules): both must answer alike. rex.action is hidden so loading it registers nothing.
+function TestRexIds:test_harbor_actions_claude_block_rule_matches_rexids()
+  local saved = rex.action
+  rex.action = nil
+  local harbor = dofile(here .. "/../../examples/rex/harbor-actions.lua")
+  rex.action = saved
+  lu.assertEquals(harbor.PANEL_LABEL, "Agents")
+  lu.assertEquals(harbor.AGENT_WINDOW, rexids.AGENT_WINDOW)
+  lu.assertEquals(harbor.CLAUDE_LABEL, rexids.CLAUDE_LABEL)
+  local two_layers = { windows = {
+    { label = "Agent", layers = {
+      { blocks = { { block_id = "p1", label = "Agents" } } },
+      { blocks = { { block_id = "s1", label = "shell" }, { block_id = "c1", label = "Claude" } } },
+    } },
+  } }
+  local two_layers_no_label = { windows = {
+    { label = "Agent", layers = { { blocks = { { block_id = "p1", label = "Agents" } } },
+                                  { blocks = { { block_id = "s1" }, { block_id = "s2" } } } } },
+  } }
+  -- view_with puts a Claude-labelled block in a Tests window before the Agent window.
+  local cases = {
+    { view_with("Agent", { { "p1", "Agents" }, { "c1", "Claude" } }, "p1"), "c1" },
+    { view_with("Agent", { { "p1", "Agents" }, { "s1", "shell" } }, "p1"), "s1" },
+    { view_with("Agent", { { "s1", nil }, { "p1", "Agents" } }), "s1" },
+    { view_with("Agent", { { "p1", "Agents" } }), nil },
+    { view_with("agent", { { "c1", "Claude" } }), nil },
+    { view_with("Agent", { { nil, "Claude" }, { "c2", "Claude" } }), "c2" },
+    { two_layers, "c1" },
+    { two_layers_no_label, "s1" },
+    { {}, nil },
+    { { windows = {} }, nil },
+    { "not a view", nil },
+  }
+  for i, case in ipairs(cases) do
+    lu.assertEquals(harbor.claude_block_in(case[1]), rexids.claude_block_in(case[1]), "case " .. i)
+    lu.assertEquals(harbor.claude_block_in(case[1]), case[2], "case " .. i)
+  end
+end
+
 -- show_in_app against a canned `rex client ls --json` (decoded by a stub: plain Lua has no JSON).
 local function show_in_app_with(listing, exec_ok)
   rex.json = { decode = function(text)

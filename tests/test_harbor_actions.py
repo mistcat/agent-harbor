@@ -118,6 +118,32 @@ def wait_items(server, count, timeout=10):
         time.sleep(0.3)
 
 
+ROOT_STATE = r'''
+local M = dofile(%(path)s)
+local sid = %(sid)s
+local att = assert(rex.call("session.attach", { session_id = sid }))
+local block = M.claude_block_in(att.view)
+local r = block and rex.block.call("com.superlogical.terminal", "program_status", { session_id = sid, block_id = block })
+for _, rec in ipairs(r and r.records or {}) do
+  if rec.id == nil or rec.id == "" then return rec.state end
+end
+return "none"
+'''
+
+
+def wait_root_state(server, sid, timeout=10):
+    """The root program status state of the session's Claude block, once it has one."""
+    code = ROOT_STATE % {"path": json.dumps(str(ACTIONS)), "sid": json.dumps(sid)}
+    deadline = time.monotonic() + timeout
+    while True:
+        r = server.rex("do", "-e", code)
+        assert r.returncode == 0, r.stderr
+        state = json.loads(r.stdout)
+        if state != "none" or time.monotonic() > deadline:
+            return state
+        time.sleep(0.3)
+
+
 def test_action_is_listed(server):
     r = server.rex("actions", "--json")
     assert r.returncode == 0, r.stderr
@@ -159,12 +185,13 @@ def test_lists_only_sessions_whose_claude_is_blocked(server):
 
 
 def test_no_blocked_agent_is_a_notice_not_an_error(server):
-    make_session(server, "quiet", [("Agent", [("Claude", [report("working")])])])
-    time.sleep(1)
+    sid = make_session(server, "quiet", [("Agent", [("Claude", [report("working")])])])
+    assert wait_root_state(server, sid) == "working"  # the scan below sees a reporting session
     res = jump(server)
     assert res["unanswered"] == "no_client"
     assert [i["id"] for i in res["items"]] == [NONE_ID]
     assert res["items"][0]["title"] == "No agent is blocked"
+    assert res["items"][0]["icon"] == "star"
 
 
 def test_module_lookup_from_a_script(server):
@@ -179,3 +206,75 @@ def test_module_lookup_from_a_script(server):
             break
         time.sleep(0.3)
     assert found == [{"session_id": sid, "label": "solo", "kind": "question", "msg": "Go?"}]
+
+
+
+# Run on one connection: optionally attach to A first (standing in for an app already attached to
+# it), scan (the module, or the action through rex.invoke), then report who is attached to A and B.
+ATTACH_CHECK = r'''
+local M = dofile(%(path)s)
+local A, B, mode = %(a)s, %(b)s, %(mode)s
+local out = { found = {} }
+if mode == "pre_attached" then
+  out.me = assert(rex.call("session.attach", { session_id = A })).client_id
+end
+if mode == "action" then
+  local r, err = rex.invoke("harbor_jump_blocked")
+  if not r then error(err, 0) end
+  for _, i in ipairs(r.items) do out.found[#out.found + 1] = i.id end
+else
+  for _, b in ipairs(M.blocked()) do out.found[#out.found + 1] = b.session_id end
+end
+-- The client IDs session.list_clients gives; nil and the error when this connection may not ask.
+local function clients(sid)
+  local c, err = rex.call("session.list_clients", { session_id = sid })
+  if not c then return nil, tostring(err) end
+  local ids = {}
+  for _, cl in ipairs(c.clients or {}) do ids[#ids + 1] = cl.client_id end
+  return ids
+end
+out.a_clients, out.a_err = clients(A)
+out.b_clients, out.b_err = clients(B)
+if mode == "action" then
+  -- This connection never attached; attach to B now to see whether anyone else is left on it.
+  out.me = assert(rex.call("session.attach", { session_id = B })).client_id
+  out.b_clients = clients(B)
+end
+return out
+'''
+
+
+def attach_check(server, mode):
+    a = make_session(server, "att-a", [("Agent", [("Claude", [report("blocked", "question", "A?")])])])
+    b = make_session(server, "att-b", [("Agent", [("Claude", [report("blocked", "question", "B?")])])])
+    code = ATTACH_CHECK % {"path": json.dumps(str(ACTIONS)), "a": json.dumps(a), "b": json.dumps(b),
+                           "mode": json.dumps(mode)}
+    deadline = time.monotonic() + 10
+    while True:
+        r = server.rex("do", "-e", code)
+        assert r.returncode == 0, r.stderr
+        out = json.loads(r.stdout)
+        if len(out["found"]) == 2 or time.monotonic() > deadline:
+            break
+        time.sleep(0.3)
+    assert out["found"] == [a, b]
+    return out
+
+
+def test_scan_from_a_fresh_connection_detaches_what_it_attached(server):
+    # rex do's connection is attached to nothing, so every read needs an attach; each is undone.
+    # (list_clients still answers on a connection that attached and detached, with no clients.)
+    out = attach_check(server, "fresh")
+    # (rex.json encodes an empty list as {}.)
+    assert (out["a_clients"] or [], out["b_clients"] or []) == ([], [])
+
+
+def test_scan_keeps_an_existing_attachment(server):
+    # A connection attached to A (like the app) reads without attaching and stays attached to A.
+    out = attach_check(server, "pre_attached")
+    assert out["a_clients"] == [out["me"]]
+
+
+def test_action_leaves_no_client_attached(server):
+    out = attach_check(server, "action")
+    assert out["b_clients"] == [out["me"]]

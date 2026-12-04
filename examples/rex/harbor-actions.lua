@@ -50,19 +50,50 @@ end
 
 -- Every session, in session order, whose Claude block's root status is blocked, as
 -- { session_id, label, kind, msg } (kind and msg may be nil). A session that can't be read (closed
--- mid-scan, say) is skipped. Read-only: it attaches to each session and reads, nothing else. It
--- never detaches: from the palette these calls ride the app's own connection.
+-- mid-scan, say) is skipped.
+--
+-- Read-only, and it leaves the connection's attachments as it found them. From the palette these
+-- calls ride the app's own connection, which can most likely already read every session, so each
+-- session is first read without attaching. Only the sessions whose read fails with `conflict` (this
+-- connection isn't attached to them) are attached, read, and detached again at the end. It never
+-- calls session.attach_all or session.bootstrap (they replace the connection's scope).
+--
+-- Why all reads come first: on Rex 0.1.0-preview.25 a connection's first session.attach makes it
+-- one of the clients of EVERY session (session.list_clients lists it on all of them, and all become
+-- readable), while session.detach only leaves the one named. Reading everything before attaching
+-- anything tells which sessions the connection wasn't on, so exactly those are detached, whichever
+-- way attach behaves.
+
+-- A script sees "... is not attached to session ... (status=409 code=conflict)"; a config action
+-- sees the same message without the status suffix.
+local function is_conflict(err)
+  local text = tostring(err or "")
+  return text:find("code=conflict", 1, true) ~= nil or text:find("not attached to session", 1, true) ~= nil
+end
+
 function M.blocked()
-  local found = {}
   local list = rex.call("session.list")
-  for _, s in ipairs(list and list.sessions or {}) do
-    local view = rex.call("session.attach", { session_id = s.session_id })
-      and rex.call("session.view", { session_id = s.session_id })
-    local block = view and M.claude_block_in(view)
+  local sessions = list and list.sessions or {}
+  local views, attached = {}, {}
+  for i, s in ipairs(sessions) do
+    local view, err = rex.call("session.view", { session_id = s.session_id })
+    views[i] = view
+    if not view and is_conflict(err) then attached[#attached + 1] = i end
+  end
+  for _, i in ipairs(attached) do
+    local att = rex.call("session.attach", { session_id = sessions[i].session_id })
+    views[i] = att and att.view
+  end
+  local found = {}
+  for i, s in ipairs(sessions) do
+    local block = views[i] and M.claude_block_in(views[i])
     local rec = block and root_status(s.session_id, block)
     if rec and rec.state == "blocked" then
       found[#found + 1] = { session_id = s.session_id, label = s.label, kind = rec.kind, msg = rec.msg }
     end
+  end
+  for _, i in ipairs(attached) do
+    rex.call("session.detach", { session_id = sessions[i].session_id })
   end
   return found
 end
@@ -97,7 +128,7 @@ function M.items(blocked)
   end
   if #items == 0 then
     items[1] = { id = M.NONE_ID, title = "No agent is blocked",
-                 subtitle = "No session's Claude is waiting on you." }
+                 subtitle = "No session's Claude is waiting on you.", icon = "star" }
   end
   return items
 end

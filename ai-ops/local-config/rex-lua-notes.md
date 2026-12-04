@@ -365,3 +365,21 @@ came back in the same conversation and that its next turn end lands in the inbox
   Claude session id itself. That is user config this project must not write, and fragile.
 - So the launch profile is a documented limit (README, agent-session-lua.md). Name and inbox don't need the env:
   the Stop hook derives them from the worktree (spec decision 4).
+
+## Attach and detach from a script (Task 14 fix probe, 2026-12-03, Rex 0.1.0-preview.25)
+
+Probed on a private server from `rex do -e` (one connection, three sessions A, B, D):
+
+- Before any attach, `session.view` and `session.list_clients` on every session fail with `conflict`.
+- **The connection's first `session.attach` (to any one session) makes it a client of every session**:
+  `session.list_clients` lists it on A, B and D, and all of them become readable. This differs from the
+  docs ("attaching makes the connection's client one of *the* session's clients").
+- `session.detach` leaves only the session it names; the others still list the client. Detaching each
+  one in turn ends with no session listing it.
+- After a detach, `session.view` on that session still works (it isn't re-checked); use
+  `session.list_clients` to see who is attached.
+- From a config action run with `rex do <action>`, the not-attached error reads
+  `stream is not attached to session …` without the `(status=409 code=conflict)` suffix.
+
+So a read-only scan reads every session first, attaches only the ones whose read conflicted, and
+detaches exactly those at the end (`examples/rex/harbor-actions.lua`, `M.blocked`).
