@@ -175,3 +175,66 @@ def test_ships_skips_unmarked_worktrees(world):
     r = world.session("__ships", "--json")
     assert r.returncode == 0, r.stderr
     assert [s["name"] for s in json.loads(r.stdout)["ships"]] == ["controller", "a1"]
+
+
+def origin_mode(world):
+    (world.repo / ".agent-session").mkdir(exist_ok=True)
+    (world.repo / ".agent-session" / "config").write_text("MERGE_TARGET=origin\n")
+
+
+def commit_work(wt, name="work.txt"):
+    (wt / name).write_text("work\n")
+    git(wt, "add", name)
+    git(wt, "commit", "-qm", "agent work")
+    return git(wt, "log", "--oneline", "-1")
+
+
+def test_done_origin_accepts_branch_merged_only_on_origin(world):
+    origin_mode(world)
+    new(world, "a1")
+    commit_work(world.wt("a1"))
+    other = world.tmp / "other"
+    subprocess.run(["git", "clone", "-q", str(world.tmp / "origin.git"), str(other)], check=True)
+    for k, v in (("user.name", "t"), ("user.email", "t@example.com")):
+        git(other, "config", k, v)
+    git(other, "checkout", "-q", "trunk")
+    git(other, "fetch", "-q", str(world.repo), "agent/a1")
+    git(other, "merge", "-q", "--no-edit", "FETCH_HEAD")
+    git(other, "push", "-q", "origin", "trunk")
+    r = world.session("done", "a1")
+    assert r.returncode == 0, r.stderr
+    assert "== Deleted merged branch agent/a1\n" in r.stdout
+    assert not git(world.repo, "branch", "--list", "agent/a1")
+
+
+def test_done_origin_refuses_unpushed(world):
+    origin_mode(world)
+    new(world, "a1")
+    sha = commit_work(world.wt("a1"))
+    r = world.session("done", "a1")
+    assert r.returncode == 1
+    assert r.stderr == (f"agent-session: agent/a1 has commits that aren't pushed or merged "
+                        f"(use --force to abandon):\n{sha}\n")
+    assert world.wt("a1").exists() and world.sid_of("proj-a1")
+
+
+def test_done_origin_uses_upstream_when_set(world):
+    origin_mode(world)
+    new(world, "a1")
+    wt = world.wt("a1")
+    commit_work(wt)
+    git(wt, "push", "-q", "-u", "origin", "agent/a1")
+    r = world.session("done", "a1")
+    assert r.returncode == 0, r.stderr
+    assert "== Kept branch agent/a1 (not merged into origin/trunk)\n" in r.stdout
+    assert git(world.repo, "branch", "--list", "agent/a1")
+
+
+def test_done_origin_fetch_fails_uses_last_known(world):
+    origin_mode(world)
+    new(world, "a1")
+    git(world.repo, "remote", "set-url", "origin", str(world.tmp / "missing.git"))
+    r = world.session("done", "a1")
+    assert r.returncode == 0, r.stderr
+    assert "   (couldn't fetch origin/trunk; using the last-known one)\n" in r.stdout
+    assert "== Deleted merged branch agent/a1\n" in r.stdout

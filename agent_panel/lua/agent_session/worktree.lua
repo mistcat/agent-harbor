@@ -454,12 +454,26 @@ function M.done(args, cfg, usage)
 
   if not force then config.require_opt_in(cfg) end
   local branch = util.strip_newlines(util.must_output({ "git", "-C", wt, "branch", "--show-current" }))
+  local origin_mode = cfg.merge_target == "origin"
+  if origin_mode then
+    -- Branches merge through GitHub, which local trunk can lag; offline, use the last-known origin.
+    if not util.run({ "git", "-C", cfg.root, "fetch", "--quiet", "origin", cfg.base }).ok then
+      util.say("   (couldn't fetch origin/" .. cfg.base .. "; using the last-known one)")
+    end
+  end
   if not force then
     local status = util.must_output({ "git", "-C", wt, "status", "--porcelain" })
     if util.strip_newlines(status) ~= "" then
       util.die(wt .. " has uncommitted changes (use --force to discard)")
     end
-    if branch ~= "" then
+    if branch ~= "" and origin_mode then
+      local range = "origin/" .. cfg.base .. "..HEAD"
+      if util.run({ "git", "-C", wt, "rev-parse", "--abbrev-ref", "@{u}" }).ok then range = "@{u}..HEAD" end
+      local unpushed = util.strip_newlines(util.must_output({ "git", "-C", wt, "log", "--oneline", range }))
+      if unpushed ~= "" then
+        util.die(branch .. " has commits that aren't pushed or merged (use --force to abandon):\n" .. unpushed)
+      end
+    elseif branch ~= "" then
       local unmerged = util.strip_newlines(util.must_output({ "git", "-C", cfg.root, "log", "--oneline",
                                                               cfg.base .. ".." .. branch }))
       if unmerged ~= "" then
@@ -519,12 +533,13 @@ function M.done(args, cfg, usage)
   if not lok then util.warn("warning: couldn't delete the leftover folder: " .. tostring(lerr)) end
   prune()
   if branch ~= "" and branch ~= cfg.base then
-    local merged = util.sh({ "git", "-C", cfg.root, "merge-base", "--is-ancestor", branch, cfg.base }).ok
+    local target = origin_mode and ("origin/" .. cfg.base) or cfg.base
+    local merged = util.sh({ "git", "-C", cfg.root, "merge-base", "--is-ancestor", branch, target }).ok
       and util.sh({ "git", "-C", cfg.root, "branch", "-D", branch }).ok
     if merged then
       util.say("== Deleted merged branch " .. branch)
     else
-      util.say("== Kept branch " .. branch .. " (not merged into " .. cfg.base .. ")")
+      util.say("== Kept branch " .. branch .. " (not merged into " .. target .. ")")
     end
   end
   if util.test("-e", wt) then
