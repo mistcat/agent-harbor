@@ -5,6 +5,7 @@ local config = require("agent_session.config")
 local rexids = require("agent_session.rexids")
 local prompts = require("agent_session.prompts")
 local panel = require("agent_session.panel")
+local hooks = require("agent_session.hooks")
 
 local M = {}
 
@@ -14,9 +15,9 @@ function M.valid_name(name)
   end
 end
 
--- `new` after the worktree exists: undo what it made (the session, the worktree, and the branch
--- only if `new` created it), then leave with the failure's status. The failure is reported first,
--- as bash printed it before its EXIT trap ran.
+-- `new` after the worktree exists: undo what it made (the session, then teardown if setup had
+-- started, the worktree, and the branch only if `new` created it), then leave with the failure's
+-- status. The failure is reported first, as bash printed it before its EXIT trap ran.
 local function rollback(cfg, made, err)
   local code = util.report(err)
   -- Journalled first: a signal from here on still has the launcher replay the (idempotent) steps,
@@ -25,6 +26,11 @@ local function rollback(cfg, made, err)
   io.stderr:write("== Setup failed; rolling back\n")
   io.stderr:flush()
   if made.sid then pcall(rexids.destroy, made.sid) end
+  if made.setup and cfg.hooks.teardown then
+    io.stderr:write("== Running .agent-session/teardown\n")
+    io.stderr:flush()
+    pcall(hooks.teardown, cfg, made.setup, { to_stderr = true })
+  end
   local r = util.run({ "git", "-C", cfg.root, "worktree", "remove", "--force", made.wt })
   io.stdout:write(r.stdout)
   io.stderr:write(r.stderr)
@@ -36,7 +42,7 @@ end
 
 -- The worktree's Rex session: Agent window (Claude, with the panel split beside it unless
 -- PANEL=0) and a Tests window running the caller's $SHELL, kept open, not focused.
-local function open_session(cfg, made, name, wt, branch, prompt, claude)
+local function open_session(cfg, made, name, wt, branch, prompt, claude, values)
   local label = cfg.prefix .. name
   util.say("== Opening Rex session '" .. label .. "'")
   local panel_bin, panel_missing
@@ -44,9 +50,15 @@ local function open_session(cfg, made, name, wt, branch, prompt, claude)
     panel_bin = util.which("agent-panel")
     panel_missing = panel_bin == nil
   end
-  local agent = { "/usr/bin/env", util.claude_config_env(),
-                  "AGENT_SESSION_NAME=" .. name, "AGENT_SESSION_INBOX=" .. cfg.inbox, claude }
-  if prompt ~= "" then agent[#agent + 1] = prompts.preamble(cfg, wt, branch) .. "\n" .. prompt end
+  -- Setup's values first, so the AGENT_SESSION_* variables win over a value of the same name.
+  local agent = { "/usr/bin/env", util.claude_config_env() }
+  for _, kv in ipairs(values and values.vars or {}) do agent[#agent + 1] = kv[1] .. "=" .. kv[2] end
+  for _, a in ipairs({ "AGENT_SESSION_NAME=" .. name, "AGENT_SESSION_INBOX=" .. cfg.inbox, claude }) do
+    agent[#agent + 1] = a
+  end
+  if prompt ~= "" then
+    agent[#agent + 1] = prompts.preamble(cfg, wt, branch, values and values.vars) .. "\n" .. prompt
+  end
   local layout = { block = { flavor = panel.FLAVOR, label = rexids.CLAUDE_LABEL,
                            options = { command = util.wrap(cfg, agent), cwd = wt } } }
   if panel_bin then layout = panel.beside(layout, panel_bin, wt, cfg.panel_args) end
@@ -78,6 +90,44 @@ local function open_session(cfg, made, name, wt, branch, prompt, claude)
   return sid
 end
 
+-- Before the session opens: make the empty values file, then run setup (if there is one) and read
+-- back what it saved. The journal gets, before setup starts, the values file and the full teardown
+-- command (one `teardown_arg` line per word), then `setup`: a signal from there on has the launcher
+-- stop setup's processes and run teardown before it removes the worktree. A failed setup leaves
+-- with its exit status, into the rollback (which runs teardown). Returns the values, or nil when
+-- there is no setup.
+local function run_setup(cfg, made, name, wt, branch)
+  local ctx = { name = name, wt = wt, branch = branch, mode = "agent", server = false,
+                values_file = hooks.values_path(wt) }
+  local f, ferr = io.open(ctx.values_file, "wb")
+  if not f then util.die("can't create " .. ctx.values_file .. ": " .. tostring(ferr)) end
+  f:close()
+  if not cfg.hooks.setup then return nil end
+  util.journal("values", ctx.values_file)
+  if cfg.hooks.teardown then
+    local words = hooks.command(cfg, "teardown", ctx)
+    for _, w in ipairs(words) do
+      if w:find("\n", 1, true) then util.die("can't run .agent-session hooks with a newline in: " .. w) end
+    end
+    for _, w in ipairs(words) do util.journal("teardown_arg", w) end
+  end
+  util.journal("setup")
+  made.setup = ctx
+  util.say("== Running .agent-session/setup")
+  local ok, code, err = hooks.run(cfg, "setup", ctx, {
+    group = true, started = function(pid) util.journal("setup_pid", tostring(pid)) end })
+  util.journal("setup_exited")
+  if not ok then
+    util.warn(".agent-session/setup failed (" .. (err and err or ("exit " .. code)) .. ")")
+    util.exit(code)
+  end
+  local values = hooks.read_values(wt)
+  for _, line in ipairs(values.bad) do
+    util.warn("warning: ignoring a line setup wrote to agent-session-values: " .. line)
+  end
+  return values
+end
+
 function M.new(args, cfg, usage)
   local argv = args.argv
   local name = argv[2]
@@ -101,6 +151,7 @@ function M.new(args, cfg, usage)
   end
   M.valid_name(name)
   config.require_opt_in(cfg)
+  hooks.warn_unusable(cfg)
   local claude = util.which("claude")
   if not claude then util.die("claude not found") end
 
@@ -133,7 +184,7 @@ function M.new(args, cfg, usage)
     util.journal("branch", branch)
   end
 
-  local sid
+  local sid, values
   local ok, err = pcall(function()
     util.say("== Copying git-ignored files")
     for _, f in ipairs(cfg.copy_files) do
@@ -147,7 +198,8 @@ function M.new(args, cfg, usage)
     end
     local direnv = util.which("direnv")
     if direnv then util.run({ direnv, "allow", wt }, { stdout = false, stderr = false }) end
-    sid = open_session(cfg, made, name, wt, branch, prompt, claude)
+    if next(cfg.hooks) then values = run_setup(cfg, made, name, wt, branch) end
+    sid = open_session(cfg, made, name, wt, branch, prompt, claude, values)
   end)
   if not ok then rollback(cfg, made, err) end
   -- Set up: from here a signal (say while the summary prints) must undo nothing, so tell the
@@ -157,7 +209,11 @@ function M.new(args, cfg, usage)
   io.stdout:write("\n",
     "Ready.\n",
     "  worktree:  ", wt, "\n",
-    "  branch:    ", branch, "\n",
+    "  branch:    ", branch, "\n")
+  for _, r in ipairs(values and values.ready or {}) do
+    io.stdout:write(string.format("  %-11s%s\n", r[1] .. ":", r[2]))
+  end
+  io.stdout:write(
     "  rex:       ", sid, " (", cfg.prefix, name, ")\n",
     "Tear down with: agent-session done ", name, "\n")
   return 0
@@ -171,6 +227,7 @@ function M.done(args, cfg, usage)
   local wt = cfg.worktrees .. "/" .. name
   if not util.test("-d", wt) then util.die("no worktree at " .. wt) end
 
+  if not force then config.require_opt_in(cfg) end
   local branch = util.strip_newlines(util.must_output({ "git", "-C", wt, "branch", "--show-current" }))
   if not force then
     local status = util.must_output({ "git", "-C", wt, "status", "--porcelain" })
@@ -192,6 +249,16 @@ function M.done(args, cfg, usage)
     if not ok then
       io.stderr:write(err, "\n")
       io.stderr:flush()
+    end
+  end
+
+  if cfg.hooks.teardown then
+    if cfg.run_hooks then
+      util.say("== Running .agent-session/teardown")
+      hooks.teardown(cfg, { name = name, wt = wt, branch = branch, mode = "agent", server = false,
+                            values_file = hooks.values_path(wt) })
+    else
+      util.warn("warning: skipping .agent-session/teardown (not allowed: agent-session.runHooks isn't true)")
     end
   end
 

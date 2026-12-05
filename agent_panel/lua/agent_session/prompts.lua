@@ -6,14 +6,34 @@ local config = require("agent_session.config")
 
 local M = {}
 
--- The preamble put before an agent's task; the caller adds "\n" and the task.
-function M.preamble(cfg, wt, branch)
+-- text with each {{KEY}} that vars ({{key, value}...}, a later one winning) has replaced by its
+-- value. An unknown {{KEY}} is left as it is, with one warning per key. name is the file the text
+-- came from, for the warning (default agent-rules.md).
+function M.fill(text, vars, name)
+  local map = {}
+  for _, kv in ipairs(vars or {}) do map[kv[1]] = kv[2] end
+  local warned = {}
+  return (text:gsub("{{([A-Z][A-Z0-9_]*)}}", function(key)
+    if map[key] then return map[key] end
+    if not warned[key] then
+      warned[key] = true
+      util.warn("warning: " .. (name or "agent-rules.md") .. " uses {{" .. key .. "}}, which setup didn't set")
+    end
+    return nil
+  end))
+end
+
+-- The preamble put before an agent's task; the caller adds "\n" and the task. vars: the values
+-- setup saved, filled into agent-rules.md; nil (no setup ran) leaves the rules as they are.
+function M.preamble(cfg, wt, branch, vars)
+  local rules = config.text(cfg, "agent-rules.md")
+  if vars then rules = M.fill(rules, vars) end
   return util.strip_newlines(table.concat({
     "You are working in an isolated git worktree. Before anything else, run `pwd` and\n",
     "`git branch --show-current` and confirm they are ", wt, " and ", branch, ". Every edit,\n",
     "command and commit happens in this directory, never in ", cfg.root, ".\n",
     "\n",
-    config.text(cfg, "agent-rules.md"),
+    rules,
     cfg.push == "task" and "- Commit with a trailing pathspec. Don't push or open a PR unless the task says to.\n"
       or "- Commit with a trailing pathspec. Don't push.\n",
     "- When you stop, end with your report as your last message: a Stop hook delivers it to the\n",

@@ -1,0 +1,307 @@
+"""Outcome tests for the per-repo hooks (.agent-session/setup and teardown in the main checkout): their
+env and cwd, the values file they share, streamed setup output, and teardown on done, on rollback and
+on a signal. The hooks are small /bin/sh scripts that record what they saw."""
+import os
+import signal
+import subprocess
+import threading
+import time
+
+import pytest
+
+from tests.test_outcomes import SESSION, git, new, real
+
+OPT_IN_MSG = ("agent-session: this repo has .agent-session hooks; allow them with: "
+              "git config --local agent-session.runHooks true\n")
+# Records cwd, the AGENT_SESSION_*/PORT_X env, whether .env, the worktree and claude's log exist.
+RECORD = ('{{ echo "cwd=$(pwd -P)"; env | grep -E "^(AGENT_SESSION_[A-Z_]*|PORT_X)=";'
+          ' [ -f "$AGENT_SESSION_WORKTREE/.env" ] && echo has_env=1 || echo has_env=0;'
+          ' [ -d "$AGENT_SESSION_WORKTREE" ] && echo wt_exists=1 || echo wt_exists=0;'
+          ' [ -e "{claude_log}" ] && echo claude_ran=1 || echo claude_ran=0;'
+          ' echo end; }} >> "{log}"\n')
+SLEEPER = "sleep 30.123"  # a marker argv that no other process has
+
+
+def opt_in(world):
+    git(world.repo, "config", "--local", "agent-session.runHooks", "true")
+
+
+def hook(world, name, body, record=True):
+    """Write .agent-session/<name> as a /bin/sh script (recording to <tmp>/<name>.rec first) and make it executable."""
+    d = world.repo / ".agent-session"
+    d.mkdir(exist_ok=True)
+    text = "#!/bin/sh\n"
+    if record:
+        text += RECORD.format(log=world.tmp / f"{name}.rec", claude_log=world.fakes.dir / "claude.log")
+    path = d / name
+    path.write_text(text + body)
+    path.chmod(0o755)
+    return path
+
+
+def runs(world, name):
+    """Each recorded run of a hook, as a dict of what it saw."""
+    log = world.tmp / f"{name}.rec"
+    if not log.exists():
+        return []
+    out, cur = [], {}
+    for line in log.read_text().splitlines():
+        if line == "end":
+            out.append(cur)
+            cur = {}
+        elif "=" in line:
+            k, v = line.split("=", 1)
+            cur[k] = v
+    return out
+
+
+def sleepers():
+    ps = subprocess.run(["ps", "-axo", "pid=,command="], capture_output=True, text=True).stdout
+    return [int(line.split(None, 1)[0]) for line in ps.splitlines()
+            if line.split(None, 1)[1:] == [SLEEPER]]
+
+
+def kill_sleepers():
+    for pid in sleepers():
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+
+def assert_gone(world, name="a1"):
+    assert not world.wt(name).exists()
+    assert "proj-worktrees" not in git(world.repo, "worktree", "list")
+    assert not git(world.repo, "branch", "--list", f"agent/{name}")
+    assert world.sid_of(f"proj-{name}") is None
+
+
+def test_setup_runs_with_env_in_worktree(world):
+    hook(world, "setup", "exit 0\n")
+    opt_in(world)
+    new(world, "a1")
+    (r,) = runs(world, "setup")
+    wt = world.wt("a1")
+    assert r["cwd"] == real(wt)
+    assert r["AGENT_SESSION_NAME"] == "a1"
+    assert real(r["AGENT_SESSION_ROOT"]) == real(world.repo)
+    assert real(r["AGENT_SESSION_WORKTREE"]) == real(wt)
+    assert r["AGENT_SESSION_BRANCH"] == "agent/a1"
+    assert r["AGENT_SESSION_MODE"] == "agent"
+    assert r["AGENT_SESSION_SERVER"] == "0"
+    assert r["AGENT_SESSION_VALUES"].endswith("/agent-session-values")
+    assert r["has_env"] == "1"  # after the git-ignored copy
+    assert r["claude_ran"] == "0"  # before the session opens
+    assert world.fakes.wait_recorded("claude", 1)
+
+
+def test_setup_values_reach_claude_ready_and_rules(world):
+    hook(world, "setup", 'echo PORT_X=3101 >> "$AGENT_SESSION_VALUES"\necho "ready port=3101" >> "$AGENT_SESSION_VALUES"\n')
+    (world.repo / ".agent-session" / "agent-rules.md").write_text("- use port {{PORT_X}}\n")
+    opt_in(world)
+    r = new(world, "a1", "--prompt", "go")
+    c = world.fakes.wait_recorded("claude", 1)
+    assert c, "fake claude never ran"
+    assert c[0]["env"]["PORT_X"] == "3101"
+    assert "use port 3101" in c[0]["argv"][-1]
+    assert "{{" not in c[0]["argv"][-1]
+    lines = r.stdout.rstrip("\n").split("\n")
+    sid = world.sid_of("proj-a1")
+    assert lines[-6:] == [
+        "Ready.",
+        f"  worktree:  {world.wt('a1')}",
+        "  branch:    agent/a1",
+        "  port:      3101",
+        f"  rex:       {sid} (proj-a1)",
+        "Tear down with: agent-session done a1",
+    ]
+    assert r.stderr == ""
+
+
+def test_setup_output_streams_before_it_ends(world):
+    hook(world, "setup", "echo hello-setup\nsleep 3\nexit 0\n", record=False)
+    opt_in(world)
+    p = subprocess.Popen([str(SESSION), "new", "a1"], cwd=world.repo, env=world.env, start_new_session=True,
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    seen = {}
+    start = time.monotonic()
+
+    def read():
+        for line in p.stdout:
+            seen.setdefault(line.rstrip("\n"), time.monotonic() - start)
+
+    t = threading.Thread(target=read)
+    t.start()
+    try:
+        p.wait(timeout=60)
+    finally:
+        if p.poll() is None:
+            os.killpg(p.pid, signal.SIGKILL)
+    end = time.monotonic() - start
+    t.join(timeout=10)
+    err = p.stderr.read()
+    assert p.returncode == 0, err
+    assert "== Running .agent-session/setup" in seen, seen
+    assert "hello-setup" in seen, seen
+    assert seen["== Running .agent-session/setup"] <= seen["hello-setup"]
+    assert end - seen["hello-setup"] >= 2, (seen, end)
+
+
+def test_setup_failure_rolls_back_and_runs_teardown(world):
+    hook(world, "setup", "exit 3\n")
+    hook(world, "teardown", "exit 0\n")
+    opt_in(world)
+    r = world.session("new", "a1")
+    assert r.returncode == 3, r.stderr
+    assert "== Setup failed; rolling back" in r.stderr
+    (t,) = runs(world, "teardown")
+    assert t["cwd"] == real(world.wt("a1"))
+    assert t["AGENT_SESSION_NAME"] == "a1"
+    assert_gone(world)
+
+
+def test_partial_setup_values_reach_teardown(world):
+    hook(world, "setup", 'echo PORT_X=3101 >> "$AGENT_SESSION_VALUES"\nexit 3\n')
+    hook(world, "teardown", "exit 0\n")
+    opt_in(world)
+    r = world.session("new", "a1")
+    assert r.returncode == 3, r.stderr
+    (t,) = runs(world, "teardown")
+    assert t["PORT_X"] == "3101"
+    assert_gone(world)
+
+
+def test_signal_during_setup_runs_teardown(world):
+    started = world.tmp / "setup-started"
+    # Ignores SIGINT (so does its sleep, which inherits that), so only the launcher's TERM ends them.
+    hook(world, "setup", f"trap '' INT\necho PORT_X=3101 >> \"$AGENT_SESSION_VALUES\"\n"
+                         f"touch \"{started}\"\n{SLEEPER}\nexit 0\n")
+    hook(world, "teardown", "exit 0\n")
+    opt_in(world)
+    p = subprocess.Popen([str(SESSION), "new", "a1"], cwd=world.repo, env=world.env, start_new_session=True,
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        deadline = time.monotonic() + 30
+        while not started.exists() and p.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert started.exists(), p.communicate(timeout=10)
+        assert sleepers(), "setup's sleep isn't running"
+        time.sleep(0.5)
+        os.killpg(p.pid, signal.SIGINT)
+        out, err = p.communicate(timeout=30)
+        left = sleepers()
+    finally:
+        if p.poll() is None:
+            os.killpg(p.pid, signal.SIGKILL)
+        kill_sleepers()
+    assert p.returncode == 130, err
+    assert left == [], "setup's processes outlived the rollback"
+    (t,) = runs(world, "teardown")
+    assert t["cwd"] == real(world.wt("a1"))
+    assert t["PORT_X"] == "3101"
+    assert t["AGENT_SESSION_NAME"] == "a1"
+    assert_gone(world)
+
+
+def test_done_runs_teardown_with_saved_values(world):
+    hook(world, "setup", 'echo PORT_X=3101 >> "$AGENT_SESSION_VALUES"\n')
+    hook(world, "teardown", "exit 0\n")
+    opt_in(world)
+    new(world, "a1")
+    assert runs(world, "teardown") == []
+    r = world.session("done", "a1")
+    assert r.returncode == 0, r.stderr
+    (t,) = runs(world, "teardown")
+    assert t["PORT_X"] == "3101"
+    assert t["wt_exists"] == "1"
+    assert t["cwd"] == real(world.wt("a1"))
+    assert_gone(world)
+
+
+def test_teardown_failure_is_not_fatal(world):
+    hook(world, "teardown", "exit 1\n")
+    opt_in(world)
+    new(world, "a1")
+    r = world.session("done", "a1")
+    assert r.returncode == 0, r.stderr
+    assert "agent-session: warning: .agent-session/teardown failed (exit 1)\n" in r.stderr
+    assert len(runs(world, "teardown")) == 1
+    assert_gone(world)
+
+
+def test_done_without_opt_in_refuses_and_force_skips_teardown(world):
+    hook(world, "teardown", "exit 0\n")
+    opt_in(world)
+    new(world, "a1")
+    git(world.repo, "config", "--local", "--unset", "agent-session.runHooks")
+    r = world.session("done", "a1")
+    assert r.returncode == 1
+    assert r.stderr == OPT_IN_MSG
+    assert world.wt("a1").exists()
+    r = world.session("done", "a1", "--force")
+    assert r.returncode == 0, r.stderr
+    assert ("agent-session: warning: skipping .agent-session/teardown "
+            "(not allowed: agent-session.runHooks isn't true)\n") in r.stderr
+    assert runs(world, "teardown") == []
+    assert not world.wt("a1").exists()
+
+
+def test_ls_values_column(world):
+    hook(world, "setup", 'echo PORT_X=3101 >> "$AGENT_SESSION_VALUES"\n')
+    (world.repo / ".agent-session" / "config").write_text("LS_VALUES=port:PORT_X\n")
+    opt_in(world)
+    new(world, "a1")
+    r = world.session("ls")
+    assert r.returncode == 0, r.stderr
+    assert r.stdout == "%-28s %-36s port %-5s rex %s\n" % ("a1", "agent/a1", "3101", "open")
+
+
+def test_hooks_from_main_checkout_not_worktree(world):
+    d = world.repo / ".agent-session"
+    git(world.repo, "checkout", "-q", "-b", "old")
+    hook(world, "setup", f'echo old >> "{world.tmp / "which.rec"}"\n', record=False)
+    git(world.repo, "add", "-f", ".agent-session/setup")
+    git(world.repo, "commit", "-qm", "old setup")
+    git(world.repo, "checkout", "-q", "trunk")
+    assert not (d / "setup").exists()
+    hook(world, "setup", f'echo main >> "{world.tmp / "which.rec"}"\n', record=False)
+    opt_in(world)
+    new(world, "a1", "--branch", "old")
+    assert (world.wt("a1") / ".agent-session" / "setup").exists()
+    assert (world.tmp / "which.rec").read_text() == "main\n"
+
+
+@pytest.mark.parametrize("kind", ["not-executable", "symlink"])
+def test_unusable_hook_file_warns_and_is_ignored(world, kind):
+    d = world.repo / ".agent-session"
+    d.mkdir()
+    target = world.tmp / "real-setup"
+    target.write_text(f'#!/bin/sh\ntouch "{world.tmp / "ran"}"\n')
+    if kind == "symlink":
+        target.chmod(0o755)
+        (d / "setup").symlink_to(target)
+    else:
+        target.rename(d / "setup")
+        (d / "setup").chmod(0o644)
+    r = new(world, "a1")
+    assert ("agent-session: warning: .agent-session/setup isn't an executable regular file; "
+            "ignoring it\n") in r.stderr
+    assert r.stderr.count("isn't an executable regular file") == 1
+    assert "Running .agent-session/setup" not in r.stdout
+    assert not (world.tmp / "ran").exists()
+
+
+def test_hooks_run_through_launch_wrapper(world):
+    from tests.test_settings import install_wrapper, wrapped
+    wrap, log = install_wrapper(world)
+    hook(world, "setup", 'echo PORT_X=3101 >> "$AGENT_SESSION_VALUES"\n')
+    hook(world, "teardown", "exit 0\n")
+    (world.repo / ".agent-session" / "config").write_text("LAUNCH_WRAPPER=mywrap --\n")
+    opt_in(world)
+    new(world, "a1")
+    r = world.session("done", "a1")
+    assert r.returncode == 0, r.stderr
+    hooks_run = [run[-1] for run in wrapped(log, 4) if run[-1].startswith(str(world.repo / ".agent-session"))]
+    assert hooks_run == [str(world.repo / ".agent-session" / "setup"), str(world.repo / ".agent-session" / "teardown")]
+    (t,) = runs(world, "teardown")
+    assert t["PORT_X"] == "3101"

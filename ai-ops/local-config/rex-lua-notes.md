@@ -404,3 +404,12 @@ the script's top level finishes, but SIGINT stops the script (section 3 above) w
 Gate branch for Task 4: streaming works (so no buffered "output follows when it finishes" variant), but the
 child survives a signal, so Task 4 journals `setup_pid <pid>` and `replay_journal` sends it TERM before
 teardown. Untested caveat: `h.pid` is the `sh` wrapper's pid, which may not be the long-running grandchild; consider `exec`ing the hook or signalling the process group, and test it.
+
+Follow-up (Task 4, 2026-12-05): **Rex sends SIGTERM to the process `rex.exec.start` started** when `rex do` is
+interrupted (a `/bin/sh` child that trapped TERM logged it; one that ignored INT still died), **but not to that
+process's children**: they survive, re-parented to launchd (ppid 1), still in the launcher's process group. So
+`setup_pid` plus a `pgrep -P` walk finds nothing after the signal. The child also runs in the caller's
+environment and process group, with stdin `/dev/null`. `hooks.lua` therefore starts setup as a background job of
+`/bin/bash -c 'set -m; ...'` (its own process group, journalled as `setup_pgid`), and the launcher's replay TERMs
+that group as well as walking `setup_pid`. `/bin/sh` won't do for this: dash refuses `set -m` without a tty, and
+bash prints a "Done" job notice on stderr unless `set +m` follows the `&`.

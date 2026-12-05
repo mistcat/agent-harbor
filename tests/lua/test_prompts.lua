@@ -79,4 +79,20 @@ function TestPrompts:test_push_task_line()
   lu.assertNil(task:find("Don't push.\n", 1, true))
 end
 
+function TestPrompts:test_fill_replaces_known_and_warns_unknown()
+  local vars = { { "PORT_X", "3101" }, { "DB", "a%1" }, { "PORT_X", "3102" } }
+  local out
+  local err = H.stderr_of(function()
+    out = prompts.fill("port {{PORT_X}} db {{DB}} {{NOPE}} again {{NOPE}} {{lower}} {{PORT_X}}\n", vars)
+  end)
+  lu.assertEquals(out, "port 3102 db a%1 {{NOPE}} again {{NOPE}} {{lower}} 3102\n")
+  lu.assertEquals(err, "agent-session: warning: agent-rules.md uses {{NOPE}}, which setup didn't set\n")
+end
+
+function TestPrompts:test_preamble_fills_rules_only_with_values()
+  H.write(self.dir .. "/agent-rules.md", "- use port {{PORT_X}}\n")
+  lu.assertStrContains(prompts.preamble(self.cfg, WT, "agent/a1"), "- use port {{PORT_X}}\n")
+  lu.assertStrContains(prompts.preamble(self.cfg, WT, "agent/a1", { { "PORT_X", "3101" } }), "- use port 3101\n")
+end
+
 os.exit(lu.LuaUnit.run())

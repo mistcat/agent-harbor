@@ -162,12 +162,68 @@ fi
 # Undo what an interrupted `new` made, from the journal the Lua wrote (util.journal): `rex do`
 # stops a script dead on a signal, so its own rollback never runs. Fixed order, every step
 # idempotent and quiet about things that aren't there: the session (by ID, else by the label it
-# was being created under, looked for again a second later in case the create was in flight), the
-# worktree, then the branch, only if `new` recorded making it. The notice is skipped when the
-# journal says "rollback": the Lua's own rollback, cut short by the signal, had printed it. rex.exec children (git, cp) have
-# already exited by now: Rex ends them with the script (see ai-ops/local-config/rex-lua-notes.md).
+# was being created under, looked for again a second later in case the create was in flight),
+# teardown if setup had started, the worktree, then the branch, only if `new` recorded making it.
+# The notice is skipped when the journal says "rollback": the Lua's own rollback, cut short by the
+# signal, had printed it. rex.exec children (git, cp) have already exited by now: Rex ends them with
+# the script. Of a command started with rex.exec.start, Rex TERMs only the process it started; that
+# process's children outlive it, re-parented to launchd (see ai-ops/local-config/rex-lua-notes.md).
+# So a setup still running is stopped first: TERM to its process group (hooks.lua runs it in one of
+# its own) and to every process found under it or under the pid Rex started, then up to 2 s to go.
+#
+# Setup's journal lines: "values <file>", one "teardown_arg <word>" per word of the teardown command
+# (wrapper, /usr/bin/env, the hook env, the hook), "setup" just before it starts, "setup_pid <pid>"
+# (the shell Rex started) and "setup_pgid <pgid>" (the hook's group) once it runs, and
+# "setup_exited" once it has ended.
+
+# The processes under pid, deepest first (collected before any is signalled: a child whose parent
+# dies is re-parented and can't be found from it any more).
+descendants() {
+  local c
+  for c in $(pgrep -P "$1" 2>/dev/null); do
+    descendants "$c"
+    echo "$c"
+  done
+}
+
+# TERM process group <pgid> (if given), and each pid given and its descendants, then wait up to 2 s
+# for them all to go.
+stop_setup() { # stop_setup <pgid or ""> <pid>...
+  local pgid="$1" pids=() p i alive
+  shift
+  for p in "$@"; do pids+=($(descendants "$p") "$p"); done
+  [[ -z "$pgid" ]] || kill -TERM -- "-$pgid" 2>/dev/null
+  kill -TERM "${pids[@]}" 2>/dev/null
+  for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+    alive=""
+    [[ -z "$pgid" ]] || ! kill -0 -- "-$pgid" 2>/dev/null || alive=1
+    for p in "${pids[@]}"; do kill -0 "$p" 2>/dev/null && alive=1; done
+    [[ -n "$alive" ]] || break
+    sleep 0.1
+  done
+}
+
+# Teardown as the Lua runs it: cwd the worktree, the saved KEY=VALUE values in front of the
+# journalled command, its output on our stderr. A failure only warns.
+run_teardown() { # run_teardown <wt> <values file> <command...>
+  local wt="$1" values="$2" line status
+  local -a vals=()
+  shift 2
+  if [[ -n "$values" && -f "$values" ]]; then
+    while IFS= read -r line || [[ -n "$line" ]]; do
+      [[ "$line" =~ ^[A-Z][A-Z0-9_]*= ]] && vals+=("$line")
+    done <"$values"
+  fi
+  echo "== Running .agent-session/teardown" >&2
+  (cd "$wt" && /usr/bin/env ${vals[@]+"${vals[@]}"} "$@") >&2
+  status=$?
+  [[ $status -eq 0 ]] || echo "agent-session: warning: .agent-session/teardown failed (exit $status)" >&2
+}
+
 replay_journal() {
-  local line root="" wt="" label="" branch="" sid="" said="" i
+  local line root="" wt="" label="" branch="" sid="" said="" setup="" setup_pid="" setup_pgid="" setup_exited=""
+  local values="" i
+  local -a teardown=()
   while IFS= read -r line || [[ -n "$line" ]]; do
     case "$line" in
       "root "*) root="${line#root }" ;;
@@ -176,6 +232,12 @@ replay_journal() {
       "branch "*) branch="${line#branch }" ;;
       "sid "*) sid="${line#sid }" ;;
       rollback) said=1 ;; # the Lua's rollback had already printed the notice
+      setup) setup=1 ;;
+      "setup_pid "*) setup_pid="${line#setup_pid }" ;;
+      "setup_pgid "*) setup_pgid="${line#setup_pgid }" ;;
+      setup_exited) setup_exited=1 ;;
+      "values "*) values="${line#values }" ;;
+      "teardown_arg "*) teardown+=("${line#teardown_arg }") ;;
     esac
   done <"$journal"
   [[ -n "$root" && -n "$wt" ]] || return 0
@@ -186,6 +248,14 @@ replay_journal() {
     rex kill "$label" >/dev/null 2>&1
     sleep 1
     rex kill "$label" >/dev/null 2>&1
+  fi
+  if [[ -n "$setup" ]]; then
+    if [[ -z "$setup_exited" && -n "$setup_pid$setup_pgid" ]]; then
+      stop_setup "$setup_pgid" $setup_pid $setup_pgid
+    fi
+    if [[ ${#teardown[@]} -gt 0 && -d "$wt" ]]; then
+      run_teardown "$wt" "$values" "${teardown[@]}"
+    fi
   fi
   for i in 1 2 3 4 5; do
     git -C "$root" worktree remove --force "$wt" >/dev/null 2>&1
