@@ -55,14 +55,14 @@ def runs(world, name):
     return out
 
 
-def sleepers():
+def sleepers(marker=SLEEPER):
     ps = subprocess.run(["ps", "-axo", "pid=,command="], capture_output=True, text=True).stdout
     return [int(line.split(None, 1)[0]) for line in ps.splitlines()
-            if line.split(None, 1)[1:] == [SLEEPER]]
+            if line.split(None, 1)[1:] == [marker]]
 
 
-def kill_sleepers():
-    for pid in sleepers():
+def kill_sleepers(marker=SLEEPER):
+    for pid in sleepers(marker):
         try:
             os.kill(pid, signal.SIGKILL)
         except ProcessLookupError:
@@ -171,35 +171,58 @@ def test_partial_setup_values_reach_teardown(world):
     assert_gone(world)
 
 
-def test_signal_during_setup_runs_teardown(world):
+def interrupt_setup(world, setup_body, marker):
+    """Run `new a1` with this setup, SIGINT its process group once setup has started, and return
+    (exit code, stdout, stderr, the pids still running `marker` once the launcher has exited)."""
     started = world.tmp / "setup-started"
-    # Ignores SIGINT (so does its sleep, which inherits that), so only the launcher's TERM ends them.
-    hook(world, "setup", f"trap '' INT\necho PORT_X=3101 >> \"$AGENT_SESSION_VALUES\"\n"
-                         f"touch \"{started}\"\n{SLEEPER}\nexit 0\n")
-    hook(world, "teardown", "exit 0\n")
+    hook(world, "setup", setup_body.replace("STARTED", str(started)))
     opt_in(world)
     p = subprocess.Popen([str(SESSION), "new", "a1"], cwd=world.repo, env=world.env, start_new_session=True,
-                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     try:
         deadline = time.monotonic() + 30
         while not started.exists() and p.poll() is None and time.monotonic() < deadline:
             time.sleep(0.05)
         assert started.exists(), p.communicate(timeout=10)
-        assert sleepers(), "setup's sleep isn't running"
+        assert sleepers(marker), "setup's sleep isn't running"
         time.sleep(0.5)
         os.killpg(p.pid, signal.SIGINT)
         out, err = p.communicate(timeout=30)
-        left = sleepers()
+        left = sleepers(marker)
     finally:
         if p.poll() is None:
             os.killpg(p.pid, signal.SIGKILL)
-        kill_sleepers()
-    assert p.returncode == 130, err
+        kill_sleepers(marker)
+    return p.returncode, out, err, left
+
+
+def test_signal_during_setup_runs_teardown(world):
+    # Ignores SIGINT (so does its sleep, which inherits that), so only the launcher's TERM ends them.
+    # Teardown records whether TERM still ends what it runs, and whether its stdin is /dev/null.
+    hook(world, "teardown", 'sh -c \'kill -TERM $$; sleep 1\'; echo "child_term=$?" >> "{}"\n'
+                            '[ /dev/fd/0 -ef /dev/null ] && echo stdin_null=1 >> "{}"\nexit 0\n'
+                            .format(world.tmp / "teardown.extra", world.tmp / "teardown.extra"))
+    rc, out, err, left = interrupt_setup(
+        world, f"trap '' INT\necho PORT_X=3101 >> \"$AGENT_SESSION_VALUES\"\ntouch \"STARTED\"\n{SLEEPER}\nexit 0\n",
+        SLEEPER)
+    assert rc == 130, err
     assert left == [], "setup's processes outlived the rollback"
     (t,) = runs(world, "teardown")
     assert t["cwd"] == real(world.wt("a1"))
     assert t["PORT_X"] == "3101"
     assert t["AGENT_SESSION_NAME"] == "a1"
+    assert (world.tmp / "teardown.extra").read_text() == "child_term=143\nstdin_null=1\n"
+    assert_gone(world)
+
+
+def test_signal_during_setup_kills_a_setup_that_ignores_term(world):
+    marker = "sleep 30.456"
+    hook(world, "teardown", "exit 0\n")
+    rc, out, err, left = interrupt_setup(
+        world, f"trap '' INT TERM\ntouch \"STARTED\"\n{marker}\nexit 0\n", marker)
+    assert rc == 130, err
+    assert left == [], "a setup ignoring TERM outlived the rollback"
+    assert len(runs(world, "teardown")) == 1
     assert_gone(world)
 
 

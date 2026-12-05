@@ -186,25 +186,33 @@ descendants() {
   done
 }
 
-# TERM process group <pgid> (if given), and each pid given and its descendants, then wait up to 2 s
-# for them all to go.
+# TERM process group <pgid> (if given), and each pid given and its descendants, CONT the group (a
+# process stopped by SIGTTIN can't act on TERM), wait up to 2 s for them all to go, then KILL what's
+# left: no setup process may outlive a signalled `new`.
 stop_setup() { # stop_setup <pgid or ""> <pid>...
   local pgid="$1" pids=() p i alive
   shift
   for p in "$@"; do pids+=($(descendants "$p") "$p"); done
   [[ -z "$pgid" ]] || kill -TERM -- "-$pgid" 2>/dev/null
   kill -TERM "${pids[@]}" 2>/dev/null
+  [[ -z "$pgid" ]] || kill -CONT -- "-$pgid" 2>/dev/null
+  kill -CONT "${pids[@]}" 2>/dev/null
   for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
     alive=""
     [[ -z "$pgid" ]] || ! kill -0 -- "-$pgid" 2>/dev/null || alive=1
     for p in "${pids[@]}"; do kill -0 "$p" 2>/dev/null && alive=1; done
-    [[ -n "$alive" ]] || break
+    [[ -n "$alive" ]] || return 0
     sleep 0.1
   done
+  [[ -z "$pgid" ]] || kill -KILL -- "-$pgid" 2>/dev/null
+  kill -KILL "${pids[@]}" 2>/dev/null
+  return 0
 }
 
 # Teardown as the Lua runs it: cwd the worktree, the saved KEY=VALUE values in front of the
-# journalled command, its output on our stderr. A failure only warns.
+# journalled command, stdin /dev/null, its output on our stderr. A failure only warns. The replay
+# ignores INT and TERM (it must finish), but teardown gets them back: an ignored signal would
+# survive the exec and leave the hook unstoppable.
 run_teardown() { # run_teardown <wt> <values file> <command...>
   local wt="$1" values="$2" line status
   local -a vals=()
@@ -215,7 +223,7 @@ run_teardown() { # run_teardown <wt> <values file> <command...>
     done <"$values"
   fi
   echo "== Running .agent-session/teardown" >&2
-  (cd "$wt" && /usr/bin/env ${vals[@]+"${vals[@]}"} "$@") >&2
+  (trap - INT TERM; cd "$wt" && /usr/bin/env ${vals[@]+"${vals[@]}"} "$@") </dev/null >&2
   status=$?
   [[ $status -eq 0 ]] || echo "agent-session: warning: .agent-session/teardown failed (exit $status)" >&2
 }
