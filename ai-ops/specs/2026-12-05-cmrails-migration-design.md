@@ -144,9 +144,14 @@ below). It runs through `LAUNCH_WRAPPER`, with cwd = the worktree.
 - It may write `KEY=VALUE` lines to `$AGENT_SESSION_VALUES` (KEY `^[A-Z][A-Z0-9_]*$`, one-line value).
   It may also write `ready <label>=<text>` lines, which become extra lines in the `Ready.` block, in
   order, formatted like the existing ones (`"  " .. pad(label .. ":", 11) .. text`).
-- The shared tool saves the values file in the worktree's own git dir (`<gitdir>/agent-session-values`)
-  so `done`, `ls`, `teardown` and a rollback read the same values. That's why the port teardown
-  frees is the port setup chose (ROADMAP "Later" 2).
+- `$AGENT_SESSION_VALUES` **is** the final file, in the worktree's own git dir
+  (`<gitdir>/agent-session-values`), and the shared tool creates it empty before setup runs. So
+  `done`, `ls`, `teardown` and a rollback read the same values, including after a setup that failed or
+  was interrupted partway. That's why the port teardown frees is the port setup chose (ROADMAP
+  "Later" 2).
+- **Contract for setup scripts:** record a value *before* creating the resource it names (write the
+  suffix, then create the DB), so a teardown after a partial setup can find what exists. A teardown
+  must also cope with values that are missing.
 - Its stdout and stderr are shown to the user as progress (`== Running .agent-session/setup` first).
 
 **Values are used in four places:**
@@ -160,7 +165,9 @@ below). It runs through `LAUNCH_WRAPPER`, with cwd = the worktree.
 `LAUNCH_WRAPPER /usr/bin/env <values> <root>/.agent-session/server` in the worktree. `--server`
 without that script is a usage error. cmrails' script runs `PORT=$AGENT_SESSION_PORT bin/dev -m all=1,jobs=0`.
 
-**`teardown`** runs, never fatally (a non-zero exit warns), with the same env and the saved values:
+**`teardown`** runs never fatally (a non-zero exit only warns). Its cwd is the worktree, and it gets
+the same env as setup plus each saved value as an env var; `$AGENT_SESSION_VALUES` points at the same
+file. It runs:
 - in `done`, after the session closes and before processes are stopped and the worktree removed;
 - in the Lua rollback (`worktree.lua:19-34`), before the worktree is removed, only if setup started;
 - **in the launcher's journal replay** (`bin/agent-session:162-211`) for a signalled `new`: the Lua
@@ -212,9 +219,11 @@ without that script is a usage error. cmrails' script runs `PORT=$AGENT_SESSION_
    aborts a later one:
    - **Path guard first.** The path must be exactly `<realpath worktrees>/<valid name>`, not a
      symlink, not the root, and listed by `git worktree list` as a linked worktree of this repo.
-   - **Made-by-agent-session marker.** The worktree must hold a saved Rex ID (`.env` or git dir). That
-     keeps hand-made `release-*` worktrees (AP:141) out of `ls`, `__ships` and `done`. cmrails' old
-     worktrees carry `AGENT_SESSION_REX_ID` in `.env`, so they qualify. `ls`/`__ships` apply the same
+   - **Made-by-agent-session marker.** The worktree must hold either a saved Rex ID (`.env` or git
+     dir) or the inbox path `new` saves in its git dir (`agent-session-inbox`, which every shared-tool
+     `new` writes). That keeps hand-made `release-*` worktrees (AP:141) out of `ls`, `__ships` and
+     `done`. cmrails' old worktrees carry `AGENT_SESSION_REX_ID` in `.env`, so they qualify, and so does
+     a shared-tool worktree whose ID was lost. `ls`/`__ships` apply the same
      marker. The Python panel keeps listing every worktree, which is cosmetic and left as is.
    - Then the existing refusals: uncommitted changes, and the merge check from §5.
    - Close the session, then run teardown.
@@ -251,17 +260,19 @@ New files in cmrails' `.agent-session/` (tracked; the scripts are Rails-specific
     missing (A treated them as fatal; the shared copy only warns).
   - `bundle check || bundle install --quiet`, then `bin/rails tailwindcss:build`, then
     `npm ci --silent --no-audit --no-fund`.
+  - **Port** 3100-3199: taken ports are every sibling worktree's saved `AGENT_SESSION_PORT` plus `lsof`
+    listeners. The first free port wins (A:111-120). It is chosen first, as A did (A:268).
+  - **Values before resources.** It writes `TEST_DB_SUFFIX` and `AGENT_SESSION_PORT` to
+    `$AGENT_SESSION_VALUES`, and appends the same two to the worktree `.env` under the
+    `# --- bin/agent-session ---` header (A:293-298). Rails and `bin/test` read them from there
+    (`config/database.yml:59-63`, `bin/test:124`). Both happen before any database is created.
   - `TEST_DB_SUFFIX=_<name with - as _>`. It checks the name through Rails against
     `campaignmonitor_rails_test<suffix>` (A:122-124), then runs `db:test:prepare`.
-  - **Port** 3100-3199: taken ports are every sibling worktree's saved `AGENT_SESSION_PORT` plus `lsof`
-    listeners. The first free port wins (A:111-120).
-  - It appends `TEST_DB_SUFFIX` and `AGENT_SESSION_PORT` to the worktree `.env` under the
-    `# --- bin/agent-session ---` header (A:293-298), because Rails and `bin/test` read them from there
-    (`config/database.yml:59-63`, `bin/test:124`).
-  - It writes the same two values to `$AGENT_SESSION_VALUES`, plus `ready test db=…` and
-    `ready port=<port>[ (Server tab running)]`.
-- **`teardown`** (bash): runs A's guarded `drop_test_db` (A:126-136) using the saved suffix. FEAT-074
-  (worker DBs) is not part of this.
+  - Last, it writes `ready test db=…` and `ready port=<port>[ (Server tab running)]`.
+- **`teardown`** (bash): runs A's guarded `drop_test_db` (A:126-136), with the suffix derived from
+  `AGENT_SESSION_NAME` (the same rule as setup). So it works even when setup died before writing
+  anything. A port needs no teardown: freeing it is stopping the worktree's processes, which `done`
+  does. FEAT-074 (worker DBs) is not part of this.
 - `server`: `exec env PORT="$AGENT_SESSION_PORT" bin/dev -m all=1,jobs=0`.
 - **`agent-rules.md`**: A's definition of done (A:203-207), which covers:
   - a failing spec first;
@@ -302,7 +313,7 @@ Changed for cmrails on purpose:
 **Changes every repo sees** (record in `agent-session-lua.md`):
 - `controller` rejects unknown `-…` options;
 - `done`'s added steps (guard, marker, TERM, retries, WARNING);
-- `ls`/`__ships`/`done` skip worktrees without a saved Rex ID;
+- `ls`/`__ships`/`done` skip worktrees without the made-by-agent-session marker (§4.4);
 - `controller` resumes instead of saying "already open" when Claude has exited.
 
 ### 8. The switch (cmrails)
@@ -397,14 +408,14 @@ Order matters. Pushing, merging and installing are Nate's call each time. cmrail
   moves it.
 - The "keep your Rex label" line goes in cmrails' `agent-rules.md`, not the shared preamble (that would
   change crm's preamble).
-- The marker rule (saved Rex ID) replaces A's "has a `.env`" rule for hiding release worktrees.
+- The marker rule (saved Rex ID or saved inbox path) replaces A's "has a `.env`" rule for hiding release worktrees.
 - The old controller conversation isn't carried over; it can be resumed by hand.
 - cmrails' `bin/agent-session` stays as a thin wrapper rather than being deleted, so its docs' commands
   keep working. `useProjectScript` is unset because it's no longer needed.
 - The switch is two PRs with a throwaway agent for each, not one (Nate confirmed the shape; the
   pre-merge check of PR 2 via `--branch` is Claude's mechanism).
 - The ship gate is a precondition (step 0), not a last step.
-- Hand-made worktrees without a saved Rex ID (e.g. agent-harbor's own `cmrails-migration` and `queue`)
+- Hand-made worktrees without the marker (e.g. agent-harbor's own `cmrails-migration` and `queue`)
   drop out of `ls`/`__ships`, and `done` refuses them. They get cleaned up by hand.
 - `controller` with `LAUNCH_WRAPPER` set and no opt-in refuses the same way `new` does.
 - `ready` lines print after `branch:` and before `rex:` in the `Ready.` block.

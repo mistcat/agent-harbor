@@ -234,8 +234,9 @@ git commit -m "Notes: rex.exec.start streaming and signals under rex do"
   word resolved by `util.which`. If it isn't found it dies:
   `LAUNCH_WRAPPER program not found: <word>`. Every pane command (Claude in `new` and `controller`,
   Tests, Shell, and later Server) goes through it.
-- Produces `panel.block(panel_bin, dir, args)` and `panel.beside(node, panel_bin, dir, args)`. `args`
-  is appended to `command`. The callers pass `cfg.panel_args`. `M.solo` passes `{}`.
+- Produces `panel.block(panel_bin, dir, args)`, `panel.beside(node, panel_bin, dir, args)` and
+  `panel.split(sid, block_id, panel_bin, dir, args)`. `args` is appended to `command`. The callers
+  pass `cfg.panel_args`, including `controller.panel` (the `panel` subcommand). `M.solo` passes `{}`.
 
 - [ ] **Step 1: Write failing outcome tests in `tests/test_settings.py`.** Write the config into
   `world.repo/.agent-session/config`; it is git-ignored in the world (`test_outcomes.py:79`). Set the
@@ -257,7 +258,7 @@ git commit -m "Notes: rex.exec.start streaming and signals under rex do"
   - **`test_wrapper_without_opt_in_refuses`:** `LAUNCH_WRAPPER` set and no opt-in. `new a1` exits 1
     with the opt-in message and leaves no worktree. `controller` refuses the same way.
   - **`test_panel_args_passed`:** with `PANEL_ARGS=--also-repo ~/x`, the agent-panel fake's recorded
-    argv ends with `--also-repo <HOME>/x`.
+    argv ends with `--also-repo <HOME>/x`, both for `new` and for `agent-session panel a1`.
   - **`test_defaults_unchanged`:** the existing golden preamble and output tests still pass. Run
     `tests/test_outcomes.py` and `tests/test_prompt_file.py` with no edits.
 - [ ] **Step 2: Add to `tests/lua/test_prompts.lua`:** `test_push_task_line`. With
@@ -290,8 +291,17 @@ git commit -m "Notes: rex.exec.start streaming and signals under rex do"
     and `_VALUES`.
   - `M.run(cfg, which, ctx) -> ok:boolean, code`. It runs `util.wrap(cfg, {"/usr/bin/env", env..., cfg.hooks[which]})`
     with cwd = `ctx.wt`, streaming per Task 1's result.
-  - `M.values_path(wt) -> string`, i.e. `<git-dir of wt>/agent-session-values`.
+  - `M.values_path(wt) -> string`, i.e. `<git-dir of wt>/agent-session-values`. This is the
+    **final** file. `new` creates it empty before setup, and `AGENT_SESSION_VALUES` points straight
+    at it, so the values a partial setup wrote survive into a rollback (spec §3, "Values before
+    resources").
   - `M.read_values(wt) -> {vars = {{key,val}...}, ready = {{label,text}...}}`.
+  - Teardown's env is `M.env(...)` plus each saved value as `KEY=VALUE`, and its cwd is the worktree.
+    That holds everywhere it runs: `done`, the Lua rollback, and the bash replay, which runs it as
+    `(cd "$wt" && "${teardown[@]}")`.
+- Test plumbing: add `"PORT_X"`, `"AGENT_SESSION_SERVER"`, `"AGENT_SESSION_ROLE"` and
+  `"AGENT_SESSION_CONTROLLER_ID_FILE"` to `_RECORD_ENV` (`tests/rexserver.py:20`). The fakes only
+  record the keys listed there.
 - File format of `agent-session-values`, written by the hook:
   - `KEY=VALUE` lines (KEY `^[A-Z][A-Z0-9_]*$`);
   - `ready <label>=<text>` lines;
@@ -322,8 +332,13 @@ git commit -m "Notes: rex.exec.start streaming and signals under rex do"
   - **`test_setup_failure_rolls_back_and_runs_teardown`:** setup exits 3, and teardown records that it
     ran and the values it saw. `new` exits 3, prints `== Setup failed; rolling back`, teardown ran,
     and no worktree, session or `agent/<name>` branch is left.
-  - **`test_signal_during_setup_runs_teardown`:** setup sleeps 30. SIGINT the launcher at 1 s. Then
-    teardown has run, there's no worktree and no branch, and the exit is 130.
+  - **`test_signal_during_setup_runs_teardown`:**
+    - Setup writes `PORT_X=3101` to `$AGENT_SESSION_VALUES`, then sleeps 30.
+    - SIGINT the launcher at 1 s.
+    - Then teardown has run, with cwd = the worktree path and `PORT_X=3101` in its env. There's no
+      worktree and no branch, and the exit is 130.
+  - **`test_partial_setup_values_reach_teardown`:** setup writes `PORT_X=3101`, then exits 3. The
+    rollback's teardown records `PORT_X=3101`.
   - **`test_done_runs_teardown_with_saved_values`:** setup writes `PORT_X=3101`. After `done a1`,
     teardown recorded `PORT_X=3101` and ran before the worktree was removed (it records whether
     `$AGENT_SESSION_WORKTREE` exists).
@@ -345,12 +360,15 @@ git commit -m "Notes: rex.exec.start streaming and signals under rex do"
 - [ ] **Step 2:** Add `test_fill_replaces_known_and_warns_unknown` to `tests/lua/test_prompts.lua`.
 - [ ] **Step 3:** Run them. Expected: FAIL.
 - [ ] **Step 4: Implement `hooks.lua`.** Then wire `worktree.new`:
-  1. Journal `setup` and the `teardown_arg` lines.
-  2. Print `== Running .agent-session/setup`, then `hooks.run(setup)`. A non-zero exit raises inside
+  1. Create the empty values file.
+  2. Journal `setup` and the `teardown_arg` lines (the full wrapped command, which ends in the
+     teardown path). Journal `wt` first, as today.
+  3. Print `== Running .agent-session/setup`, then `hooks.run(setup)`. A non-zero exit raises inside
      the pcall, giving rollback.
-  3. Copy the values file into place, using `hooks.values_path`; setup writes to a temp file named
-     by `AGENT_SESSION_VALUES`.
   4. Use `read_values` to fill the Claude env and the preamble, then print the `ready` lines.
+
+  The replay reads the values file itself, as `KEY=VALUE` lines only, and passes the values through
+  `/usr/bin/env` in front of the journalled command.
 - [ ] **Step 5:** Rollback (`worktree.lua:19-34`) runs teardown when setup was journalled, before
   `worktree remove`.
 - [ ] **Step 6:** `done` runs teardown after the session closes and before removal. A failure warns.
@@ -467,6 +485,12 @@ git commit -m "Notes: rex.exec.start streaming and signals under rex do"
   Update any golden usage test in the same commit, since this is an intended change. List it in
   Task 12's deviations.
 - [ ] **Step 4:** Full suite. Expected: PASS.
+  - **Existing-test inventory:**
+    - the golden usage text (grep `tests/golden/` and `test_outcomes.py` for `USAGE`/`usage`): change
+      it to the new text;
+    - `test_outcomes.py:781` `test_rexclaude_prompt_words_extend_controller_prompt`: keep (plain
+      words);
+    - every other controller test: keep, unedited.
 - [ ] **Step 5: Commit:** `"--model/--advisor on new and controller; controller rejects unknown options"`.
 
 ### Task 8: Controller resume, and the Stop hook's controller role
@@ -517,6 +541,12 @@ git commit -m "Notes: rex.exec.start streaming and signals under rex do"
   The new block is labelled `rexids.CLAUDE_LABEL`. A failed session read dies (already true,
   `rexids.lua:14-18`).
 - [ ] **Step 4:** Full suite. Expected: PASS.
+  - **Existing-test inventory: keep all controller tests unedited.**
+    - `test_outcomes.py:639` (reopen), `:648` (rename), `:959` (stale id), and
+      `test_switch_without_claude.py:20` stay valid. The fake claude execs `sleep 600`
+      (`tests/rexserver.py:163`), so its Claude block stays alive and "open" still means open.
+    - `test_controller_session_and_prompt` (`test_outcomes.py:576`) asserts on argv. If it pins the
+      full argv, change it to allow the added `--session-id <uuid>`, and say so in the commit.
 - [ ] **Step 5: Commit:** `"controller: resume the recorded conversation when Claude has exited; Stop hook records it"`.
 
 ### Task 9: Hardened `done`, and the saved-ID marker for `ls`/`__ships`
@@ -526,8 +556,19 @@ git commit -m "Notes: rex.exec.start streaming and signals under rex do"
 - Test: new `tests/test_done_hardening.py`
 
 **Interfaces:**
-- Produces `inspect.agent_names(cfg) -> list`: the `worktree_names` filtered to those where
-  `rexids.saved(wt) ~= nil`. `ls` and `ships` use it, and `worktree_names` stays as is.
+- Produces `rexids.made_by_us(wt) -> boolean`. It is true when `rexids.saved(wt) ~= nil`, or when the
+  worktree's git dir holds a non-empty `agent-session-inbox` (written by every `new`,
+  `worktree.lua:63`).
+- Produces `inspect.agent_names(cfg) -> list`: the `worktree_names` filtered by `made_by_us`. `ls` and
+  `ships` use it, and `worktree_names` stays as is.
+- **Existing-test inventory:**
+  - `tests/lua/test_ships.lua:54-57`: `a3` has no saved ID and is found by its label. **Change:** extend
+    that suite's `exec_handler` to answer `git rev-parse --absolute-git-dir` for `a3`, write an
+    `agent-session-inbox` there, and keep the test's assertions.
+  - `test_outcomes.py:331` `test_agent_without_saved_id_falls_back_to_the_label`: **keep** unedited. It
+    only rewrites `.env`, and the git-dir inbox file still marks it.
+  - `test_outcomes.py:1040, 1054` (impostor tests): keep.
+  - Every existing `done` test: keep.
 - Produces `worktree.assert_inside(cfg, name) -> realpath`. It is a port of cmrails
   `assert_inside_worktrees` (`bin/agent-session:141-154`), with the same messages (prefix
   `agent-session: `), plus a check that `git worktree list --porcelain` lists it.
@@ -535,8 +576,8 @@ git commit -m "Notes: rex.exec.start streaming and signals under rex do"
 - [ ] **Step 1: Write the failing tests.**
   - **`test_done_refuses_worktree_without_saved_id`:**
     - `git worktree add <worktrees>/release-1 -b rel` by hand gives `done release-1` exit 1 with
-      `release-1 wasn't made by agent-session (no saved Rex ID); not touching it`. The worktree
-      stays, and `ls` doesn't list it.
+      `release-1 wasn't made by agent-session; not touching it`. The worktree stays, and `ls` doesn't
+      list it.
     - With `PREFIX=`, a session labelled `release-1` exists and stays open.
   - **`test_done_refuses_symlinked_worktree`:** `<worktrees>/s1` is a symlink to another worktree.
     `done s1` exits 1 with `… is a symlink; not touching it`.
@@ -670,13 +711,18 @@ deployed by Nate.
   parameter).
 - `setup` does the spec §6 steps in order, using `AGENT_SESSION_*`:
   1. the copy check;
-  2. bundle, tailwind, npm;
-  3. the suffix and its check through Rails;
-  4. `db:test:prepare`;
-  5. the port;
-  6. append to `.env` under `# --- bin/agent-session ---`;
-  7. write the values, including `ready test db=campaignmonitor_rails_test<suffix>` and
-     `ready port=<port>` (with ` (Server tab running)` when `AGENT_SESSION_SERVER=1`).
+  2. the port;
+  3. write `TEST_DB_SUFFIX` and `AGENT_SESSION_PORT` to `$AGENT_SESSION_VALUES`, and append them to
+     `.env` under `# --- bin/agent-session ---`. This comes **before** any DB exists ("values before
+     resources", spec §3);
+  4. bundle, tailwind, npm;
+  5. the suffix check through Rails, then `db:test:prepare`;
+  6. the `ready` lines: `ready test db=campaignmonitor_rails_test<suffix>` and `ready port=<port>`
+     (with ` (Server tab running)` when `AGENT_SESSION_SERVER=1`).
+
+  `teardown` derives the suffix from `AGENT_SESSION_NAME` with `suffix_for`, not from the values, so
+  it works after a setup that died at any step. Add to the Step 1 spec: `teardown` with only
+  `AGENT_SESSION_NAME=def-1` set calls the `bin/rails` stub to drop `campaignmonitor_rails_test_def_1`.
 
   A brief (`AGENT_SESSION_MODE=brief`) still gets a port, as today: cmrails `bin/agent-session:268`
   runs `free_port` for every `new`.
@@ -706,7 +752,8 @@ deployed by Nate.
   - `git config --local agent-session.runHooks true`;
   - `git config --local --unset agent-session.useProjectScript`;
   - `git pull` on main.
-- [ ] **Step 2:** `~/.local/bin/agent-session new zz-switch --server --prompt "Run ruby -v, bin/test fast, curl -s -o /dev/null -w '%{http_code}' localhost:\$AGENT_SESSION_PORT; report the three results."`
+- [ ] **Step 2:** `~/.local/bin/agent-session new zz-switch --server --prompt "Run ruby -v, bin/test fast, curl -s -o /dev/null -w '%{http_code}' localhost:\$AGENT_SESSION_PORT; then create zz.txt and commit it. Report the three results."`
+  The commit makes the branch unmerged, so `done` keeps it.
 - [ ] **Step 3:** Check every item in spec §8 step 3, and record them in a scratch checklist:
   - the report lands in `tmp/agent-inbox`;
   - Ruby 3.4.13;
@@ -719,6 +766,14 @@ deployed by Nate.
   - the worktree is gone and the branch is kept.
 - [ ] **Step 5:** A signalled `new zz-sig`: Ctrl-C during setup. Check that rollback ran, including the
   DB drop.
+- [ ] **Step 6: Under the wrapper.** This is the spec's second "verify before relying on it" item.
+  While zz-switch is open:
+  - Check that agent-panel shows its Rex status, and that a question asked by that Claude shows as
+    blocked. The `Claude` block is found under `mise exec`.
+  - Optional, Nate's call, because it restarts his real Rex server: restart Rex and record whether
+    the agent comes back, which Ruby its Bash tool gets, and whether its Stop hook still reports.
+  - Record the findings in agent-harbor's `ai-ops/local-config/agent-session-lua.md`, under "Known
+    limits".
 
 ### Task 15: PR 2, the flip, checked before merge
 
@@ -736,6 +791,10 @@ deployed by Nate.
 
 - [ ] **Step 1:** Make the edits. `bin/test fast` and `bin/rubocop` must be green.
 - [ ] **Step 2:** Commit and push the branch. Nate opens PR 2. CI's full RSpec job must go green.
+- [ ] **Step 2b:** Remove the hand-made build worktree
+  (`git -C ~/Code/campaignmonitor-rails worktree remove <path>`; the branch stays). Git refuses a
+  `--branch` that is checked out in another worktree (`worktree.lua:123`). Do the same after PR 1, so
+  `-worktrees/` holds only agent worktrees.
 - [ ] **Step 3: Pre-merge check.**
   - Run `agent-session new zz-flip --branch <pr2 branch> --prompt "Say hello and stop."`. The report
     must land in `tmp/agent-inbox`; that proves the user-level hook (no project hook in that tree).
