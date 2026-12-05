@@ -43,6 +43,29 @@ function M.preamble(cfg, wt, branch, vars)
   }))
 end
 
+-- The preamble put before a brief's task (`new --brief`); the caller adds "\n" and the task. Ported
+-- from the cmrails bash brief_preamble, with origin/<base> and <root>/<brief_dir>/ for its fixed
+-- paths; what was cmrails-specific lives in brief-rules.md (filled with vars, like agent-rules.md).
+function M.brief_preamble(cfg, wt, vars)
+  local rules = config.text(cfg, "brief-rules.md")
+  if vars then rules = M.fill(rules, vars, "brief-rules.md") end
+  return util.strip_newlines(table.concat({
+    "You are doing read-only analysis in a detached checkout of origin/", cfg.base, " at ", wt, ". Before\n",
+    "anything else, run `pwd` and confirm it is ", wt, ".\n",
+    "\n",
+    "- Don't change the app. The only files you may write are the output file(s) your\n",
+    "  task names under ", cfg.root, "/", cfg.brief_dir, "/.\n",
+    "- You may make throwaway edits and specs in ", wt, " to confirm a root cause, but revert\n",
+    "  them before you finish: `git -C ", wt, " status --porcelain` must come back empty.\n",
+    "- Don't commit, push, open PRs or comment on GitHub.\n",
+    rules,
+    "- When you stop, end with your report as your last message: a Stop hook delivers it to the\n",
+    "  controller. Never type into another Rex session or pane (the controller's included).\n",
+    "\n",
+    "Task:\n",
+  }))
+end
+
 -- The controller's prompt, with `extra` (the words given after `controller`) after a blank line.
 function M.controller(cfg, extra)
   local text = util.strip_newlines(table.concat({

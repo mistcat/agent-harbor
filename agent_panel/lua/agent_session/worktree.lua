@@ -42,7 +42,7 @@ end
 
 -- The worktree's Rex session: Agent window (Claude, with the panel split beside it unless
 -- PANEL=0) and a Tests window running the caller's $SHELL, kept open, not focused.
-local function open_session(cfg, made, name, wt, branch, prompt, claude, values, server)
+local function open_session(cfg, made, name, wt, branch, prompt, claude, values, server, brief)
   local label = cfg.prefix .. name
   util.say("== Opening Rex session '" .. label .. "'")
   local panel_bin, panel_missing
@@ -57,7 +57,9 @@ local function open_session(cfg, made, name, wt, branch, prompt, claude, values,
     agent[#agent + 1] = a
   end
   if prompt ~= "" then
-    agent[#agent + 1] = prompts.preamble(cfg, wt, branch, values and values.vars) .. "\n" .. prompt
+    local vars = values and values.vars
+    local preamble = brief and prompts.brief_preamble(cfg, wt, vars) or prompts.preamble(cfg, wt, branch, vars)
+    agent[#agent + 1] = preamble .. "\n" .. prompt
   end
   local layout = { block = { flavor = panel.FLAVOR, label = rexids.CLAUDE_LABEL,
                            options = { command = util.wrap(cfg, agent), cwd = wt } } }
@@ -112,8 +114,8 @@ end
 -- stop setup's processes and run teardown before it removes the worktree. A failed setup leaves
 -- with its exit status, into the rollback (which runs teardown). Returns the values, or nil when
 -- there is no setup.
-local function run_setup(cfg, made, name, wt, branch, server)
-  local ctx = { name = name, wt = wt, branch = branch, mode = "agent", server = server,
+local function run_setup(cfg, made, name, wt, branch, server, brief)
+  local ctx = { name = name, wt = wt, branch = branch, mode = brief and "brief" or "agent", server = server,
                 values_file = hooks.values_path(wt) }
   -- How `new` launched, for `done`'s teardown (same AGENT_SESSION_MODE/SERVER as setup got).
   local lok, lerr = hooks.write_launch(wt, ctx)
@@ -152,11 +154,15 @@ function M.new(args, cfg, usage)
   local name = argv[2]
   if name == nil or name == "" then usage() end
   local branch, prompt = "", ""
-  local server = false
+  local server, brief = false, false
   local i = 3
   while argv[i] ~= nil do
     local opt, val = argv[i], argv[i + 1]
-    if opt == "--server" then
+    if opt == "--brief" then
+      -- A flag, no value.
+      brief = true
+      i = i + 1
+    elseif opt == "--server" then
       -- A flag, no value.
       if not cfg.hooks.server then usage() end
       server = true
@@ -176,6 +182,8 @@ function M.new(args, cfg, usage)
       i = i + 2
     end
   end
+  if brief and (branch ~= "" or server) then usage() end
+  if brief and prompt == "" then util.die("--brief needs --prompt or --prompt-file") end
   M.valid_name(name)
   config.require_opt_in(cfg)
   hooks.warn_unusable(cfg)
@@ -198,7 +206,11 @@ function M.new(args, cfg, usage)
   local made = { wt = wt }
   -- The local base branch can lag origin (someone else pushed), so fetch first and fail rather
   -- than start from a stale one.
-  if branch ~= "" then
+  if brief then
+    -- Detached at origin/<base>: no branch, so nothing is journalled as one and none is ever deleted.
+    util.must({ "git", "-C", cfg.root, "fetch", "--quiet", "origin", cfg.base })
+    util.must({ "git", "-C", cfg.root, "worktree", "add", "--quiet", "--detach", wt, "origin/" .. cfg.base })
+  elseif branch ~= "" then
     util.run({ "git", "-C", cfg.root, "fetch", "--quiet", "origin", branch }, { stdout = false, stderr = false })
     util.must({ "git", "-C", cfg.root, "worktree", "add", "--quiet", wt, branch })
   else
@@ -225,10 +237,11 @@ function M.new(args, cfg, usage)
     end
     local direnv = util.which("direnv")
     if direnv then util.run({ direnv, "allow", wt }, { stdout = false, stderr = false }) end
-    if next(cfg.hooks) then values = run_setup(cfg, made, name, wt, branch, server) end
+    if next(cfg.hooks) then values = run_setup(cfg, made, name, wt, branch, server, brief) end
     sid = open_session(cfg, made, name, wt, branch, prompt, claude, values,
                        server and { name = name, wt = wt, branch = branch, mode = "agent", server = true,
-                                    values_file = hooks.values_path(wt) })
+                                    values_file = hooks.values_path(wt) },
+                       brief)
   end)
   if not ok then rollback(cfg, made, err) end
   -- Set up: from here a signal (say while the summary prints) must undo nothing, so tell the
@@ -238,7 +251,7 @@ function M.new(args, cfg, usage)
   io.stdout:write("\n",
     "Ready.\n",
     "  worktree:  ", wt, "\n",
-    "  branch:    ", branch, "\n")
+    "  branch:    ", brief and ("none (detached at origin/" .. cfg.base .. ", read-only brief)") or branch, "\n")
   for _, r in ipairs(values and values.ready or {}) do
     io.stdout:write(string.format("  %-11s%s\n", r[1] .. ":", r[2]))
   end
@@ -263,8 +276,12 @@ function M.done(args, cfg, usage)
     if util.strip_newlines(status) ~= "" then
       util.die(wt .. " has uncommitted changes (use --force to discard)")
     end
-    local unmerged = util.strip_newlines(util.must_output({ "git", "-C", cfg.root, "log", "--oneline",
-                                                            cfg.base .. ".." .. branch }))
+    -- A brief's detached checkout has no branch, so there is nothing to be merged.
+    local unmerged = ""
+    if branch ~= "" then
+      unmerged = util.strip_newlines(util.must_output({ "git", "-C", cfg.root, "log", "--oneline",
+                                                        cfg.base .. ".." .. branch }))
+    end
     if unmerged ~= "" then
       util.die(branch .. " has commits that aren't merged into " .. cfg.base .. " (use --force to abandon):\n"
                .. unmerged)

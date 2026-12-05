@@ -52,6 +52,34 @@ function TestPrompts:test_agent_prompt_with_rules()
   lu.assertEquals(got, golden("agent-prompt-with-rules.txt", { WORKTREE = WT, ROOT = ROOT }))
 end
 
+function TestPrompts:test_brief_preamble_text()
+  self.cfg.brief_dir = "docs/briefs"
+  H.write(self.dir .. "/brief-rules.md", "- RULE {{PORT}}: be careful.\n")
+  local got = prompts.brief_preamble(self.cfg, WT, { { "PORT", "3101" } })
+  lu.assertEquals(got, table.concat({
+    "You are doing read-only analysis in a detached checkout of origin/trunk at ", WT, ". Before\n",
+    "anything else, run `pwd` and confirm it is ", WT, ".\n",
+    "\n",
+    "- Don't change the app. The only files you may write are the output file(s) your\n",
+    "  task names under ", ROOT, "/docs/briefs/.\n",
+    "- You may make throwaway edits and specs in ", WT, " to confirm a root cause, but revert\n",
+    "  them before you finish: `git -C ", WT, " status --porcelain` must come back empty.\n",
+    "- Don't commit, push, open PRs or comment on GitHub.\n",
+    "- RULE 3101: be careful.\n",
+    "- When you stop, end with your report as your last message: a Stop hook delivers it to the\n",
+    "  controller. Never type into another Rex session or pane (the controller's included).\n",
+    "\n",
+    "Task:",
+  }))
+end
+
+function TestPrompts:test_brief_preamble_without_rules()
+  self.cfg.brief_dir = "docs/defects"
+  local got = prompts.brief_preamble(self.cfg, WT)
+  lu.assertStrContains(got, ROOT .. "/docs/defects/.\n- You may make")
+  lu.assertStrContains(got, "come back empty.\n- Don't commit, push, open PRs or comment on GitHub.\n- When you stop")
+end
+
 function TestPrompts:test_controller_prompt()
   lu.assertEquals(prompts.controller(self.cfg, ""),
                   golden("controller-prompt.txt", { ROOT = ROOT, PRACTICE_DOC = DOC }))
