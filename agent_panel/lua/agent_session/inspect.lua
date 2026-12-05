@@ -25,8 +25,17 @@ function M.worktree_names(cfg)
   return names
 end
 
-function M.ls(args, cfg)
+-- The worktree_names that `new` made (rexids.made_by_us): the agents `ls` and `__ships` list.
+function M.agent_names(cfg)
+  local names = {}
   for _, name in ipairs(M.worktree_names(cfg)) do
+    if rexids.made_by_us(cfg.worktrees .. "/" .. name) then names[#names + 1] = name end
+  end
+  return names
+end
+
+function M.ls(args, cfg)
+  for _, name in ipairs(M.agent_names(cfg)) do
     local wt = cfg.worktrees .. "/" .. name
     local branch = util.strip_newlines(util.sh({ "git", "-C", wt, "branch", "--show-current" }).stdout)
     local state = rexids.agent_sid(cfg, name) and "open" or "closed"

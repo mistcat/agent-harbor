@@ -1,0 +1,177 @@
+"""`done` hardened (spec §4.4): the path guard, the made-by-agent-session marker (also applied by `ls` and
+`__ships`), TERM to processes working in the worktree, removal retries, the leftover-folder delete and the
+still-on-disk WARNING. Failures are induced for real (a mode-0500 folder, a `chflags uchg` file) and always
+undone, so nothing undeletable is left under tmp."""
+import json
+import os
+import subprocess
+import threading
+
+from tests.test_outcomes import SESSION, git, impostor, ls_line, new, real
+
+
+def hand_made(world, name="release-1", branch="rel"):
+    """A worktree under <worktrees> made with plain git, not `new`: no saved Rex ID, no saved inbox."""
+    wt = world.wt(name)
+    git(world.repo, "worktree", "add", "-q", str(wt), "-b", branch)
+    return wt
+
+
+def wt_path(world, name):
+    """The worktree path as agent-session names it: <real worktrees>/<name> (the last part not resolved)."""
+    return f"{real(world.worktrees)}/{name}"
+
+
+def listed(world, wt):
+    return f"worktree {real(wt)}" in git(world.repo, "worktree", "list", "--porcelain")
+
+
+def test_done_refuses_worktree_without_saved_id(world):
+    (world.repo / ".agent-session").mkdir()
+    (world.repo / ".agent-session" / "config").write_text("PREFIX=\n")
+    new(world, "a1")
+    wt = hand_made(world)
+    other = impostor(world, "release-1")  # a session someone opened under the worktree's name
+    r = world.session("done", "release-1")
+    assert (r.returncode, r.stdout) == (1, "")
+    assert r.stderr == "agent-session: release-1 wasn't made by agent-session; not touching it\n"
+    assert wt.exists() and listed(world, wt)
+    assert other in [s["session_id"] for s in world.server.sessions()]
+    assert git(world.repo, "branch", "--list", "rel")
+    assert world.session("ls").stdout == ls_line("a1", "agent/a1", "open") + "\n"
+
+
+def test_done_refuses_symlinked_worktree(world):
+    new(world, "a1")
+    link = world.worktrees / "s1"
+    os.symlink(world.wt("a1"), link)
+    r = world.session("done", "s1")
+    assert (r.returncode, r.stdout) == (1, "")
+    assert r.stderr == f"agent-session: {wt_path(world, 's1')} is a symlink; not touching it\n"
+    assert world.wt("a1").exists() and world.sid_of("proj-a1")
+
+
+def test_done_refuses_folder_git_doesnt_list(world):
+    """A folder that looks marked (a saved Rex ID in .env) but isn't a worktree of this repo."""
+    world.worktrees.mkdir()
+    folder = world.wt("x1")
+    folder.mkdir()
+    (folder / ".env").write_text("AGENT_SESSION_REX_ID=sid-x\n")
+    r = world.session("done", "x1")
+    assert (r.returncode, r.stdout) == (1, "")
+    assert r.stderr == (f"agent-session: {wt_path(world, 'x1')} isn't a worktree of {real(world.repo)}; "
+                        "not touching it\n")
+    assert (folder / ".env").exists()
+
+
+def test_done_refuses_detached_with_commits(world):
+    new(world, "a1")
+    wt = world.wt("a1")
+    git(wt, "checkout", "-q", "--detach")
+    (wt / "work.txt").write_text("work\n")
+    git(wt, "add", "work.txt")
+    git(wt, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "detached work")
+    sha = git(wt, "log", "--oneline", "-1")
+    r = world.session("done", "a1")
+    assert (r.returncode, r.stdout) == (1, "")
+    assert r.stderr == (f"agent-session: {wt_path(world, 'a1')} has commits on a detached HEAD that would be lost "
+                        f"(use --force to abandon):\n{sha}\n")
+    assert wt.exists() and world.sid_of("proj-a1")
+    r = world.session("done", "a1", "--force")
+    assert r.returncode == 0, r.stderr
+    assert not wt.exists()
+
+
+def test_done_stops_processes_in_worktree(world):
+    new(world, "a1")
+    wt = world.wt("a1")
+    proc = subprocess.Popen(["sleep", "300"], cwd=wt)
+    # Reaped as soon as it exits, so a TERMed sleep isn't left a zombie that still answers kill -0.
+    reaper = threading.Thread(target=proc.wait)
+    reaper.start()
+    try:
+        # Run from inside the worktree, under a shell also working there: the shell, the launcher and
+        # `rex do` all have their cwd inside, and none of them may be stopped.
+        r = subprocess.run(["/bin/sh", "-c", '"$1" done a1; echo "exit $?"; echo survived', "sh", str(SESSION)],
+                           cwd=wt, env=world.env, capture_output=True, text=True, timeout=60)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+        reaper.join(10)
+    assert proc.returncode == -15, proc.returncode
+    assert f"== Stopped process {proc.pid} (sleep)\n" in r.stdout
+    assert "still running" not in r.stdout
+    assert r.stdout.endswith("exit 0\nsurvived\n"), (r.stdout, r.stderr)
+    assert not wt.exists() and not listed(world, wt)
+    assert "== Deleted merged branch agent/a1" in r.stdout
+
+
+def run_done_and_on(world, line, action, *args):
+    """Run `done` and call action() once `line` appears on its stdout. Returns (code, stdout, stderr)."""
+    p = subprocess.Popen([str(SESSION), "done", *args], cwd=world.repo, env=world.env,
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    out = []
+    try:
+        for got in p.stdout:
+            out.append(got)
+            if got.rstrip("\n") == line:
+                action()
+        err = p.stderr.read()
+        p.wait(60)
+    finally:
+        if p.poll() is None:
+            p.kill()
+    return p.returncode, "".join(out), err
+
+
+def test_done_retries_and_cleans_leftover(world):
+    new(world, "a1")
+    wt = world.wt("a1")
+    locked = wt / "zlock"
+    locked.mkdir()
+    (locked / "f").write_text("x\n")
+    locked.chmod(0o500)
+    timer = threading.Timer(1.5, lambda: locked.exists() and locked.chmod(0o700))
+    try:
+        code, out, err = run_done_and_on(world, "   (git worktree remove failed, try 1 of 3)", timer.start,
+                                         "a1", "--force")
+    finally:
+        timer.cancel()
+        if timer.is_alive():
+            timer.join()
+        if locked.exists():
+            locked.chmod(0o700)
+    assert code == 0, (out, err)
+    assert "   (git worktree remove failed, try 1 of 3)\n" in out
+    assert f"== Deleted leftover folder {real(world.worktrees)}/a1\n" in out
+    assert not wt.exists() and not listed(world, wt)
+    assert "== Deleted merged branch agent/a1\n" in out
+
+
+def test_done_warns_when_folder_survives(world):
+    new(world, "a1")
+    wt = world.wt("a1")
+    stuck = wt / "stuck"
+    stuck.write_text("x\n")
+    subprocess.run(["chflags", "uchg", str(stuck)], check=True)
+    try:
+        r = world.session("done", "a1", "--force")
+        assert r.returncode == 1, (r.stdout, r.stderr)
+        path = wt_path(world, "a1")
+        assert r.stderr.endswith(f"agent-session: WARNING: {path} is still on disk; "
+                                 f"delete it by hand (rm -r -f -- '{path}')\n"), r.stderr
+        assert "   (git worktree remove failed, try 3 of 3)\n" in r.stdout
+        assert wt.exists() and not listed(world, wt)  # pruned, so `new` could reuse the name once it's gone
+        assert "== Deleted merged branch agent/a1\n" in r.stdout
+    finally:
+        subprocess.run(["chflags", "-R", "nouchg", str(wt)], check=False)
+    subprocess.run(["rm", "-rf", str(wt)], check=True)
+    assert not wt.exists()
+
+
+def test_ships_skips_unmarked_worktrees(world):
+    new(world, "a1")
+    hand_made(world)
+    r = world.session("__ships", "--json")
+    assert r.returncode == 0, r.stderr
+    assert [s["name"] for s in json.loads(r.stdout)["ships"]] == ["controller", "a1"]

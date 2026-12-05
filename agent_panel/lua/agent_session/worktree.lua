@@ -9,8 +9,12 @@ local hooks = require("agent_session.hooks")
 
 local M = {}
 
+local function is_valid_name(name)
+  return name:match("^[a-z0-9][a-z0-9%-]*$") ~= nil and #name <= 41
+end
+
 function M.valid_name(name)
-  if not (name:match("^[a-z0-9][a-z0-9%-]*$") and #name <= 41) then
+  if not is_valid_name(name) then
     util.die("name must be lowercase letters, digits and dashes: '" .. name .. "'")
   end
 end
@@ -274,6 +278,167 @@ function M.new(args, cfg, usage)
   return 0
 end
 
+-- A directory's real path (`cd <path> && pwd -P`), or nil when it can't be resolved.
+local function resolve(path)
+  local r = util.run({ "/bin/sh", "-c", 'cd "$1" 2>/dev/null && pwd -P', "sh", path }, { stderr = false })
+  local real = r.ok and util.strip_newlines(r.stdout) or ""
+  if real == "" then return nil end
+  return real
+end
+
+-- The path checks before anything in a worktree folder is stopped or removed (cmrails'
+-- assert_inside_worktrees): <worktrees>/<name> must be a valid agent name, not a symlink, resolve
+-- to exactly <real worktrees>/<name>, and not be the main checkout. Returns the real path, or nil
+-- and why not.
+local function check_path(cfg, name)
+  local path = cfg.worktrees .. "/" .. name
+  if not is_valid_name(name) then return nil, "'" .. name .. "' isn't a valid agent name; not touching " .. path end
+  if util.test("-L", path) then return nil, path .. " is a symlink; not touching it" end
+  local real, worktrees_real = resolve(path), resolve(cfg.worktrees)
+  if not real or not worktrees_real then return nil, "can't resolve " .. path .. "; not touching it" end
+  if real ~= worktrees_real .. "/" .. name then
+    return nil, path .. " resolves to " .. real .. ", outside " .. cfg.worktrees .. "; not touching it"
+  end
+  if real == resolve(cfg.root) then return nil, path .. " is the main checkout; not touching it" end
+  return real
+end
+
+-- Whether `git worktree list` names the worktree (by its path or its real path); nil when the
+-- listing fails.
+local function git_lists(cfg, path, real)
+  local r = util.run({ "git", "-C", cfg.root, "worktree", "list", "--porcelain" }, { stderr = false })
+  if not r.ok then return nil end
+  for line in util.lines(r.stdout) do
+    if line == "worktree " .. real or line == "worktree " .. path then return true end
+  end
+  return false
+end
+
+-- check_path, plus: git lists it as a worktree of this repo. Dies with why not; returns the real path.
+function M.assert_inside(cfg, name)
+  local path = cfg.worktrees .. "/" .. name
+  local real, err = check_path(cfg, name)
+  if not real then util.die(err) end
+  if not git_lists(cfg, path, real) then util.die(path .. " isn't a worktree of " .. cfg.root .. "; not touching it") end
+  return real
+end
+
+-- This `rex do` and every process above it (the launcher, the shell that ran it, ...), so `done`
+-- never stops its caller: a child shell's $PPID is this process, then up through one process-table
+-- snapshot. Empty when that can't be read.
+local function ancestor_pids()
+  local r = util.run({ "/bin/sh", "-c", 'echo "$PPID"; exec ps -A -o pid= -o ppid='}, { stderr = false })
+  local keep = {}
+  if not r.ok then return keep end
+  local parent, pid = {}, nil
+  for line in util.lines(r.stdout) do
+    if pid == nil then
+      pid = tonumber(line)
+    else
+      local p, pp = line:match("^%s*(%d+)%s+(%d+)")
+      if p then parent[tonumber(p)] = tonumber(pp) end
+    end
+  end
+  local n = 0
+  while pid and pid > 0 and not keep[pid] and n < 1000 do
+    keep[pid] = true
+    pid = parent[pid]
+    n = n + 1
+  end
+  return keep
+end
+
+local function proc_name(pid)
+  local r = util.run({ "ps", "-o", "comm=", "-p", tostring(pid) }, { stderr = false })
+  local comm = r.ok and util.strip_newlines(r.stdout) or ""
+  if comm == "" then return "?" end
+  return comm
+end
+
+-- The pids in list still running (a zombie, already exited, doesn't count).
+local function alive(list)
+  if #list == 0 then return {} end
+  local ids = {}
+  for i, pid in ipairs(list) do ids[i] = tostring(pid) end
+  local r = util.run({ "ps", "-o", "pid=", "-o", "stat=", "-p", table.concat(ids, ",") }, { stderr = false })
+  local running = {}
+  for line in util.lines(r.stdout) do
+    local p, stat = line:match("^%s*(%d+)%s+(%S+)")
+    if p and stat:sub(1, 1) ~= "Z" then running[tonumber(p)] = true end
+  end
+  local out = {}
+  for _, pid in ipairs(list) do
+    if running[pid] then out[#out + 1] = pid end
+  end
+  return out
+end
+
+-- TERM every process whose working directory is the worktree or inside it, never this `rex do` or
+-- its ancestors. Never KILL: a shell tab or an editor with unsaved buffers must not be force-killed,
+-- so after about 2 s the survivors are named and left to the removal retries.
+local function stop_processes(wt, real)
+  local keep = ancestor_pids()
+  -- Without our own place in the process tree, signalling could hit the caller: stop nothing.
+  if next(keep) == nil then return end
+  local r = util.run({ "lsof", "-a", "-d", "cwd", "-F", "pn" }, { stderr = false })
+  local targets, seen, pid = {}, {}, nil
+  for line in util.lines(r.stdout) do
+    local tag, rest = line:sub(1, 1), line:sub(2)
+    if tag == "p" then
+      pid = tonumber(rest)
+    elseif tag == "n" and pid and (rest == real or rest:sub(1, #real + 1) == real .. "/") then
+      if not seen[pid] and not keep[pid] then
+        seen[pid] = true
+        targets[#targets + 1] = pid
+      end
+    end
+  end
+  table.sort(targets)
+  local stopped = {}
+  for _, p in ipairs(targets) do
+    local comm = proc_name(p)
+    if util.run({ "kill", "-TERM", tostring(p) }, { stdout = false, stderr = false }).ok then
+      util.say("== Stopped process " .. p .. " (" .. comm .. ")")
+      stopped[#stopped + 1] = p
+    else
+      util.say("   couldn't stop process " .. p .. " (" .. comm .. ")")
+    end
+  end
+  for _ = 1, 10 do
+    stopped = alive(stopped)
+    if #stopped == 0 then return end
+    util.run({ "sleep", "0.2" })
+  end
+  for _, p in ipairs(stopped) do
+    util.say("   still running in " .. wt .. ": pid " .. p .. " (" .. proc_name(p) .. ")")
+  end
+end
+
+-- Delete what's left of a worktree folder after git let go of it: only what check_path accepts,
+-- and only once git no longer lists it.
+local function remove_leftover(cfg, name, wt)
+  if not (util.test("-e", wt) or util.test("-L", wt)) then return end
+  local real, err = check_path(cfg, name)
+  if not real then
+    util.warn(err)
+    return
+  end
+  local listed = git_lists(cfg, wt, real)
+  if listed == nil then
+    util.say("   couldn't list worktrees; leaving " .. wt)
+    return
+  elseif listed then
+    util.say("   git still lists " .. wt .. " as a worktree; leaving it")
+    return
+  end
+  for try = 1, 3 do
+    if util.run({ "rm", "-r", "-f", "--", real }, { stdout = false, stderr = false }).ok then break end
+    if try < 3 then util.run({ "sleep", "1" }) end
+  end
+  if util.test("-e", real) then return end
+  util.say("== Deleted leftover folder " .. real)
+end
+
 function M.done(args, cfg, usage)
   local name = args.argv[2]
   if name == nil or name == "" then usage() end
@@ -281,6 +446,11 @@ function M.done(args, cfg, usage)
   M.valid_name(name)
   local wt = cfg.worktrees .. "/" .. name
   if not util.test("-d", wt) then util.die("no worktree at " .. wt) end
+  local real = M.assert_inside(cfg, name)
+  if not rexids.made_by_us(wt) then util.die(name .. " wasn't made by agent-session; not touching it") end
+  -- Commands run from the main checkout from here on: the caller may be inside the worktree, and
+  -- nothing can start in a folder that has been deleted.
+  util.args.cwd = cfg.root
 
   if not force then config.require_opt_in(cfg) end
   local branch = util.strip_newlines(util.must_output({ "git", "-C", wt, "branch", "--show-current" }))
@@ -289,15 +459,20 @@ function M.done(args, cfg, usage)
     if util.strip_newlines(status) ~= "" then
       util.die(wt .. " has uncommitted changes (use --force to discard)")
     end
-    -- A brief's detached checkout has no branch, so there is nothing to be merged.
-    local unmerged = ""
     if branch ~= "" then
-      unmerged = util.strip_newlines(util.must_output({ "git", "-C", cfg.root, "log", "--oneline",
-                                                        cfg.base .. ".." .. branch }))
-    end
-    if unmerged ~= "" then
-      util.die(branch .. " has commits that aren't merged into " .. cfg.base .. " (use --force to abandon):\n"
-               .. unmerged)
+      local unmerged = util.strip_newlines(util.must_output({ "git", "-C", cfg.root, "log", "--oneline",
+                                                              cfg.base .. ".." .. branch }))
+      if unmerged ~= "" then
+        util.die(branch .. " has commits that aren't merged into " .. cfg.base .. " (use --force to abandon):\n"
+                 .. unmerged)
+      end
+    else
+      -- A detached HEAD (a brief's checkout) has no branch to keep its commits once the worktree goes.
+      local lost = util.strip_newlines(util.must_output({ "git", "-C", wt, "log", "--oneline",
+                                                         "origin/" .. cfg.base .. "..HEAD" }))
+      if lost ~= "" then
+        util.die(wt .. " has commits on a detached HEAD that would be lost (use --force to abandon):\n" .. lost)
+      end
     end
   end
 
@@ -322,9 +497,27 @@ function M.done(args, cfg, usage)
     end
   end
 
+  -- Something (Finder's .DS_Store, a closing Rex pane) can write into the folder while git deletes
+  -- it, so no step from here on may stop a later one: the prune and the branch step always run.
+  local sok, serr = pcall(stop_processes, wt, real)
+  if not sok then util.warn("warning: couldn't stop the worktree's processes: " .. tostring(serr)) end
+
   util.say("== Removing worktree")
-  util.must({ "git", "-C", cfg.root, "worktree", "remove", "--force", wt })
-  util.must({ "git", "-C", cfg.root, "worktree", "prune" })
+  for try = 1, 3 do
+    local r = util.run({ "git", "-C", cfg.root, "worktree", "remove", "--force", wt }, { stderr = false })
+    io.stdout:write(r.stdout)
+    if r.ok or not util.test("-e", wt) then break end
+    util.say("   (git worktree remove failed, try " .. try .. " of 3)")
+    if try < 3 then util.run({ "sleep", "1" }) end
+  end
+  local function prune()
+    io.stdout:write(util.sh({ "git", "-C", cfg.root, "worktree", "prune" }).stdout)
+    io.stdout:flush()
+  end
+  prune()
+  local lok, lerr = pcall(remove_leftover, cfg, name, wt)
+  if not lok then util.warn("warning: couldn't delete the leftover folder: " .. tostring(lerr)) end
+  prune()
   if branch ~= "" and branch ~= cfg.base then
     local merged = util.sh({ "git", "-C", cfg.root, "merge-base", "--is-ancestor", branch, cfg.base }).ok
       and util.sh({ "git", "-C", cfg.root, "branch", "-D", branch }).ok
@@ -333,6 +526,10 @@ function M.done(args, cfg, usage)
     else
       util.say("== Kept branch " .. branch .. " (not merged into " .. cfg.base .. ")")
     end
+  end
+  if util.test("-e", wt) then
+    util.warn("WARNING: " .. wt .. " is still on disk; delete it by hand (rm -r -f -- '" .. wt .. "')")
+    return 1
   end
   return 0
 end
