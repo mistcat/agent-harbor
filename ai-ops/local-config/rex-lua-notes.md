@@ -399,10 +399,8 @@ and prints `done code=N` after the wait. Times are seconds since the Popen.
 
 So: **the child is not killed when `rex do` is interrupted.** The docs say Rex stops commands it started when
 the script's top level finishes, but SIGINT stops the script (section 3 above) without that cleanup, and
-`detach` was not set. The `/bin/sh -c` wrapper does not survive either; only the grandchild `sleep` is left, so
-the pid of the `sh` that `h.pid` reports is no use for killing it later.
+`detach` was not set. Not checked: whether the `/bin/sh -c` wrapper also survives (the `ps` filter only matched `sleep 30`).
 
 Gate branch for Task 4: streaming works (so no buffered "output follows when it finishes" variant), but the
 child survives a signal, so Task 4 journals `setup_pid <pid>` and `replay_journal` sends it TERM before
-teardown. Because the wrapper dies and leaves a grandchild, either `exec` the hook (`sh -c 'exec "$0" "$@"' hook`)
-so `h.pid` is the hook itself, or signal the process group.
+teardown. Untested caveat: `h.pid` is the `sh` wrapper's pid, which may not be the long-running grandchild; consider `exec`ing the hook or signalling the process group, and test it.
