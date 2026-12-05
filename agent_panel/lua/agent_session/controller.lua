@@ -49,17 +49,46 @@ local function open_session(label, dir, command, with_panel, panel_args)
   return sid, panel_missing
 end
 
--- `controller [extra prompt...]`: switch to the open controller, or open one in the main checkout.
-function M.controller(args, cfg)
-  local extra = words(args.argv, 2)
+-- `controller [--model <m>] [--advisor <m>] [prompt...]`: switch to the open controller, or open
+-- one in the main checkout. Words not starting with `-` are prompt words; any other `-…` word
+-- (or a flag missing its value) is a usage error.
+function M.controller(args, cfg, usage)
+  local argv = args.argv
+  local model, advisor, rest = nil, nil, {}
+  local ignored = {}
+  local i = 2
+  while argv[i] ~= nil do
+    local a = argv[i]
+    if a == "--model" or a == "--advisor" then
+      if argv[i + 1] == nil then usage() end
+      if a == "--model" then model = argv[i + 1] else advisor = argv[i + 1] end
+      ignored[#ignored + 1] = a
+      ignored[#ignored + 1] = argv[i + 1]
+      i = i + 2
+    elseif a:sub(1, 1) == "-" then
+      usage()
+    else
+      rest[#rest + 1] = a
+      ignored[#ignored + 1] = a
+      i = i + 1
+    end
+  end
+  local extra = table.concat(rest, " ")
   local existing = rexids.controller_sid(cfg)
   if existing then
     -- Best effort, silent: gives a controller opened before the git-dir copy existed its copy.
     pcall(rexids.save_in_git_dir, cfg.root, existing)
     rexids.show_in_app(existing)
     io.stdout:write("Controller already open in Rex session ", existing, "; switched to it.\n")
+    if #ignored > 0 then
+      io.stderr:write("warning: controller is already open; ignored: ", table.concat(ignored, " "), "\n")
+      io.stderr:flush()
+    end
     return 0
   end
+  if model then config.check_model("--model", model) end
+  if advisor then config.check_model("--advisor", advisor) end
+  model, advisor = model or cfg.controller_model, advisor or cfg.advisor_model
   -- Only a new session needs these, so switching works without them.
   config.require_opt_in(cfg)
   local claude = util.which("claude")
@@ -72,7 +101,7 @@ function M.controller(args, cfg)
     io.stderr:flush()
   end
 
-  local command = claude_argv(claude, cfg.controller_model, cfg.advisor_model, prompts.controller(cfg, extra))
+  local command = claude_argv(claude, model, advisor, prompts.controller(cfg, extra))
   local sid, panel_missing = open_session(cfg.controller, cfg.root, util.wrap(cfg, command), cfg.panel ~= "0",
                                            cfg.panel_args)
   util.must({ "mkdir", "-p", util.dirname(cfg.controller_id_file) })

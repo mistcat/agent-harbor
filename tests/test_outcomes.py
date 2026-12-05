@@ -425,12 +425,12 @@ def test_panel_command_ignores_panel_off(world):
     assert world.fakes.wait_recorded("agent-panel", 1)
 
 
-USAGE = """agent-session new <name> [--branch <existing-branch>] [--prompt <text> | --prompt-file <path>]
+USAGE = """agent-session new <name> [--branch <b> | --brief] [--server] [--prompt <text> | --prompt-file <path>] [--model <m>] [--advisor <m>]
 agent-session done <name> [--force]
 agent-session ls
 agent-session peek <name> [lines]
 agent-session inbox [--wait [--timeout <seconds>] | --follow [--interval <seconds>] | --peek | --count]
-agent-session controller [extra prompt...]
+agent-session controller [--model <m>] [--advisor <m>] [prompt...]
 agent-session panel [name]
 """
 

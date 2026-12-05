@@ -5,7 +5,7 @@ import os
 import sys
 import time
 
-from tests.test_outcomes import git, new, real, run  # noqa: F401
+from tests.test_outcomes import USAGE, claude_run, controller, git, new, real, run  # noqa: F401
 
 
 def write_config(world, text):
@@ -125,3 +125,61 @@ def test_panel_args_passed(world):
     rec = world.fakes.wait_recorded("agent-panel", 2)
     assert len(rec) == 2
     assert rec[1]["argv"][-2:] == ["--also-repo", str(world.tmp) + "/x"]
+
+
+def test_new_model_flags(world):
+    new(world, "a1", "--prompt", "go", "--model", "opus", "--advisor", "fable")
+    argv = claude_run(world)["argv"]
+    assert argv[1:5] == ["--model", "opus", "--settings", '{"advisorModel":"fable"}']
+    assert argv[5].endswith("\ngo")
+    new(world, "a2", "--prompt", "go")
+    argv = claude_run(world, 2)["argv"]
+    assert "--model" not in argv and "--settings" not in argv and len(argv) == 2
+
+
+def test_new_one_model_flag_only(world):
+    new(world, "a1", "--prompt", "go", "--advisor", "fable")
+    argv = claude_run(world)["argv"]
+    assert argv[1:3] == ["--settings", '{"advisorModel":"fable"}'] and "--model" not in argv
+
+
+def test_new_bad_model(world):
+    for flag in ("--model", "--advisor"):
+        r = world.session("new", "a1", flag, 'x"y', "--prompt", "go")
+        assert (r.returncode, r.stdout, r.stderr) == (
+            1, "", f"agent-session: {flag} may only use a-z 0-9 . [ ] -: 'x\"y'\n"), flag
+        assert not world.worktrees.exists() or not world.wt("a1").exists()
+        assert world.server.sessions() == []
+
+
+def test_controller_model_flags(world):
+    controller(world, "--model", "opus", "--advisor", "haiku", "focus", "here")
+    argv = claude_run(world)["argv"]
+    assert argv[1:5] == ["--model", "opus", "--settings", '{"advisorModel":"haiku"}']
+    assert argv[5].endswith("\n\nfocus here")
+
+
+def test_controller_bad_model(world):
+    r = world.session("controller", "--model", "A B")
+    assert (r.returncode, r.stdout) == (1, "")
+    assert "--model may only use" in r.stderr
+    assert world.server.sessions() == []
+
+
+def test_controller_rejects_unknown_option(world):
+    for args in (("--nope",), ("--fresh",), ("hello", "--nope"), ("--model",)):
+        r = world.session("controller", *args)
+        assert (r.returncode, r.stdout, r.stderr) == (1, USAGE, ""), args
+    assert world.server.sessions() == []
+    assert world.fakes.recorded("claude") == []
+
+
+def test_controller_flags_on_open_controller_warn(world):
+    first = controller(world)
+    sid = first.stdout.split("Rex session ")[1].split(" ")[0]
+    r = world.session("controller", "--model", "opus")
+    assert r.returncode == 0
+    assert r.stdout == f"Controller already open in Rex session {sid}; switched to it.\n"
+    assert r.stderr == "warning: controller is already open; ignored: --model opus\n"
+    r = world.session("controller")
+    assert r.stderr == ""

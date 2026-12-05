@@ -19,12 +19,12 @@ local util = load("agent_session.util")
 local config = load("agent_session.config")
 
 local USAGE = [[
-agent-session new <name> [--branch <existing-branch>] [--prompt <text> | --prompt-file <path>]
+agent-session new <name> [--branch <b> | --brief] [--server] [--prompt <text> | --prompt-file <path>] [--model <m>] [--advisor <m>]
 agent-session done <name> [--force]
 agent-session ls
 agent-session peek <name> [lines]
 agent-session inbox [--wait [--timeout <seconds>] | --follow [--interval <seconds>] | --peek | --count]
-agent-session controller [extra prompt...]
+agent-session controller [--model <m>] [--advisor <m>] [prompt...]
 agent-session panel [name]
 ]]
 
@@ -36,7 +36,7 @@ end
 local COMMANDS = {}
 
 function COMMANDS.controller(args, root)
-  return load("agent_session.controller").controller(args, config.load(root))
+  return load("agent_session.controller").controller(args, config.load(root), usage)
 end
 
 function COMMANDS.panel(args, root)

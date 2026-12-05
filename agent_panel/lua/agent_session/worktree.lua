@@ -42,7 +42,7 @@ end
 
 -- The worktree's Rex session: Agent window (Claude, with the panel split beside it unless
 -- PANEL=0) and a Tests window running the caller's $SHELL, kept open, not focused.
-local function open_session(cfg, made, name, wt, branch, prompt, claude, values, server, brief)
+local function open_session(cfg, made, name, wt, branch, prompt, claude, values, server, brief, model, advisor)
   local label = cfg.prefix .. name
   util.say("== Opening Rex session '" .. label .. "'")
   local panel_bin, panel_missing
@@ -55,6 +55,11 @@ local function open_session(cfg, made, name, wt, branch, prompt, claude, values,
   for _, kv in ipairs(values and values.vars or {}) do agent[#agent + 1] = kv[1] .. "=" .. kv[2] end
   for _, a in ipairs({ "AGENT_SESSION_NAME=" .. name, "AGENT_SESSION_INBOX=" .. cfg.inbox, claude }) do
     agent[#agent + 1] = a
+  end
+  if model then agent[#agent + 1] = "--model"; agent[#agent + 1] = model end
+  if advisor then
+    agent[#agent + 1] = "--settings"
+    agent[#agent + 1] = '{"advisorModel":"' .. advisor .. '"}'
   end
   if prompt ~= "" then
     local vars = values and values.vars
@@ -155,6 +160,7 @@ function M.new(args, cfg, usage)
   if name == nil or name == "" then usage() end
   local branch, prompt = "", ""
   local server, brief = false, false
+  local model, advisor
   local i = 3
   while argv[i] ~= nil do
     local opt, val = argv[i], argv[i + 1]
@@ -168,9 +174,16 @@ function M.new(args, cfg, usage)
       server = true
       i = i + 1
     else
-      if val == nil or (opt ~= "--branch" and opt ~= "--prompt" and opt ~= "--prompt-file") then usage() end
+      if val == nil or (opt ~= "--branch" and opt ~= "--prompt" and opt ~= "--prompt-file"
+                        and opt ~= "--model" and opt ~= "--advisor") then usage() end
       if opt == "--branch" then
         branch = val
+      elseif opt == "--model" then
+        config.check_model("--model", val)
+        model = val
+      elseif opt == "--advisor" then
+        config.check_model("--advisor", val)
+        advisor = val
       elseif opt == "--prompt" then
         prompt = val
       else
@@ -241,7 +254,7 @@ function M.new(args, cfg, usage)
     sid = open_session(cfg, made, name, wt, branch, prompt, claude, values,
                        server and { name = name, wt = wt, branch = branch, mode = "agent", server = true,
                                     values_file = hooks.values_path(wt) },
-                       brief)
+                       brief, model, advisor)
   end)
   if not ok then rollback(cfg, made, err) end
   -- Set up: from here a signal (say while the summary prints) must undo nothing, so tell the
