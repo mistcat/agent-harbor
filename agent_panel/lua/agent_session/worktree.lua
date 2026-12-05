@@ -84,7 +84,7 @@ local function open_session(cfg, made, name, wt, branch, prompt, claude, values,
   local shell_cmd = { shell }
   if values and #values.vars > 0 then
     shell_cmd = { "/usr/bin/env" }
-    for _, kv in ipairs(values.vars) do shell_cmd[#shell_cmd + 1] = kv[1] .. "=" .. kv[2] end
+    for _, w in ipairs(hooks.value_words(values)) do shell_cmd[#shell_cmd + 1] = w end
     shell_cmd[#shell_cmd + 1] = shell
   end
   local w, werr = rex.call("session.new_window", {

@@ -92,13 +92,6 @@ function M.value_words(values)
   return words
 end
 
--- "K=V" words for each saved value, read from the values file now.
-local function value_words(path)
-  local words = {}
-  for _, kv in ipairs(M.parse_values(util.read(path)).vars) do words[#words + 1] = kv[1] .. "=" .. kv[2] end
-  return words
-end
-
 -- A job-control shell that runs its arguments as a background job, so the hook and everything it
 -- starts share a process group of their own, then waits for it and exits with its status. A
 -- signalled `rex do` TERMs only the command it started (this shell), and the hook's children, re-
@@ -114,7 +107,7 @@ local GROUP_SH = 'j=$1; shift; set -m; "$@" & p=$!; set +m; [ -z "$j" ] || echo 
 -- Returns ok, exit status (127 and a reason when it couldn't start).
 function M.run(cfg, which, ctx, opts)
   opts = opts or {}
-  local values = which == "teardown" and value_words(ctx.values_file) or nil
+  local values = which == "teardown" and M.value_words(M.parse_values(util.read(ctx.values_file))) or nil
   local out = opts.to_stderr and io.stderr or io.stdout
   local argv = M.command(cfg, which, ctx, values)
   if opts.group then
