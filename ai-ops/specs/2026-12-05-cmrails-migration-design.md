@@ -1,6 +1,6 @@
 # Move campaignmonitor-rails onto the shared agent-session
 
-Date: 2026-12-05. Status: draft for Nate's review (builder check pending).
+Date: 2026-12-05. Status: for Nate's review (builder check done).
 
 Sources: `~/Code/claude_tools/agent-harbor-worktrees/cmrails-inventory.md` (the inventory: every
 behaviour of campaignmonitor-rails' own tool against the shared one, with file:line; cited below as
@@ -307,8 +307,11 @@ Changed for cmrails on purpose:
 
 ### 8. The switch (cmrails)
 
-Order matters. Pushing, merging and installing are Nate's call each time.
+Order matters. Pushing, merging and installing are Nate's call each time. cmrails changes land as
+**two GitHub PRs** (Nate, 2026-12-05), as all its changes do.
 
+0. **Ship gate, checked first:** no agents in flight, and the current release has deployed (RM:7).
+   Changing the teardown or inbox path mid-release is risk for no gain.
 1. **agent-harbor first.** The agent-harbor PR merges. Nate runs `install.sh` from the main checkout
    (never from a worktree).
 2. **Housekeeping in cmrails** (no commit):
@@ -317,7 +320,8 @@ Order matters. Pushing, merging and installing are Nate's call each time.
      `claude --resume a004d398-…` if wanted;
    - `git config --local agent-session.runHooks true`;
    - `git config --local --unset agent-session.useProjectScript`.
-3. **Commit 1, add `.agent-session/`.** This is inert for the old script, which ignores the folder.
+3. **PR 1, add `.agent-session/`.** This is inert for the old script, which ignores the folder. Nate
+   merges it, and the main checkout pulls it (the hooks run from the main checkout).
    Then a **throwaway agent** run with the shared tool directly
    (`~/.local/bin/agent-session new zz-switch --server --prompt "<check task>"`). Check that:
    - the Tests tab says Ruby 3.4.13 and `bin/test fast` passes;
@@ -326,16 +330,26 @@ Order matters. Pushing, merging and installing are Nate's call each time.
      using the env the shared tool passes);
    - `done` drops the DB, stops `bin/dev`, removes the worktree and keeps the unmerged branch;
    - a signalled `new` rolls back, DB included.
-4. **Commit 2, the flip**, all in one commit:
+4. **PR 2, the flip**, all in one PR:
    - replace `bin/agent-session` with the wrapper;
    - delete `bin/agent-stop-hook` and the Stop-hook entry in `.claude/settings.json:78-86`, keeping
      the notification hook;
    - delete `spec/bin/agent_session_spec.rb` and `spec/bin/agent_stop_hook_spec.rb`;
    - update every "Must change" consumer in inventory §3 (`CLAUDE.md:59-63`, `agent-sessions.md`,
      `config/database.yml:59-63` comment, `docs/defects/README.md:20`, FEAT-074 retargeted).
-5. **A second throwaway agent** proves the user-level Stop hook now reports (the project hook is gone),
-   then `done`. Then `rexclaude` in cmrails opens `captains-chair` through the shared tool.
-6. Ship gate: no agents in flight, and the current release has deployed (RM:7).
+5. **Check PR 2 before it merges.** A second throwaway agent starts on the PR's own branch
+   (`agent-session new zz-flip --branch <pr2 branch> --prompt …`). Its worktree carries the flipped
+   files, with no project Stop hook, so its report landing in `tmp/agent-inbox` proves the user-level
+   hook reports there. A worktree cut from `origin/main` before the merge would still carry the old
+   hook, and the shared hook stands down in that case (`bin/agent-stop-hook:57-71`), so the check
+   would prove nothing. Then `done zz-flip --force`: the branch is the PR's, and `--branch` never
+   deletes it.
+6. **Nate merges PR 2**, and the main checkout pulls. Then `rexclaude` in cmrails opens
+   `captains-chair` through the shared tool.
+   - Branch names and any ledger or release-note entries follow cmrails' practice doc. That's for the
+     plan to read, not this spec.
+   - A non-`agent/` branch runs the full RSpec CI job (ci.yml:97-100). That's expected, and PR 2's
+     deleted `spec/bin/*` must leave it green.
 
 ## Testing
 
@@ -386,4 +400,11 @@ Order matters. Pushing, merging and installing are Nate's call each time.
 - The old controller conversation isn't carried over; it can be resumed by hand.
 - cmrails' `bin/agent-session` stays as a thin wrapper rather than being deleted, so its docs' commands
   keep working. `useProjectScript` is unset because it's no longer needed.
-- The switch is two commits with a throwaway agent after each, not one.
+- The switch is two PRs with a throwaway agent for each, not one (Nate confirmed the shape; the
+  pre-merge check of PR 2 via `--branch` is Claude's mechanism).
+- The ship gate is a precondition (step 0), not a last step.
+- Hand-made worktrees without a saved Rex ID (e.g. agent-harbor's own `cmrails-migration` and `queue`)
+  drop out of `ls`/`__ships`, and `done` refuses them. They get cleaned up by hand.
+- `controller` with `LAUNCH_WRAPPER` set and no opt-in refuses the same way `new` does.
+- `ready` lines print after `branch:` and before `rex:` in the `Ready.` block.
+- The Tests and Server tabs get the agent's values in their env too, not only Claude.
