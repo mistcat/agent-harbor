@@ -1,6 +1,6 @@
 # Move campaignmonitor-rails onto the shared agent-session
 
-Date: 2026-12-05. Status: for Nate's review (builder check done).
+Date: 2026-12-05. Status: approved by Nate (2026-12-05).
 
 Sources: `~/Code/claude_tools/agent-harbor-worktrees/cmrails-inventory.md` (the inventory: every
 behaviour of campaignmonitor-rails' own tool against the shared one, with file:line; cited below as
@@ -100,7 +100,7 @@ uneventful: cmrails keeps its names, its habits and everything its agents rely o
 | `INBOX` | inbox dir; relative = to the main checkout. `AGENT_SESSION_INBOX` still wins | `<state>/inbox` | `tmp/agent-inbox` |
 | `LAUNCH_WRAPPER` | words put before every pane command (Claude, Tests, Shell, Server). First word resolved to an absolute path at launch, die if not found. **Needs the opt-in** | none | `mise exec --` |
 | `MERGE_TARGET` | `local` or `origin`: what `done` checks merges against (§5) | `local` | `origin` |
-| `BRIEF_DIR` | where a brief writes its report: relative path in the main checkout | `<state>/briefs` (outside the repo) | `docs/defects` |
+| `BRIEF_DIR` | where a brief writes its report: relative path in the main checkout | `docs/briefs` | `docs/defects` |
 | `PUSH` | `never`: preamble says "Don't push." `task`: "Don't push or open a PR unless the task says to." | `never` | `task` |
 | `PANEL_ARGS` | extra words for `agent-panel` (a leading `~/` is expanded) | none | `--also-repo ~/Code/claude_tools/agent-harbor` |
 | `LS_VALUES` | extra `ls` columns from the agent's values (§3): `label:KEY` entries | none | `port:AGENT_SESSION_PORT` |
@@ -392,8 +392,9 @@ Order matters. Pushing, merging and installing are Nate's call each time. cmrail
 - The main checkout's `.agent-session/` scripts run, never the worktree's copy.
 - `done` refuses without the opt-in when the repo has hooks; `--force` skips teardown with a warning.
 - The state dir name falls back to the repo basename when `PREFIX` is empty.
-- `BRIEF_DIR` defaults outside the repo (the state dir), so no repo gets a dirty tree from a brief
-  unless it chooses a repo path.
+- (Nate, 2026-12-05) `BRIEF_DIR` defaults to `docs/briefs` inside the project, unless it is set
+  explicitly. A brief report leaves the main checkout's tree dirty until the controller commits or
+  moves it.
 - The "keep your Rex label" line goes in cmrails' `agent-rules.md`, not the shared preamble (that would
   change crm's preamble).
 - The marker rule (saved Rex ID) replaces A's "has a `.env`" rule for hiding release worktrees.
