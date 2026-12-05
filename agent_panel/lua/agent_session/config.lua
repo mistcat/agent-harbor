@@ -73,8 +73,10 @@ function M.parse(cfg, path)
         end
         cfg.merge_target = val
       elseif key == "BRIEF_DIR" then
-        safe_relpath("BRIEF_DIR", val)
-        cfg.brief_dir = val
+        if val ~= "" then
+          safe_relpath("BRIEF_DIR", val)
+          cfg.brief_dir = val
+        end
       elseif key == "PUSH" then
         if val ~= "never" and val ~= "task" then
           util.die("config: PUSH must be never or task: '" .. val .. "'")
@@ -167,7 +169,7 @@ function M.load(root)
     end
   end
   -- Only asked when something needs the answer, so a repo with no hooks or wrapper runs no extra command.
-  cfg.run_hooks = false
+  cfg.run_hooks = false -- only authoritative when a hook or a LAUNCH_WRAPPER exists; false otherwise, without asking git
   if next(cfg.hooks) or #cfg.launch_wrapper > 0 then
     local r = util.run({ "git", "-C", root, "config", "--local", "--get", "agent-session.runHooks" }, { stderr = false })
     cfg.run_hooks = r.ok and util.strip_newlines(r.stdout) == "true"

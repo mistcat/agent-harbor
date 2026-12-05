@@ -329,6 +329,14 @@ function TestLoad:test_inbox_relative_to_root()
   lu.assertEquals(load().inbox, "/abs/box")
 end
 
+function TestLoad:test_empty_brief_dir_keeps_default()
+  lu.assertEquals(load().brief_dir, "docs/briefs")
+  H.write(root .. "/.agent-session/config", "BRIEF_DIR=\n")
+  lu.assertEquals(load().brief_dir, "docs/briefs")
+  H.write(root .. "/.agent-session/config", "BRIEF_DIR=notes/b\n")
+  lu.assertEquals(load().brief_dir, "notes/b")
+end
+
 function TestLoad:test_merge_target()
   lu.assertEquals(load().merge_target, "local")
   H.write(root .. "/.agent-session/config", "MERGE_TARGET=origin\n")
