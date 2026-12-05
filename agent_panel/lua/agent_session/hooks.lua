@@ -41,6 +41,28 @@ function M.values_path(wt)
   return util.strip_newlines(r.stdout) .. "/agent-session-values"
 end
 
+-- How `new` launched this worktree, in its git dir: two lines, `mode=agent|brief` and `server=0|1`.
+-- `done`'s teardown reads it to get the AGENT_SESSION_MODE/SERVER setup got.
+function M.launch_path(wt)
+  return (M.values_path(wt):gsub("agent%-session%-values$", "agent-session-launch"))
+end
+
+function M.write_launch(wt, ctx)
+  return util.write_atomic(M.launch_path(wt),
+    "mode=" .. (ctx.mode or "agent") .. "\nserver=" .. ((ctx.server and ctx.server ~= "0") and "1" or "0") .. "\n")
+end
+
+-- { mode, server } from the launch record; agent / false when there is none (or it's unreadable).
+function M.read_launch(wt)
+  local out = { mode = "agent", server = false }
+  for line in util.lines(util.read(M.launch_path(wt)) or "") do
+    local k, v = line:match("^(%a+)=(.*)$")
+    if k == "mode" and (v == "agent" or v == "brief") then out.mode = v end
+    if k == "server" and v == "1" then out.server = true end
+  end
+  return out
+end
+
 -- A values file's text, parsed: { vars = {{key, val}...}, ready = {{label, text}...}, bad = {line...} }.
 function M.parse_values(text)
   local out = { vars = {}, ready = {}, bad = {} }
@@ -61,6 +83,13 @@ end
 -- The values a worktree's setup saved (empty when there is no file).
 function M.read_values(wt)
   return M.parse_values(util.read(M.values_path(wt)))
+end
+
+-- "K=V" words for parsed values ({vars = {{key, val}...}}).
+function M.value_words(values)
+  local words = {}
+  for _, kv in ipairs(values.vars) do words[#words + 1] = kv[1] .. "=" .. kv[2] end
+  return words
 end
 
 -- "K=V" words for each saved value, read from the values file now.

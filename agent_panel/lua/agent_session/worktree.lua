@@ -42,7 +42,7 @@ end
 
 -- The worktree's Rex session: Agent window (Claude, with the panel split beside it unless
 -- PANEL=0) and a Tests window running the caller's $SHELL, kept open, not focused.
-local function open_session(cfg, made, name, wt, branch, prompt, claude, values)
+local function open_session(cfg, made, name, wt, branch, prompt, claude, values, server)
   local label = cfg.prefix .. name
   util.say("== Opening Rex session '" .. label .. "'")
   local panel_bin, panel_missing
@@ -80,12 +80,28 @@ local function open_session(cfg, made, name, wt, branch, prompt, claude, values)
   end
   local shell = util.getenv("SHELL")
   if not shell then util.die("SHELL is not set") end
+  -- Tests and Server get setup's values too (none: the command is just the shell, as before).
+  local shell_cmd = { shell }
+  if values and #values.vars > 0 then
+    shell_cmd = { "/usr/bin/env" }
+    for _, kv in ipairs(values.vars) do shell_cmd[#shell_cmd + 1] = kv[1] .. "=" .. kv[2] end
+    shell_cmd[#shell_cmd + 1] = shell
+  end
   local w, werr = rex.call("session.new_window", {
     session_id = sid, window_label = "Tests", focus = false,
-    layout = { block = { flavor = panel.FLAVOR, options = { command = util.wrap(cfg, { shell }), cwd = wt,
+    layout = { block = { flavor = panel.FLAVOR, options = { command = util.wrap(cfg, shell_cmd), cwd = wt,
                                                        exit = { on_completion = false } } } },
   })
   if not w then util.die("couldn't open the Tests tab: " .. tostring(werr)) end
+  if server then
+    local cmd = hooks.command(cfg, "server", server, values and hooks.value_words(values) or nil)
+    local sw, swerr = rex.call("session.new_window", {
+      session_id = sid, window_label = "Server", focus = false,
+      layout = { block = { flavor = panel.FLAVOR, options = { command = cmd, cwd = wt,
+                                                         exit = { on_completion = false } } } },
+    })
+    if not sw then util.die("couldn't open the Server tab: " .. tostring(swerr)) end
+  end
   if panel_missing then util.warn("agent-panel not on PATH, skipping the panel") end
   return sid
 end
@@ -96,9 +112,12 @@ end
 -- stop setup's processes and run teardown before it removes the worktree. A failed setup leaves
 -- with its exit status, into the rollback (which runs teardown). Returns the values, or nil when
 -- there is no setup.
-local function run_setup(cfg, made, name, wt, branch)
-  local ctx = { name = name, wt = wt, branch = branch, mode = "agent", server = false,
+local function run_setup(cfg, made, name, wt, branch, server)
+  local ctx = { name = name, wt = wt, branch = branch, mode = "agent", server = server,
                 values_file = hooks.values_path(wt) }
+  -- How `new` launched, for `done`'s teardown (same AGENT_SESSION_MODE/SERVER as setup got).
+  local lok, lerr = hooks.write_launch(wt, ctx)
+  if not lok then util.die("can't write the launch record for " .. wt .. ": " .. tostring(lerr)) end
   local f, ferr = io.open(ctx.values_file, "wb")
   if not f then util.die("can't create " .. ctx.values_file .. ": " .. tostring(ferr)) end
   f:close()
@@ -133,21 +152,29 @@ function M.new(args, cfg, usage)
   local name = argv[2]
   if name == nil or name == "" then usage() end
   local branch, prompt = "", ""
+  local server = false
   local i = 3
   while argv[i] ~= nil do
     local opt, val = argv[i], argv[i + 1]
-    if val == nil or (opt ~= "--branch" and opt ~= "--prompt" and opt ~= "--prompt-file") then usage() end
-    if opt == "--branch" then
-      branch = val
-    elseif opt == "--prompt" then
-      prompt = val
+    if opt == "--server" then
+      -- A flag, no value.
+      if not cfg.hooks.server then usage() end
+      server = true
+      i = i + 1
     else
-      -- Read once, whole: the file can be a pipe (/dev/stdin, <(...)), so nothing may peek at it.
-      local text = util.read(val)
-      if text == nil or text == "" then util.die("prompt file missing or empty: " .. val) end
-      prompt = util.strip_newlines(text)
+      if val == nil or (opt ~= "--branch" and opt ~= "--prompt" and opt ~= "--prompt-file") then usage() end
+      if opt == "--branch" then
+        branch = val
+      elseif opt == "--prompt" then
+        prompt = val
+      else
+        -- Read once, whole: the file can be a pipe (/dev/stdin, <(...)), so nothing may peek at it.
+        local text = util.read(val)
+        if text == nil or text == "" then util.die("prompt file missing or empty: " .. val) end
+        prompt = util.strip_newlines(text)
+      end
+      i = i + 2
     end
-    i = i + 2
   end
   M.valid_name(name)
   config.require_opt_in(cfg)
@@ -198,8 +225,10 @@ function M.new(args, cfg, usage)
     end
     local direnv = util.which("direnv")
     if direnv then util.run({ direnv, "allow", wt }, { stdout = false, stderr = false }) end
-    if next(cfg.hooks) then values = run_setup(cfg, made, name, wt, branch) end
-    sid = open_session(cfg, made, name, wt, branch, prompt, claude, values)
+    if next(cfg.hooks) then values = run_setup(cfg, made, name, wt, branch, server) end
+    sid = open_session(cfg, made, name, wt, branch, prompt, claude, values,
+                       server and { name = name, wt = wt, branch = branch, mode = "agent", server = true,
+                                    values_file = hooks.values_path(wt) })
   end)
   if not ok then rollback(cfg, made, err) end
   -- Set up: from here a signal (say while the summary prints) must undo nothing, so tell the
@@ -255,7 +284,8 @@ function M.done(args, cfg, usage)
   if cfg.hooks.teardown then
     if cfg.run_hooks then
       util.say("== Running .agent-session/teardown")
-      hooks.teardown(cfg, { name = name, wt = wt, branch = branch, mode = "agent", server = false,
+      local launch = hooks.read_launch(wt)
+      hooks.teardown(cfg, { name = name, wt = wt, branch = branch, mode = launch.mode, server = launch.server,
                             values_file = hooks.values_path(wt) })
     else
       util.warn("warning: skipping .agent-session/teardown (not allowed: agent-session.runHooks isn't true)")

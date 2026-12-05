@@ -9,7 +9,7 @@ import time
 
 import pytest
 
-from tests.test_outcomes import SESSION, git, new, real
+from tests.test_outcomes import SESSION, git, new, real, with_env
 
 OPT_IN_MSG = ("agent-session: this repo has .agent-session hooks; allow them with: "
               "git config --local agent-session.runHooks true\n")
@@ -328,3 +328,76 @@ def test_hooks_run_through_launch_wrapper(world):
     assert hooks_run == [str(world.repo / ".agent-session" / "setup"), str(world.repo / ".agent-session" / "teardown")]
     (t,) = runs(world, "teardown")
     assert t["PORT_X"] == "3101"
+
+
+# ---- new --server: the Server tab, the launch record ---------------------------------------------
+
+def wait_runs(world, name, count=1, timeout=5):
+    deadline = time.monotonic() + timeout
+    while True:
+        rs = runs(world, name)
+        if len(rs) >= count or time.monotonic() > deadline:
+            return rs
+        time.sleep(0.1)
+
+
+def test_server_tab_runs_server_hook(world):
+    hook(world, "setup", 'echo PORT_X=3101 >> "$AGENT_SESSION_VALUES"\n')
+    hook(world, "server", "exit 0\n")
+    opt_in(world)
+    new(world, "a1", "--server")
+    (r,) = wait_runs(world, "server")
+    assert r["cwd"] == real(world.wt("a1"))
+    assert r["AGENT_SESSION_SERVER"] == "1"
+    assert r["AGENT_SESSION_NAME"] == "a1"
+    assert r["PORT_X"] == "3101"
+    sid = world.sid_of("proj-a1")
+    assert [w["label"] for w in world.server.windows(sid)] == ["Agent", "Tests", "Server"]
+    time.sleep(1)  # the hook has exited; its tab stays open
+    assert len(world.server.windows(sid)) == 3
+
+
+def test_server_without_hook_is_usage_error(world):
+    hook(world, "setup", "exit 0\n")
+    opt_in(world)
+    r = world.session("new", "a1", "--server")
+    assert r.returncode == 1
+    assert r.stdout.startswith("agent-session new <name>")
+    assert runs(world, "setup") == []
+    assert_gone(world)
+
+
+def test_setup_sees_server_flag(world):
+    hook(world, "setup", "exit 0\n")
+    hook(world, "server", "exit 0\n")
+    opt_in(world)
+    new(world, "a1", "--server")
+    (r,) = runs(world, "setup")
+    assert r["AGENT_SESSION_SERVER"] == "1"
+
+
+def test_done_teardown_sees_launch_server_flag(world):
+    hook(world, "setup", "exit 0\n")
+    hook(world, "server", "exit 0\n")
+    hook(world, "teardown", "exit 0\n")
+    opt_in(world)
+    new(world, "a1", "--server")
+    r = world.session("done", "a1")
+    assert r.returncode == 0, r.stderr
+    (t,) = runs(world, "teardown")
+    assert t["AGENT_SESSION_SERVER"] == "1"
+    assert t["AGENT_SESSION_MODE"] == "agent"
+
+
+def test_tests_tab_gets_setup_values(world):
+    hook(world, "setup", 'echo PORT_X=3101 >> "$AGENT_SESSION_VALUES"\n')
+    opt_in(world)
+    shell = world.fakes.dir / "shell"
+    shell.write_text('#!/bin/sh\necho "PORT_X=$PORT_X" >> "%s"\n' % (world.tmp / "shell.env"))
+    shell.chmod(0o755)
+    r = with_env(world, {"SHELL": str(shell)}, SESSION, "new", "a1")
+    assert r.returncode == 0, r.stderr
+    deadline = time.monotonic() + 5
+    while not (world.tmp / "shell.env").exists() and time.monotonic() < deadline:
+        time.sleep(0.1)
+    assert (world.tmp / "shell.env").read_text() == "PORT_X=3101\n"
