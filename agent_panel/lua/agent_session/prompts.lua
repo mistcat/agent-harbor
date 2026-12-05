@@ -14,7 +14,8 @@ function M.preamble(cfg, wt, branch)
     "command and commit happens in this directory, never in ", cfg.root, ".\n",
     "\n",
     config.text(cfg, "agent-rules.md"),
-    "- Commit with a trailing pathspec. Don't push.\n",
+    cfg.push == "task" and "- Commit with a trailing pathspec. Don't push or open a PR unless the task says to.\n"
+      or "- Commit with a trailing pathspec. Don't push.\n",
     "- When you stop, end with your report as your last message: a Stop hook delivers it to the\n",
     "  controller. Never type into another Rex session or pane (the controller's included).\n",
     "\n",

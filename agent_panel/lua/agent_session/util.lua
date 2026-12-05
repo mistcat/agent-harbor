@@ -177,6 +177,19 @@ end
 -- own fresh environment, so the programs they run are found here and launched by full path.
 -- (`rex.exec` children do inherit the caller's environment; PATH is passed explicitly anyway, from
 -- the launcher's args.)
+-- argv, started through cfg.launch_wrapper when the repo has one: {<abs wrapper program>, <its
+-- args>..., argv...}. Every pane command goes through it, so the wrapper sees all of them.
+function M.wrap(cfg, argv)
+  local wrapper = cfg.launch_wrapper
+  if not wrapper or #wrapper == 0 then return argv end
+  local prog = M.which(wrapper[1])
+  if not prog then M.die("LAUNCH_WRAPPER program not found: " .. wrapper[1]) end
+  local out = { prog }
+  for i = 2, #wrapper do out[#out + 1] = wrapper[i] end
+  for _, a in ipairs(argv) do out[#out + 1] = a end
+  return out
+end
+
 function M.which(name)
   local opts = { stderr = false }
   local path = M.args.env and M.args.env.PATH

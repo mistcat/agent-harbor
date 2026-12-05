@@ -1,6 +1,7 @@
 -- `new` and `done`: an agent's worktree, branch and Rex session, made and torn down. Same steps,
 -- output and refusals as cmd_new/cmd_done in the bash agent-session they replace.
 local util = require("agent_session.util")
+local config = require("agent_session.config")
 local rexids = require("agent_session.rexids")
 local prompts = require("agent_session.prompts")
 local panel = require("agent_session.panel")
@@ -47,8 +48,8 @@ local function open_session(cfg, made, name, wt, branch, prompt, claude)
                   "AGENT_SESSION_NAME=" .. name, "AGENT_SESSION_INBOX=" .. cfg.inbox, claude }
   if prompt ~= "" then agent[#agent + 1] = prompts.preamble(cfg, wt, branch) .. "\n" .. prompt end
   local layout = { block = { flavor = panel.FLAVOR, label = rexids.CLAUDE_LABEL,
-                           options = { command = agent, cwd = wt } } }
-  if panel_bin then layout = panel.beside(layout, panel_bin, wt) end
+                           options = { command = util.wrap(cfg, agent), cwd = wt } } }
+  if panel_bin then layout = panel.beside(layout, panel_bin, wt, cfg.panel_args) end
   util.journal("label", label)
   local s, err = rex.call("session.create", { label = label,
                                                initial_windows = { { window_label = "Agent", layout = layout } } })
@@ -69,7 +70,7 @@ local function open_session(cfg, made, name, wt, branch, prompt, claude)
   if not shell then util.die("SHELL is not set") end
   local w, werr = rex.call("session.new_window", {
     session_id = sid, window_label = "Tests", focus = false,
-    layout = { block = { flavor = panel.FLAVOR, options = { command = { shell }, cwd = wt,
+    layout = { block = { flavor = panel.FLAVOR, options = { command = util.wrap(cfg, { shell }), cwd = wt,
                                                        exit = { on_completion = false } } } },
   })
   if not w then util.die("couldn't open the Tests tab: " .. tostring(werr)) end
@@ -99,6 +100,7 @@ function M.new(args, cfg, usage)
     i = i + 2
   end
   M.valid_name(name)
+  config.require_opt_in(cfg)
   local claude = util.which("claude")
   if not claude then util.die("claude not found") end
 

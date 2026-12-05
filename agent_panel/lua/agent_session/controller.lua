@@ -31,7 +31,7 @@ end
 -- when with_panel (and agent-panel is on PATH). The Agent window is active and Claude focused.
 -- Returns the session ID (this script attached to it) and whether agent-panel was missing, for
 -- the caller to say at the point bash did.
-local function open_session(label, dir, command, with_panel)
+local function open_session(label, dir, command, with_panel, panel_args)
   local panel_bin, panel_missing
   if with_panel then
     panel_bin = util.which("agent-panel")
@@ -39,7 +39,7 @@ local function open_session(label, dir, command, with_panel)
   end
   local layout = { block = { flavor = panel.FLAVOR, label = rexids.CLAUDE_LABEL,
                            options = { command = command, cwd = dir } } }
-  if panel_bin then layout = panel.beside(layout, panel_bin, dir) end
+  if panel_bin then layout = panel.beside(layout, panel_bin, dir, panel_args) end
   local s, err = rex.call("session.create", { label = label,
                                                initial_windows = { { window_label = "Agent", layout = layout } } })
   if not s then util.die("couldn't open Rex session '" .. label .. "': " .. tostring(err)) end
@@ -61,6 +61,7 @@ function M.controller(args, cfg)
     return 0
   end
   -- Only a new session needs these, so switching works without them.
+  config.require_opt_in(cfg)
   local claude = util.which("claude")
   if not claude then util.die("claude not found") end
   local shell = util.getenv("SHELL")
@@ -72,7 +73,8 @@ function M.controller(args, cfg)
   end
 
   local command = claude_argv(claude, cfg.controller_model, cfg.advisor_model, prompts.controller(cfg, extra))
-  local sid, panel_missing = open_session(cfg.controller, cfg.root, command, cfg.panel ~= "0")
+  local sid, panel_missing = open_session(cfg.controller, cfg.root, util.wrap(cfg, command), cfg.panel ~= "0",
+                                           cfg.panel_args)
   util.must({ "mkdir", "-p", util.dirname(cfg.controller_id_file) })
   local ok, err = util.write_atomic(cfg.controller_id_file, sid .. "\n")
   if not ok then util.die(tostring(err)) end
@@ -86,7 +88,7 @@ function M.controller(args, cfg)
   end
   local w, werr = rex.call("session.new_window", {
     session_id = sid, window_label = "Shell", focus = false,
-    layout = { block = { flavor = panel.FLAVOR, options = { command = { shell }, cwd = cfg.root,
+    layout = { block = { flavor = panel.FLAVOR, options = { command = util.wrap(cfg, { shell }), cwd = cfg.root,
                                                        exit = { on_completion = false } } } },
   })
   if not w then util.die("couldn't open the Shell tab: " .. tostring(werr)) end
@@ -115,7 +117,7 @@ function M.panel(args, cfg)
   local block, err = rexids.agent_block(sid)
   if err then util.die("can't read Rex session '" .. label .. "': " .. err) end
   if not block then util.die("no Agent tab in Rex session '" .. label .. "'") end
-  local ok, serr = panel.split(sid, block, panel_bin, dir)
+  local ok, serr = panel.split(sid, block, panel_bin, dir, cfg.panel_args)
   if not ok then util.die("rex split failed: " .. tostring(serr)) end
   io.stdout:write("Panel opened beside the Agent tab of '", label, "'.\n")
   return 0

@@ -68,4 +68,15 @@ function TestPrompts:test_controller_prompt_without_extra_ends_at_conflict()
   lu.assertEquals(prompts.controller(self.cfg, nil):sub(-9), "conflict.")
 end
 
+function TestPrompts:test_push_task_line()
+  local never = prompts.preamble(self.cfg, WT, "agent/a1")
+  lu.assertStrContains(never, "- Commit with a trailing pathspec. Don't push.\n")
+  self.cfg.push = "never"
+  lu.assertEquals(prompts.preamble(self.cfg, WT, "agent/a1"), never)
+  self.cfg.push = "task"
+  local task = prompts.preamble(self.cfg, WT, "agent/a1")
+  lu.assertStrContains(task, "- Commit with a trailing pathspec. Don't push or open a PR unless the task says to.\n")
+  lu.assertNil(task:find("Don't push.\n", 1, true))
+end
+
 os.exit(lu.LuaUnit.run())
