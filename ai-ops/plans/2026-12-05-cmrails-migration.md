@@ -679,6 +679,11 @@ git commit -m "Notes: rex.exec.start streaming and signals under rex do"
 - [ ] **Step 2:** Run `.venv/bin/pytest -q`. Expected: all pass, with the same count of skips as
   master plus the Task 1 conditional.
 - [ ] **Step 3: Commit:** `"Docs: config keys, hooks, opt-in, brief/server/model flags, controller resume"`.
+- [ ] **Step 3b: Required, Nate 2026-12-05.** A dedicated review by a **Fable** subagent
+  (`model: "fable"`) of the made-by-agent-session marker (Task 9: `rexids.made_by_us`, its use in
+  `ls`/`__ships`/`done`, and the widening to accept the saved inbox path). It asks two questions:
+  can the widened rule let `done` tear down a worktree that agent-session didn't make, and can it
+  hide one that it did make? Report the verdict to Nate with the PR.
 - [ ] **Step 4:** The whole-branch review (subagent-driven-development's final review). Then hand Nate
   the PR body (`../pr-body-cmrails-migration.md`) to open the PR. **Gate:** Nate merges and runs
   `install.sh` from the main checkout.

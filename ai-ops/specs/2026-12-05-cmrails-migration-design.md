@@ -1,6 +1,6 @@
 # Move campaignmonitor-rails onto the shared agent-session
 
-Date: 2026-12-05. Status: approved by Nate (2026-12-05).
+Date: 2026-12-05. Status: approved by Nate (2026-12-05). The values-before-resources contract and the widened marker were added after the builder check and approved too; the marker needs a Fable review after the build (plan Task 12, Step 3b).
 
 Sources: `~/Code/claude_tools/agent-harbor-worktrees/cmrails-inventory.md` (the inventory: every
 behaviour of campaignmonitor-rails' own tool against the shared one, with file:line; cited below as
