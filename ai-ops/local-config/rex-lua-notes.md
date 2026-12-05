@@ -383,3 +383,26 @@ Probed on a private server from `rex do -e` (one connection, three sessions A, B
 
 So a read-only scan reads every session first, attaches only the ones whose read conflicted, and
 detaches exactly those at the end (`examples/rex/harbor-actions.lua`, `M.blocked`).
+
+## rex.exec.start under rex do (Task 1 spike, 2026-12-05)
+
+Private server as in `tests/rexserver.py` (`rex server run --listen /tmp/rx.XXXXXX/s --restore=false`, empty
+`init.lua`); client `rex -S <sock> --autostart=false do spike_stream.lua [cmd=...]` under
+`Popen(start_new_session=True)`. The script (scratch, not committed) is
+`local h = rex.exec.start({"/bin/sh","-c",sh}, {stdout = function(s) io.stdout:write(s); io.stdout:flush() end}); h:wait()`
+and prints `done code=N` after the wait. Times are seconds since the Popen.
+
+| Run | Observed |
+| --- | --- |
+| `sh = "echo one; sleep 2; echo two"` | `one` at 0.02 s, `two` at 2.03 s, `done code=0` at 2.03 s, rc 0. **Streaming works**: `one` arrives ~2.0 s before exit (needs >= 1.5 s). |
+| `sh = "echo one; sleep 30; echo two"`, SIGINT to `rex do` at 1.01 s | `one` at 0.05 s; `Error: interrupted` at 1.01 s; rc 130; `rex do` gone at ~1.0 s. Checked with `ps -axo pid,ppid,etime,command` (an exact `sleep 30` match; `pgrep -f` also matches the harness's own shell): 3 s after the signal, **`sleep 30` was still running, ppid 1** (orphaned). Same on a second run. It outlived the private server's stop too, and had to be killed by hand. |
+
+So: **the child is not killed when `rex do` is interrupted.** The docs say Rex stops commands it started when
+the script's top level finishes, but SIGINT stops the script (section 3 above) without that cleanup, and
+`detach` was not set. The `/bin/sh -c` wrapper does not survive either; only the grandchild `sleep` is left, so
+the pid of the `sh` that `h.pid` reports is no use for killing it later.
+
+Gate branch for Task 4: streaming works (so no buffered "output follows when it finishes" variant), but the
+child survives a signal, so Task 4 journals `setup_pid <pid>` and `replay_journal` sends it TERM before
+teardown. Because the wrapper dies and leaves a grandchild, either `exec` the hook (`sh -c 'exec "$0" "$@"' hook`)
+so `h.pid` is the hook itself, or signal the process group.
