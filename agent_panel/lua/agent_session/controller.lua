@@ -129,13 +129,22 @@ function M.controller(args, cfg, usage)
   end
   local extra = table.concat(rest, " ")
   -- Open means a live Claude: the session is found and its Agent window has Claude's block. A
-  -- failed read dies rather than start a second Claude on the conversation.
-  local existing = rexids.controller_sid(cfg)
+  -- failed read dies rather than start a second Claude on the conversation. A Claude-less session
+  -- is resumed into only while it still carries the controller's label: one renamed since (reused
+  -- for other work) is left alone, and a new controller session opens instead.
+  local list = rexids.sessions()
+  local existing = rexids.controller_sid(cfg, list)
   local view
   if existing then
     local block, err, v = rexids.agent_block(existing)
     if err then util.die("can't read Rex session '" .. cfg.controller .. "': " .. err) end
-    if not block then view = v end
+    if not block then
+      local label
+      for _, s in ipairs(list) do
+        if s.session_id == existing then label = s.label end
+      end
+      if label == cfg.controller then view = v else existing = nil end
+    end
   end
   if existing and not view then
     -- Best effort, silent: gives a controller opened before the git-dir copy existed its copy.

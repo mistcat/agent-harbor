@@ -52,7 +52,8 @@ def test_controller_fresh_writes_conversation_id(world):
     assert c["env"]["AGENT_SESSION_CONTROLLER_ID_FILE"] == str(conversation_file(world))
 
 
-def test_controller_resumes_when_claude_gone(world):
+def test_controller_resumes_into_same_label(world):
+    """Claude exited but the session still carries the controller's label: resume in place."""
     sid = controller_sid_from(controller(world))
     uuid = conversation_file(world).read_text().strip()
     close_claude(world, sid)
@@ -60,7 +61,7 @@ def test_controller_resumes_when_claude_gone(world):
 
     r = controller(world, "carry", "on")
     assert r.stdout == f"Controller wasn't running; resumed conversation {uuid}.\n"
-    assert len(world.server.sessions()) == 1
+    assert len(world.server.sessions()) == 1 and world.sid_of("proj-controller") == sid
     c = claude_run(world, 2)
     argv = c["argv"]
     assert argv[1:5] == ["--model", "sonnet", "--settings", '{"advisorModel":"fable"}']
@@ -126,13 +127,21 @@ def test_controller_refuses_invalid_saved_conversation_id(world):
     assert len(world.fakes.recorded("claude")) == 1
 
 
-def test_controller_ignores_foreign_session_without_claude(world):
-    r = world.server.rex("new", "other", "--window", "Agents", "--json", "--", "/bin/sleep", "600")
-    assert r.returncode == 0, r.stderr
-    other = world.sid_of("other")
-    before = json.dumps(world.server.view(other), sort_keys=True)
-
+def test_controller_does_not_resume_into_renamed_session(world):
+    """A Claude-less session found by the recorded ID but renamed since (reused for other work) is
+    left untouched: a new controller session opens, with a new conversation."""
     sid = controller_sid_from(controller(world))
-    assert sid != other
-    assert world.sid_of("proj-controller") == sid
-    assert json.dumps(world.server.view(other), sort_keys=True) == before
+    close_claude(world, sid)
+    r = world.server.rex("do", "-s", sid, "-e", 'rex.session.set_label{label="other-work"}')
+    assert r.returncode == 0, r.stderr
+    before = json.dumps(world.server.view(sid), sort_keys=True)
+
+    r = controller(world)
+    new_sid = controller_sid_from(r)
+    assert new_sid != sid
+    assert world.sid_of("proj-controller") == new_sid
+    assert world.sid_of("other-work") == sid
+    assert json.dumps(world.server.view(sid), sort_keys=True) == before  # gained no block
+    argv = claude_run(world, 2)["argv"]
+    assert "--session-id" in argv and "--resume" not in argv
+    assert (world.state / "agent-session" / "proj" / "controller-rex-id").read_text() == new_sid + "\n"
