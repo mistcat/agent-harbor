@@ -430,7 +430,7 @@ agent-session done <name> [--force]
 agent-session ls
 agent-session peek <name> [lines]
 agent-session inbox [--wait [--timeout <seconds>] | --follow [--interval <seconds>] | --peek | --count]
-agent-session controller [--model <m>] [--advisor <m>] [prompt...]
+agent-session controller [--fresh] [--model <m>] [--advisor <m>] [prompt...]
 agent-session panel [name]
 """
 
@@ -588,8 +588,8 @@ def test_controller_session_and_prompt(world):
     assert c["env"]["CLAUDE_CONFIG_DIR"] == str(world.tmp / ".claude")
     argv = c["argv"]
     assert argv[1:5] == ["--model", "sonnet", "--settings", '{"advisorModel":"fable"}']
-    assert len(argv) == 6
-    prompt = argv[5]
+    assert len(argv) == 8 and argv[5] == "--session-id" and re.fullmatch(r"[0-9a-f-]{36}", argv[6])
+    prompt = argv[7]
     assert prompt.startswith("You are the controller for parallel agent sessions on this repo.")
     assert str(BIN.parent / "agent_panel" / "assets" / "controller-practice.md") in prompt
     assert "Monitor" in prompt and "agent-session inbox --follow" in prompt and "--peek" in prompt
@@ -775,7 +775,7 @@ def test_rexclaude_in_repo_runs_controller(world):
     assert controller_id_file(world).read_text() == sid + "\n"
     argv = claude_run(world)["argv"]
     assert argv[1:5] == ["--model", "sonnet", "--settings", '{"advisorModel":"fable"}']
-    assert argv[5].startswith("You are the controller for parallel agent sessions")
+    assert argv[5] == "--session-id" and argv[7].startswith("You are the controller for parallel agent sessions")
 
 
 def test_rexclaude_prompt_words_extend_controller_prompt(world):

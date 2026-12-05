@@ -170,13 +170,14 @@ end
 
 -- Claude's block in open session id (see claude_block_in). Returns the block ID; or nil and nil
 -- when the session has no such block; or nil and the error when attaching or reading it failed.
--- Read-only: attaches this script and reads the view, nothing else.
+-- A read that worked also returns the view it read, third. Read-only: attaches this script and
+-- reads the view, nothing else.
 function M.agent_block(id)
   local ok, err = M.attach(id)
   if not ok then return nil, tostring(err) end
   local view, verr = rex.call("session.view", { session_id = id })
   if not view then return nil, tostring(verr) end
-  return M.claude_block_in(view), nil
+  return M.claude_block_in(view), nil, view
 end
 
 -- Bring a session up in the first connected Rex app, if there is one, the way the CLI does it:

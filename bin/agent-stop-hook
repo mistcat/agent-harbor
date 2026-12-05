@@ -18,6 +18,36 @@
 # a turn another Stop hook continued, and skipping would lose that report.
 
 name="${AGENT_SESSION_NAME:-}" inbox="${AGENT_SESSION_INBOX:-}"
+
+# The controller's Claude (AGENT_SESSION_ROLE=controller, set by `agent-session controller`)
+# instead writes the hook input's session_id to AGENT_SESSION_CONTROLLER_ID_FILE, so `controller`
+# can resume the current conversation, including after a /clear. An agent identity (both env vars
+# set) wins. A Claude started from inside the controller's (a `claude -p` from its shell inherits
+# the role) is skipped: it has another claude process above it, while the controller's Claude runs
+# straight under Rex.
+claude_ancestors() { # how many claude processes sit above this hook (bounded walk up the tree)
+  local pid="$PPID" n=0 i comm
+  for ((i = 0; i < 40; i++)); do
+    [[ "$pid" =~ ^[0-9]+$ && "$pid" -gt 1 ]] || break
+    comm="$(ps -o comm= -p "$pid")"
+    [[ "${comm##*/}" == claude ]] && n=$((n + 1))
+    pid="$(ps -o ppid= -p "$pid" | tr -d ' ')"
+  done
+  echo "$n"
+}
+if [[ (-z "$name" || -z "$inbox") && "${AGENT_SESSION_ROLE:-}" == controller ]]; then
+  [[ -n "${AGENT_SESSION_CONTROLLER_ID_FILE:-}" ]] || exit 0
+  {
+    (( $(claude_ancestors) < 2 )) || exit 0
+    id="$(jq -r '.session_id // empty')"
+    [[ "$id" =~ ^[a-zA-Z0-9][a-zA-Z0-9-]*$ ]] || exit 0
+    mkdir -p "$(dirname "$AGENT_SESSION_CONTROLLER_ID_FILE")" || exit 0
+    tmp="$AGENT_SESSION_CONTROLLER_ID_FILE.$$.tmp"
+    echo "$id" >"$tmp" && mv "$tmp" "$AGENT_SESSION_CONTROLLER_ID_FILE" || rm -f "$tmp"
+  } 2>/dev/null
+  exit 0
+fi
+
 # The first line of a file, or nothing.
 first_line() { local line=""; [[ -f "$1" ]] && IFS= read -r line <"$1"; printf '%s' "$line"; }
 # Identity from the project dir, as `new` saved it (never from config: `new` resolved the inbox).

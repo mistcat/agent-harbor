@@ -156,7 +156,7 @@ def test_controller_model_flags(world):
     controller(world, "--model", "opus", "--advisor", "haiku", "focus", "here")
     argv = claude_run(world)["argv"]
     assert argv[1:5] == ["--model", "opus", "--settings", '{"advisorModel":"haiku"}']
-    assert argv[5].endswith("\n\nfocus here")
+    assert argv[5] == "--session-id" and argv[7].endswith("\n\nfocus here")
 
 
 def test_controller_bad_model(world):
@@ -167,7 +167,7 @@ def test_controller_bad_model(world):
 
 
 def test_controller_rejects_unknown_option(world):
-    for args in (("--nope",), ("--fresh",), ("hello", "--nope"), ("--model",)):
+    for args in (("--nope",), ("--resume",), ("hello", "--nope"), ("--model",)):
         r = world.session("controller", *args)
         assert (r.returncode, r.stdout, r.stderr) == (1, USAGE, ""), args
     assert world.server.sessions() == []

@@ -32,7 +32,7 @@ agent-session done <name> [--force]
 agent-session ls
 agent-session peek <name> [lines]
 agent-session inbox [--wait [--timeout <seconds>] | --follow [--interval <seconds>] | --peek | --count]
-agent-session controller [--model <m>] [--advisor <m>] [prompt...]
+agent-session controller [--fresh] [--model <m>] [--advisor <m>] [prompt...]
 agent-session panel [name]
 USAGE
   exit 1
