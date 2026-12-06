@@ -57,11 +57,12 @@ function M.destroy(id)
   return nil, tostring(err)
 end
 
--- A file in the worktree's own git dir (never shared with other worktrees), or nil.
-local function git_dir_file(worktree, name)
-  local r = util.run({ "git", "-C", worktree, "rev-parse", "--absolute-git-dir" }, { stderr = false })
-  if not r.ok then return nil end
-  return util.strip_newlines(r.stdout) .. "/" .. name
+-- A file in the worktree's own git dir (never shared with other worktrees), or nil. gd: that git
+-- dir when the caller has already looked it up.
+local function git_dir_file(worktree, name, gd)
+  gd = gd or util.git_dir(worktree)
+  if not gd then return nil end
+  return gd .. "/" .. name
 end
 
 local function id_file(worktree)
@@ -127,8 +128,9 @@ end
 -- Save the resolved inbox path for the agent-stop-hook of a Claude that Rex restored without the
 -- env `new` launched it with: always in the worktree's own git dir (agent-session-inbox, one line),
 -- never in .env. Returns true; or nil and nil when there is no git dir; or nil and the write error.
-function M.save_inbox(worktree, inbox)
-  local f = git_dir_file(worktree, "agent-session-inbox")
+-- gd: as git_dir_file's.
+function M.save_inbox(worktree, inbox, gd)
+  local f = git_dir_file(worktree, "agent-session-inbox", gd)
   if not f then return nil, nil end
   local ok, err = util.write_atomic(f, inbox .. "\n")
   if not ok then return nil, tostring(err) end
@@ -138,11 +140,13 @@ end
 -- Whether `new` made this worktree: a non-empty agent-session-inbox (every `new` writes it, right
 -- after `git worktree add`) or agent-session-rex-id in the worktree's own git dir. Git-dir files
 -- only: a .env can be copied from an agent's worktree, the private git dir can't. A worktree made
--- by hand (a release-* one) has neither, and `ls`, `__ships` and `done` leave it alone.
-function M.made_by_us(worktree)
+-- by hand (a release-* one) has neither, and `ls`, `__ships` and `done` leave it alone. gd: as
+-- git_dir_file's; either way the git dir is looked up once for both files.
+function M.made_by_us(worktree, gd)
+  gd = gd or util.git_dir(worktree)
+  if not gd then return false end
   for _, name in ipairs({ "agent-session-inbox", "agent-session-rex-id" }) do
-    local f = git_dir_file(worktree, name)
-    local text = f and util.read(f)
+    local text = util.read(gd .. "/" .. name)
     if text ~= nil and text:match("%S") ~= nil then return true end
   end
   return false

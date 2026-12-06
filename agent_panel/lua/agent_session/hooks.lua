@@ -44,28 +44,34 @@ function M.command(cfg, which, ctx, values)
   return argv
 end
 
--- The values file of a worktree: in its own git dir, so it goes with `worktree remove`.
-function M.values_path(wt)
-  local r = util.run({ "git", "-C", wt, "rev-parse", "--absolute-git-dir" }, { stderr = false })
-  if not r.ok then util.die("can't find the git dir of " .. wt) end
-  return util.strip_newlines(r.stdout) .. "/agent-session-values"
+-- A file in a worktree's own git dir (gd when the caller has already looked it up), so it goes with
+-- `worktree remove`. Dies when there is no git dir to find.
+local function git_dir_path(wt, gd, name)
+  gd = gd or util.git_dir(wt)
+  if not gd then util.die("can't find the git dir of " .. wt) end
+  return gd .. "/" .. name
+end
+
+-- The values file of a worktree.
+function M.values_path(wt, gd)
+  return git_dir_path(wt, gd, "agent-session-values")
 end
 
 -- How `new` launched this worktree, in its git dir: two lines, `mode=agent|brief` and `server=0|1`.
 -- `done`'s teardown reads it to get the AGENT_SESSION_MODE/SERVER setup got.
-function M.launch_path(wt)
-  return (M.values_path(wt):gsub("agent%-session%-values$", "agent-session-launch"))
+function M.launch_path(wt, gd)
+  return git_dir_path(wt, gd, "agent-session-launch")
 end
 
-function M.write_launch(wt, ctx)
-  return util.write_atomic(M.launch_path(wt),
+function M.write_launch(wt, ctx, gd)
+  return util.write_atomic(M.launch_path(wt, gd),
     "mode=" .. (ctx.mode or "agent") .. "\nserver=" .. ((ctx.server and ctx.server ~= "0") and "1" or "0") .. "\n")
 end
 
 -- { mode, server } from the launch record; agent / false when there is none (or it's unreadable).
-function M.read_launch(wt)
+function M.read_launch(wt, gd)
   local out = { mode = "agent", server = false }
-  for line in util.lines(util.read(M.launch_path(wt)) or "") do
+  for line in util.lines(util.read(M.launch_path(wt, gd)) or "") do
     local k, v = line:match("^(%a+)=(.*)$")
     if k == "mode" and (v == "agent" or v == "brief") then out.mode = v end
     if k == "server" and v == "1" then out.server = true end
@@ -91,8 +97,8 @@ function M.parse_values(text)
 end
 
 -- The values a worktree's setup saved (empty when there is no file).
-function M.read_values(wt)
-  return M.parse_values(util.read(M.values_path(wt)))
+function M.read_values(wt, gd)
+  return M.parse_values(util.read(M.values_path(wt, gd)))
 end
 
 -- "K=V" words for parsed values ({vars = {{key, val}...}}).

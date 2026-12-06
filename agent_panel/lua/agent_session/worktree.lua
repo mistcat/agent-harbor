@@ -125,11 +125,11 @@ end
 -- stop setup's processes and run teardown before it removes the worktree. A failed setup leaves
 -- with its exit status, into the rollback (which runs teardown). Returns the values, or nil when
 -- there is no setup.
-local function run_setup(cfg, made, name, wt, branch, server, brief)
+local function run_setup(cfg, made, name, wt, gd, branch, server, brief)
   local ctx = { name = name, wt = wt, branch = branch, mode = brief and "brief" or "agent", server = server,
-                values_file = hooks.values_path(wt) }
+                values_file = hooks.values_path(wt, gd) }
   -- How `new` launched, for `done`'s teardown (same AGENT_SESSION_MODE/SERVER as setup got).
-  local lok, lerr = hooks.write_launch(wt, ctx)
+  local lok, lerr = hooks.write_launch(wt, ctx, gd)
   if not lok then util.die("can't write the launch record for " .. wt .. ": " .. tostring(lerr)) end
   local f, ferr = io.open(ctx.values_file, "wb")
   if not f then util.die("can't create " .. ctx.values_file .. ": " .. tostring(ferr)) end
@@ -156,7 +156,7 @@ local function run_setup(cfg, made, name, wt, branch, server, brief)
     util.warn(".agent-session/setup failed (" .. (err and err or ("exit " .. code)) .. ")")
     util.exit(code)
   end
-  local values = hooks.read_values(wt)
+  local values = hooks.read_values(wt, gd)
   for _, line in ipairs(values.bad) do
     util.warn("warning: ignoring a line setup wrote to agent-session-values: " .. line)
   end
@@ -249,7 +249,9 @@ function M.new(args, cfg, usage)
   local ok, err = pcall(function()
     -- The made-by-agent-session marker, first: a `new` that dies from here on (even with no rollback)
     -- leaves a worktree `done --force` can finish. A restored agent's Stop hook reads it too.
-    local iok, ierr = rexids.save_inbox(wt, cfg.inbox)
+    -- The worktree's git dir is looked up once, here, for every file `new` keeps in it.
+    local gd = util.git_dir(wt)
+    local iok, ierr = rexids.save_inbox(wt, cfg.inbox, gd)
     if not iok then
       util.die("can't save the inbox path in " .. wt .. "'s git dir" .. (ierr and (": " .. ierr) or ""))
     end
@@ -270,10 +272,10 @@ function M.new(args, cfg, usage)
     end
     local direnv = util.which("direnv")
     if direnv then util.run({ direnv, "allow", wt }, { stdout = false, stderr = false }) end
-    if next(cfg.hooks) then values = run_setup(cfg, made, name, wt, branch, server, brief) end
+    if next(cfg.hooks) then values = run_setup(cfg, made, name, wt, gd, branch, server, brief) end
     sid = open_session(cfg, made, name, wt, branch, prompt, claude, values,
                        server and { name = name, wt = wt, branch = branch, mode = "agent", server = true,
-                                    values_file = hooks.values_path(wt) },
+                                    values_file = hooks.values_path(wt, gd) },
                        brief, model, advisor)
   end)
   if not ok then rollback(cfg, made, err) end
@@ -463,7 +465,9 @@ function M.done(args, cfg, usage)
   local wt = cfg.worktrees .. "/" .. name
   if not util.test("-d", wt) then util.die("no worktree at " .. wt) end
   local real = M.assert_inside(cfg, name)
-  if not rexids.made_by_us(wt) then
+  -- The worktree's git dir, looked up once for the marker and the teardown's files.
+  local gd = util.git_dir(wt)
+  if not rexids.made_by_us(wt, gd) then
     util.die(name .. " wasn't made by agent-session; not touching it (remove it with: git worktree remove "
              .. wt .. ")")
   end
@@ -536,9 +540,9 @@ function M.done(args, cfg, usage)
     if cfg.run_hooks then
       util.say("== Running .agent-session/teardown")
       hooks.teardown_guarded(cfg, function()
-        local launch = hooks.read_launch(wt)
+        local launch = hooks.read_launch(wt, gd)
         return { name = name, wt = wt, branch = branch, mode = launch.mode, server = launch.server,
-                 values_file = hooks.values_path(wt) }
+                 values_file = hooks.values_path(wt, gd) }
       end)
     else
       util.warn("warning: skipping .agent-session/teardown (not allowed: agent-session.runHooks isn't true)")

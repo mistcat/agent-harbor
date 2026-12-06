@@ -177,19 +177,6 @@ end
 -- own fresh environment, so the programs they run are found here and launched by full path.
 -- (`rex.exec` children do inherit the caller's environment; PATH is passed explicitly anyway, from
 -- the launcher's args.)
--- argv, started through cfg.launch_wrapper when the repo has one: {<abs wrapper program>, <its
--- args>..., argv...}. Every pane command goes through it, so the wrapper sees all of them.
-function M.wrap(cfg, argv)
-  local wrapper = cfg.launch_wrapper
-  if not wrapper or #wrapper == 0 then return argv end
-  local prog = M.which(wrapper[1])
-  if not prog then M.die("LAUNCH_WRAPPER program not found: " .. wrapper[1]) end
-  local out = { prog }
-  for i = 2, #wrapper do out[#out + 1] = wrapper[i] end
-  for _, a in ipairs(argv) do out[#out + 1] = a end
-  return out
-end
-
 function M.which(name)
   local opts = { stderr = false }
   local path = M.args.env and M.args.env.PATH
@@ -203,6 +190,29 @@ function M.which(name)
     found = (M.args.cwd or ".") .. "/" .. found
   end
   return found
+end
+
+-- argv, started through cfg.launch_wrapper when the repo has one: {<abs wrapper program>, <its
+-- args>..., argv...}. Every pane command goes through it, so the wrapper sees all of them. Dies when
+-- the wrapper program isn't on PATH.
+function M.wrap(cfg, argv)
+  local wrapper = cfg.launch_wrapper
+  if not wrapper or #wrapper == 0 then return argv end
+  local prog = M.which(wrapper[1])
+  if not prog then M.die("LAUNCH_WRAPPER program not found: " .. wrapper[1]) end
+  local out = { prog }
+  for i = 2, #wrapper do out[#out + 1] = wrapper[i] end
+  for _, a in ipairs(argv) do out[#out + 1] = a end
+  return out
+end
+
+-- A checkout's own git dir (a worktree's is private to it), absolute, or nil when git can't say.
+function M.git_dir(checkout)
+  local r = M.run({ "git", "-C", checkout, "rev-parse", "--absolute-git-dir" }, { stderr = false })
+  if not r.ok then return nil end
+  local dir = M.strip_newlines(r.stdout)
+  if dir == "" then return nil end
+  return dir
 end
 
 -- The main checkout of the repo the caller is in (first `git worktree list` entry), or nil.
