@@ -80,7 +80,9 @@ local function open_session(cfg, made, name, wt, branch, prompt, claude, values,
   local layout = { block = { flavor = panel.FLAVOR, label = rexids.CLAUDE_LABEL,
                            options = { command = util.wrap(cfg, agent), cwd = wt } } }
   if panel_bin then layout = panel.beside(layout, panel_bin, wt, cfg.panel_args) end
-  util.journal("label", label)
+  -- The replay kills a journalled label when no ID made it to the journal. A bare label (PREFIX=)
+  -- is global and may be another repo's session, so only the ID is journalled then.
+  if cfg.prefix ~= "" then util.journal("label", label) end
   local s, err = rex.call("session.create", { label = label,
                                                initial_windows = { { window_label = "Agent", layout = layout } } })
   if not s then util.die("couldn't open Rex session '" .. label .. "': " .. tostring(err)) end

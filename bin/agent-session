@@ -180,7 +180,8 @@ fi
 # Undo what an interrupted `new` made, from the journal the Lua wrote (util.journal): `rex do`
 # stops a script dead on a signal, so its own rollback never runs. Fixed order, every step
 # idempotent and quiet about things that aren't there: the session (by ID, else by the label it
-# was being created under, looked for again a second later in case the create was in flight),
+# was being created under, looked for again a second later in case the create was in flight; the
+# Lua journals no label under PREFIX=, since a bare label may be another repo's session),
 # teardown if setup had started, the worktree, then the branch, only if `new` recorded making it.
 # The notice is skipped when the journal says "rollback": the Lua's own rollback, cut short by the
 # signal, had printed it. rex.exec children (git, cp) have already exited by now: Rex ends them with
