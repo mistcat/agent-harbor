@@ -299,7 +299,7 @@ started the Claude, so wire it once in your user-level Claude settings:
         "hooks": [
           {
             "type": "command",
-            "command": "command -v agent-stop-hook >/dev/null && agent-stop-hook || true",
+            "command": "f=\"$HOME/.local/bin/agent-stop-hook\"; [ -x \"$f\" ] || f=\"$(command -v agent-stop-hook)\"; [ -n \"$f\" ] && \"$f\" || true",
             "timeout": 5
           }
         ]
@@ -308,6 +308,11 @@ started the Claude, so wire it once in your user-level Claude settings:
   }
 }
 ```
+
+The command names `~/.local/bin` in full because Rex starts pane commands in your login environment, which
+doesn't read `~/.zshrc`: if only `~/.zshrc` adds `~/.local/bin` to PATH, the agent's Claude can't find the hook
+by name and every report is silently lost. (Adding `~/.local/bin` in `~/.zprofile` also fixes it, and lets
+panes find `mise` and the other tools there.)
 
 Agents restored by Rex keep reporting. After a Rex server restart, Rex's resume rule for Claude should bring
 an agent's Claude back in the same conversation (`claude --resume <id>`). That depends on Rex trusting the
