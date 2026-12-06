@@ -150,6 +150,50 @@ def test_done_refuses_detached_with_commits(world):
     assert not wt.exists()
 
 
+def detach_with_commit(wt):
+    git(wt, "checkout", "-q", "--detach")
+    (wt / "work.txt").write_text("work\n")
+    git(wt, "add", "work.txt")
+    git(wt, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "detached work")
+    return git(wt, "log", "--oneline", "-1")
+
+
+def local_only(world, base="master"):
+    """No origin any more (and so no origin/HEAD: the base falls back to master), trunk renamed to base."""
+    git(world.repo, "remote", "remove", "origin")
+    if base != "trunk":
+        git(world.repo, "branch", "-m", "trunk", base)
+
+
+def test_done_local_only_repo_checks_detached_head_against_local_base(world):
+    """MERGE_TARGET=local compares a detached HEAD with the local base, so a repo with no origin works."""
+    new(world, "a1")
+    new(world, "a2")
+    local_only(world)
+    sha = detach_with_commit(world.wt("a1"))
+    r = world.session("done", "a1")
+    assert (r.returncode, r.stdout) == (1, "")
+    assert r.stderr == (f"agent-session: {wt_path(world, 'a1')} has commits on a detached HEAD that would be lost "
+                        f"(use --force to abandon):\n{sha}\n")
+    git(world.wt("a2"), "checkout", "-q", "--detach")  # no commits of its own
+    r = world.session("done", "a2")
+    assert r.returncode == 0, r.stderr
+    assert not world.wt("a2").exists()
+
+
+def test_done_detached_without_a_base_ref_refuses_cleanly(world):
+    """The ref to check against doesn't exist (no origin, no local master): a clean refusal, never git's fatal."""
+    new(world, "a1")
+    local_only(world, base="trunk")  # keeps trunk; the base is now master, which doesn't exist
+    detach_with_commit(world.wt("a1"))
+    r = world.session("done", "a1")
+    assert (r.returncode, r.stdout) == (1, "")
+    assert r.stderr == (f"agent-session: {wt_path(world, 'a1')} is detached and master doesn't exist to check it "
+                        "against (use --force to abandon)\n")
+    assert world.wt("a1").exists()
+    assert world.session("done", "a1", "--force").returncode == 0
+
+
 def test_done_stops_processes_in_worktree(world):
     new(world, "a1")
     wt = world.wt("a1")
