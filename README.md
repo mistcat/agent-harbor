@@ -248,14 +248,27 @@ Every subcommand runs as Lua through `rex do`, so Rex must be running. Only `inb
 Lua differs from the old bash version, see `ai-ops/local-config/agent-session-lua.md`.
 
 ```bash
-agent-session new <name> [--branch B] [--prompt TEXT | --prompt-file FILE]
+agent-session new <name> [--branch B | --brief] [--server] [--prompt TEXT | --prompt-file FILE] [--model M] [--advisor M]
 agent-session done <name> [--force]
 agent-session ls
 agent-session peek <name> [lines]
 agent-session inbox [--wait [--timeout SECONDS] | --follow [--interval SECONDS] | --peek | --count]
-agent-session controller
+agent-session controller [--fresh] [--model M] [--advisor M] [prompt...]
 agent-session panel [name]
 ```
+
+`new --brief` makes a read-only analysis session instead of a coding one. It needs `--prompt` or `--prompt-file`
+and can't be combined with `--branch` or `--server`. The worktree is a detached checkout of `origin/<base>` (fetched
+first), with no branch. Its preamble tells the agent to write only under `<repo>/<BRIEF_DIR>/<name>/` (default
+`docs/briefs`), to revert any experiments so `git status --porcelain` is empty, and not to commit, push, open a PR or
+comment on GitHub. Put project rules for briefs in `.agent-session/brief-rules.md`. A brief's report leaves the main
+checkout's tree dirty until the controller commits or moves it. `done` on a brief skips the merge check and the
+branch step, but refuses a detached HEAD that has commits not on `origin/<base>` unless you pass `--force`.
+
+`new --model M` and `--advisor M` start that agent's Claude on that model, with that advisor (`--settings
+{"advisorModel":"..."}`); each applies only when given. `--server` needs a `.agent-session/server` script (see
+Hooks); without one it prints usage. `controller` takes `--model` and `--advisor` too, which override the
+environment and the config, and any other word starting with `-` is a usage error rather than prompt text.
 
 `new` and `controller` also open `agent-panel` in a split beside the Agent tab's Claude, following that
 checkout. Turn it off with `AGENT_SESSION_PANEL=0` or `PANEL=0` in `.agent-session/config`; if `agent-panel`
@@ -349,6 +362,24 @@ Claude Code's Monitor tool, not `| head`. A report counts as read once it is wri
 reader has already gone, that write fails, the report goes back to the inbox and the command exits 1. But
 reports already accepted by a pipe's buffer when the reader quits are archived unseen.
 
+**Controller resume.** Run `agent-session controller` again after the controller's Claude has exited and it resumes
+the saved conversation instead of reporting "already open". The controller's Claude runs with
+`AGENT_SESSION_ROLE=controller`, and `agent-stop-hook` then writes the current conversation id (it follows a `/clear`)
+to `<state>/controller-claude-id` at the end of each turn. "Open" means a live Claude: the session exists and its Agent
+tab has a Claude block. The cases:
+
+- Session open with a live Claude: switch to it. Extra words or flags you gave are ignored, with a warning.
+- Session open but its Claude has exited, and it still carries the controller's label: Claude resumes in it
+  (`claude --resume <id> [prompt...]`, beside the panel in the Agent tab, or in a new Agent tab if that is gone) and it
+  prints `Controller wasn't running; resumed conversation <id>.`
+- The recorded session has been renamed (reused for other work): with a live Claude it is switched to as before; with
+  none, it is left alone and a new controller session opens.
+- No session at all: a fresh controller starts, with a new conversation. It does not resume the old conversation
+  into a new session.
+- `--fresh` always starts a new conversation. With no saved conversation id, the same happens.
+
+A session that can't be read dies rather than start a second Claude.
+
 The controller runs on Sonnet with a Fable advisor. Override with `AGENT_SESSION_CONTROLLER_MODEL` and
 `AGENT_SESSION_ADVISOR_MODEL`, or set `CONTROLLER_MODEL` / `ADVISOR_MODEL` in the project config. Its standing
 practice is [agent_panel/assets/controller-practice.md](agent_panel/assets/controller-practice.md).
@@ -359,12 +390,111 @@ Everything is optional, in `<repo root>/.agent-session/`:
 
 | File | Purpose |
 | --- | --- |
-| `config` | Plain `KEY=value` lines (never executed; unknown keys warn). `PREFIX` (default `<repo dir>-`; lowercase letters, digits, dashes), `COPY_FILES` (space-separated git-ignored files copied into each new worktree, default `.env`; relative paths, no `..`), `PRACTICE_DOC` (default `ai-ops/local-config/agent-sessions.md` if present, else the shipped doc), `CONTROLLER_MODEL`, `ADVISOR_MODEL`, `PANEL` (`0` or `1`, default `1`: open the panel) |
-| `agent-rules.md` | Bullets inserted into every agent's preamble (live-write rules, the project's test commands) |
+| `config` | Plain `KEY=value` lines (never executed; unknown keys warn). The keys are in the table below. |
+| `agent-rules.md` | Bullets inserted into every agent's preamble (live-write rules, the project's test commands). `{{KEY}}` is replaced by a value setup saved |
+| `brief-rules.md` | The same for `new --brief`, inserted into the brief preamble |
 | `controller-rules.md` | Text added to the controller's prompt |
+| `setup`, `teardown`, `server` | Hooks, see below. They need a local opt-in |
 
-`examples/crm/.agent-session/` is a worked example. The base branch is detected from `origin/HEAD`, falling back
-to `master`.
+Config keys. A value with no default listed behaves as if the key were absent.
+
+| Key | Meaning | Default |
+| --- | --- | --- |
+| `PREFIX` | Prefix of every session label (`<prefix><name>`). Lowercase letters, digits, dashes, at most 21 characters. May be empty (`PREFIX=`) for bare labels. With an empty prefix the state directory is named after the repo directory | `<repo dir>-` |
+| `CONTROLLER_LABEL` | The controller session's label. Same character set as an agent name | `<prefix>controller` |
+| `COPY_FILES` | Space-separated git-ignored files copied into each new worktree. Relative paths, no `..`. An entry that is a directory (or ends in `/`) is copied whole, modes kept | `.env` |
+| `INBOX` | Inbox directory. Relative means relative to the main checkout, no `..`; absolute is allowed. `AGENT_SESSION_INBOX` still wins | `${XDG_STATE_HOME:-~/.local/state}/agent-session/<prefix>/inbox` |
+| `PRACTICE_DOC` | The controller's practice doc, relative path | `ai-ops/local-config/agent-sessions.md` if present, else the shipped doc |
+| `CONTROLLER_MODEL`, `ADVISOR_MODEL` | Models for the controller and its advisor (`AGENT_SESSION_CONTROLLER_MODEL` / `AGENT_SESSION_ADVISOR_MODEL` and the `--model` / `--advisor` flags override) | `sonnet`, `fable` |
+| `PANEL` | `0` or `1`: open `agent-panel` beside Claude | `1` |
+| `PANEL_ARGS` | Extra words for `agent-panel` (a leading `~/` is expanded) | none |
+| `PUSH` | `never`: the preamble says "Don't push." `task`: "Don't push or open a PR unless the task says to." | `never` |
+| `MERGE_TARGET` | `local` or `origin`: what `done` checks merges against (see below) | `local` |
+| `BRIEF_DIR` | Where a brief writes its report: a relative path in the main checkout, no `..` | `docs/briefs` |
+| `LAUNCH_WRAPPER` | Words put before every pane command (Claude, Tests, Shell, Server) and before every hook. The first word is resolved to an absolute path at launch, and `new` dies if it isn't found. Needs the opt-in. A restored agent loses the wrapper, as it loses the Claude profile | none |
+| `LS_VALUES` | Extra `ls` columns from setup's values: space-separated `label:KEY` entries, e.g. `port:AGENT_SESSION_PORT` | none |
+
+`MERGE_TARGET=origin` is for repos whose branches merge through GitHub, where local trunk lags. `done` first runs
+`git fetch origin <base>` (even with `--force`; if it fails it says it is using the last-known `origin/<base>`).
+Unmerged work is then commits not on the branch's upstream (`@{u}..HEAD`), or on `origin/<base>` when there is no
+upstream: it refuses with `<branch> has commits that aren't pushed or merged (use --force to abandon)` and the list.
+The branch is deleted only if it is an ancestor of `origin/<base>`; otherwise `done` prints
+`== Kept branch <branch> (not merged into origin/<base>)`. With `local`, the checks and messages are the same as
+before the key existed.
+
+`examples/crm/.agent-session/` is a worked example, and `examples/hooks/.agent-session/` has sample `setup` and
+`teardown` scripts. The base branch is detected from `origin/HEAD`, falling back to `master`.
+
+### Hooks
+
+A repo can run its own commands around an agent's life: `.agent-session/setup` (in `new`, after the git-ignored files
+are copied and before the Rex session opens), `.agent-session/teardown` (in `done`, and when `new` fails or is
+interrupted after setup started) and `.agent-session/server` (the Server tab, with `new --server`). Typical uses are a
+per-agent test database and a dev-server port. Each hook is read from the **main checkout's** `.agent-session/`, never
+the worktree's copy, and must be an executable regular file (not a symlink); one that isn't is ignored with a warning.
+
+**Opt-in.** Hooks and `LAUNCH_WRAPPER` run repo code, so a repo has to be allowed, per clone:
+
+```bash
+git config --local agent-session.runHooks true
+```
+
+A clone can't opt itself in. Without it, a repo that has any hook or a wrapper makes `new` refuse before it
+creates anything (`this repo has .agent-session hooks; allow them with: ...`), and `done` refuse too, because skipping
+teardown would leak what setup made. `done --force` skips teardown with a warning. `controller` refuses to open a new
+session in that case, but still switches to an open one. A repo with no hooks and no wrapper is unaffected.
+
+**What a hook gets.** Your environment, plus `AGENT_SESSION_NAME`, `AGENT_SESSION_ROOT` (the main checkout),
+`AGENT_SESSION_WORKTREE`, `AGENT_SESSION_BRANCH` (empty for a brief), `AGENT_SESSION_MODE` (`agent` or `brief`),
+`AGENT_SESSION_SERVER` (`1` with `--server`, else `0`) and `AGENT_SESSION_VALUES`. The working directory is the
+worktree, and the command runs through `LAUNCH_WRAPPER`. Output is shown as progress. `new` records `mode=` and
+`server=` in `<git-dir>/agent-session-launch`, so teardown in `done` gets the same `AGENT_SESSION_MODE` and
+`AGENT_SESSION_SERVER` that setup got.
+
+**Values.** `AGENT_SESSION_VALUES` is a file, `<git-dir>/agent-session-values` in the worktree's own git dir, which
+`new` creates empty before setup runs. Setup writes `KEY=VALUE` lines to it (`KEY` matches `[A-Z][A-Z0-9_]*`, one-line
+value) and may write `ready <label>=<text>` lines. The values are then:
+
+- added to the environment of the Claude, Tests and Server panes;
+- substituted for `{{KEY}}` in `agent-rules.md` and `brief-rules.md` (an unknown `{{KEY}}` is left as is, with a warning);
+- shown as extra lines in the `Ready.` block (after `branch:`, before `rex:`), from the `ready` lines;
+- shown as `ls` columns, with `LS_VALUES`.
+
+Teardown gets each saved value as an environment variable too. Any other line in the file is ignored with a warning.
+
+**Rules for hooks.**
+
+- Values before resources. Write each value to `$AGENT_SESSION_VALUES` before you create the thing it names (write the
+  suffix, then create the database). That file is the final one, so a teardown after a setup that failed or was
+  interrupted halfway still finds what exists.
+- Setup must not prompt or read the terminal (`sudo`, password prompts, `mise trust`). It runs in its own process
+  group with no terminal input, and one that waits for input stalls `new`.
+- Teardown must be idempotent and cope with missing values. It can run twice (a signal can land during a rollback),
+  and after a setup that stopped before writing anything. A non-zero exit from teardown only warns.
+- A non-zero exit from setup fails `new` into its normal rollback, which runs teardown.
+
+**Interrupts.** Ctrl-C (SIGINT or SIGTERM) during setup: the launcher stops setup's process group (TERM, then CONT, then
+KILL after about 2 seconds), then runs teardown with the saved values, then removes the worktree. A signalled `new`
+leaves no half-made worktree behind.
+
+**`server`** is optional: `new --server` opens a third tab, `Server` (kept open, not focused), running
+`LAUNCH_WRAPPER /usr/bin/env <values> <root>/.agent-session/server` in the worktree.
+
+### Which worktrees count
+
+`new` saves the agent's Rex session ID (in `.env` or the git dir) and the inbox path (in the git dir). A worktree
+holding either one counts as made by `agent-session`. `ls` and `done` leave other worktrees alone (a hand-made `release-*` one, say), and
+`done` on one says `<name> wasn't made by agent-session; not touching it`. `done` also refuses a name whose path isn't
+exactly `<worktrees>/<name>`, is a symlink, or isn't a linked worktree of this repo.
+
+### What `done` does
+
+In order, each step surviving the failure of the one before: the checks (uncommitted changes, unmerged or unpushed
+commits, a detached HEAD whose commits aren't on `origin/<base>`; `--force` skips them); closes the Rex session; runs
+teardown; sends TERM (never KILL) to every process whose working directory is inside the worktree, then names any
+survivor after about 2 seconds; `git worktree remove --force` (up to 3 tries, 1 second apart); `git worktree prune`; a
+guarded `rm -r -f` of a leftover folder git no longer lists; prune again; the branch step (deleted only if merged). If
+the folder is still on disk it prints `WARNING: <path> is still on disk; delete it by hand` and exits 1.
 
 ## License
 

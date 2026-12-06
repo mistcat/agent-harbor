@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # Spin up an isolated worktree + Rex session for a coding agent, and tear it down.
 #
-#   agent-session new <name> [--branch <existing-branch>] [--prompt <text> | --prompt-file <path>]
+#   agent-session new <name> [--branch <b> | --brief] [--server] [--prompt <text> | --prompt-file <path>]
+#                            [--model <m>] [--advisor <m>]
 #   agent-session done <name> [--force]
 #   agent-session ls
 #   agent-session peek <name> [lines]
 #   agent-session inbox [--wait [--timeout <seconds>] | --follow [--interval <seconds>] | --peek | --count]
-#   agent-session controller [extra prompt...]
+#   agent-session controller [--fresh] [--model <m>] [--advisor <m>] [prompt...]
 #   agent-session panel [name]
 #
 # Run it from any git repo. `new` creates ../<repo>-worktrees/<name> (on a new agent/<name>
@@ -19,8 +20,14 @@
 # agent's preamble.
 #
 # `done` closes the Rex session, removes the worktree and deletes the branch if it's
-# merged into the local base branch (the controller merges agent branches locally). It
-# refuses on uncommitted or unmerged work unless --force.
+# merged into the local base branch (the controller merges agent branches locally; with
+# MERGE_TARGET=origin, into origin/<base>). It refuses on uncommitted or unmerged work, or a
+# detached HEAD with commits not on origin/<base>, unless --force.
+#
+# `new --brief` opens a read-only analysis session on a detached checkout of origin/<base>
+# (needs a prompt; not with --branch or --server). The agent writes only under <BRIEF_DIR>/<name>/.
+# `new --server` opens a Server tab running .agent-session/server. --model and --advisor set that
+# agent's models (controller takes them too, and --fresh).
 #
 # The agent's Claude gets AGENT_SESSION_NAME and AGENT_SESSION_INBOX, so the Stop hook
 # (agent-stop-hook) drops a report in the inbox each time the agent stops. The inbox is
@@ -34,7 +41,8 @@
 #
 # `peek` prints the last lines of an agent's Agent tab. `controller` opens (or switches to) a
 # Rex session named "<prefix>controller" in the main checkout, running a Claude that
-# coordinates the agents by the practice doc. It records that session's ID next to the inbox
+# coordinates the agents by the practice doc. If that session's Claude has exited, `controller`
+# resumes the saved conversation in it (--fresh starts a new one). It records that session's ID next to the inbox
 # (controller-rex-id), so `controller` and `panel` still find it after a rename, and a copy in the
 # main checkout's git dir (agent-session-rex-id), so it can be found by path. The controller runs on
 # $AGENT_SESSION_CONTROLLER_MODEL (default sonnet) with the advisor on
@@ -53,11 +61,17 @@
 # or beside agent session <name>.
 #
 # Optional per-project config in <repo>/.agent-session/:
-#   config               KEY=value lines (never sourced): PREFIX, COPY_FILES (space-separated),
-#                        PRACTICE_DOC, CONTROLLER_MODEL, ADVISOR_MODEL,
-#                        PANEL (0 or 1)
-#   agent-rules.md       extra rules inserted into every agent's preamble
+#   config               KEY=value lines (never sourced): PREFIX, CONTROLLER_LABEL, COPY_FILES
+#                        (space-separated; folders allowed), INBOX, PRACTICE_DOC, CONTROLLER_MODEL,
+#                        ADVISOR_MODEL, PANEL (0 or 1), PANEL_ARGS, PUSH (never|task),
+#                        MERGE_TARGET (local|origin), BRIEF_DIR, LAUNCH_WRAPPER, LS_VALUES
+#   agent-rules.md       extra rules inserted into every agent's preamble ({{KEY}} = a setup value)
+#   brief-rules.md       the same for `new --brief`
 #   controller-rules.md  extra rules appended to the controller's prompt
+#   setup, teardown, server   hooks (executable files), run from the main checkout only after
+#                        `git config --local agent-session.runHooks true`. Setup must not prompt;
+#                        teardown must be idempotent; setup writes each value to
+#                        $AGENT_SESSION_VALUES before creating what it names. See README.md.
 #
 # This file is only the launcher: the commands are Lua (agent_panel/lua/agent-session.lua, package
 # data) run by `rex do`, except `inbox`, which runs in bash (bin/agent-session-inbox) so a signal never

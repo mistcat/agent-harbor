@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Sample .agent-session/setup. Runs in `new`, in the new worktree, after the git-ignored files are
+# copied and before the Rex session opens. Needs: git config --local agent-session.runHooks true
+#
+# Rules:
+#  - Don't prompt or read the terminal (sudo, passwords, `mise trust`): setup has no terminal input
+#    and one that waits stalls `new`.
+#  - Values before resources: write each value to $AGENT_SESSION_VALUES BEFORE creating the thing it
+#    names, so teardown can find it even if this script dies partway.
+#  - A non-zero exit fails `new` and rolls it back (teardown runs).
+set -euo pipefail
+
+# $AGENT_SESSION_NAME is the agent's name (lowercase letters, digits, dashes).
+suffix="_${AGENT_SESSION_NAME//-/_}"
+port=3100   # a real script would pick a free port
+
+# KEY=VALUE lines go to the agent's environment, {{KEY}} in agent-rules.md, and `ls` (LS_VALUES).
+echo "TEST_DB_SUFFIX=$suffix" >>"$AGENT_SESSION_VALUES"
+echo "AGENT_SESSION_PORT=$port" >>"$AGENT_SESSION_VALUES"
+
+# Now create the resource.
+echo "creating test database myapp_test$suffix"
+# createdb "myapp_test$suffix"
+
+# A `ready <label>=<text>` line adds a line to the Ready. block.
+echo "ready test db=myapp_test$suffix" >>"$AGENT_SESSION_VALUES"
+echo "ready port=$port" >>"$AGENT_SESSION_VALUES"

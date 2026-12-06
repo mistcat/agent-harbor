@@ -42,6 +42,67 @@ Recorded at the phase-2 checkpoint (Task 10b):
   config phase of `inbox` (before the launcher execs bash). `rex do` prints it on any signal and Lua can't stop
   it (rex-lua-notes section 3); filtering one line out of streamed stderr isn't worth the risk.
 
+## Changes every repo sees (cmrails migration, 2026-12-05)
+
+Spec: `ai-ops/specs/2026-12-05-cmrails-migration-design.md`; plan: `ai-ops/plans/2026-12-05-cmrails-migration.md`.
+A repo whose `.agent-session/config` uses none of the new keys sees the same output, messages and defaults as
+before, except for these (a repo with no hooks, no wrapper and no new keys still gets all of them):
+
+1. **`controller` rejects unknown `-...` options** with usage. Before, such words became prompt text. `--model`,
+   `--advisor` (each needs a value) and `--fresh` are the only options.
+2. **`done`'s added steps**, for every repo: the path guard (exactly `<worktrees>/<valid name>`, not a symlink, not the
+   main checkout, listed by `git worktree list`); the made-by-agent-session marker; TERM (never KILL) to every process
+   whose cwd is in the worktree, with survivors named after about 2 s (`== Stopped process ...`, `still running in ...`);
+   `worktree remove --force` up to 3 tries, then always `prune`, a guarded `rm -r -f` of a leftover folder, and prune
+   again; the branch step always runs; and `WARNING: <path> is still on disk; delete it by hand` with exit 1 when the
+   folder survives. `done` also refuses a **detached HEAD that has commits not on `origin/<base>`** unless `--force`.
+3. **`ls`, `__ships` and `done` skip or refuse worktrees without the marker.** The marker is a saved Rex ID (`.env` or
+   the git dir) or a saved inbox path in the worktree's git dir (`agent-session-inbox`, which every `new` writes).
+   Hand-made worktrees (a `release-*` one) have neither, so `ls` and `__ships` don't list them and `done` says
+   `<name> wasn't made by agent-session; not touching it`. A worktree `new` made whose Rex ID was lost still counts
+   through the inbox path. The Python panel still lists every worktree; that is left as is. Hand-made worktrees such as
+   agent-harbor's own `cmrails-migration` drop out of `ls` and are cleaned up by hand.
+4. **`controller` resumes instead of saying "already open" when its Claude has exited.** Open now means a live Claude
+   (the Agent tab has a Claude block). It resumes only into a session still labelled as the controller; a renamed session
+   with a live Claude is switched to; a renamed session whose Claude exited is left alone and a new controller session
+   opens. If the session is gone entirely, the controller starts fresh (a new conversation, not the old one): that is
+   an open question for Nate. `--fresh` forces a new conversation. A failed session read dies rather than start a second
+   Claude.
+
+Also changed, and visible with the new keys or flags:
+
+- **The usage text.** `new` now reads `agent-session new <name> [--branch <b> | --brief] [--server] [--prompt <text> |
+  --prompt-file <path>] [--model <m>] [--advisor <m>]` (was `[--branch <existing-branch>] [--prompt <text> |
+  --prompt-file <path>]`), and `controller` reads `agent-session controller [--fresh] [--model <m>] [--advisor <m>]
+  [prompt...]` (was `controller [extra prompt...]`). Anything matching the old lines breaks.
+- `--server` without a `.agent-session/server` script, `--brief` with `--branch` or `--server`, and `--model` or
+  `--advisor` without a value print usage.
+- A hook that isn't an executable regular file is ignored with a warning. Hooks and `LAUNCH_WRAPPER` need
+  `git config --local agent-session.runHooks true`; without it `new` and `done` refuse (`done --force` skips teardown
+  with a warning), and `controller` refuses to open a new session. A repo with neither is unaffected.
+- **Hooks contract.** Setup runs in its own process group with no terminal input, so a hook must not prompt or read the
+  terminal (`sudo`, password prompts, `mise trust`): one that does stalls `new`. Teardown must be idempotent and cope
+  with missing values, because it can run twice when a signal lands mid-rollback. "Values before resources": setup
+  writes each value to `$AGENT_SESSION_VALUES` (the final file, `<git-dir>/agent-session-values`) before it creates
+  the thing the value names. `new` records `mode=` and `server=` in `<git-dir>/agent-session-launch`, and `done`'s
+  teardown gets the same `AGENT_SESSION_MODE` and `AGENT_SESSION_SERVER` that setup got.
+- **Ctrl-C during setup:** the launcher stops setup's process group (TERM, CONT, then KILL after about 2 s), then runs
+  teardown, then removes the worktree and any branch `new` made.
+- `MERGE_TARGET=origin` checks merges against GitHub (`origin/<base>`) and runs `git fetch origin <base>` first, even
+  under `--force`. A failed fetch prints `(couldn't fetch origin/<base>; using the last-known one)` and carries on.
+- `PREFIX=` (empty) is allowed. The state directory is then named after the repo directory instead of the prefix.
+- `COPY_FILES` entries that are directories are copied whole with `cp -R <src>/. <dst>/`.
+
+**Task 1 outcome (rex.exec.start under rex do).** `rex.exec.start` streams output while it waits (output arrived ~2 s
+before the command exited), so a minutes-long setup shows progress. But its child **survives a SIGINT to `rex do`**:
+Rex TERMs only the process it started, not that process's children, which are re-parented to launchd. That is why setup
+runs under a job-control shell in its own process group, why the launcher's journal records `setup_pid` and
+`setup_pgid`, and why the launcher, not the Lua, stops setup and runs teardown on a signalled `new`. Details in
+`rex-lua-notes.md` ("rex.exec.start under rex do").
+
+**Not verified.** Whether a Claude launched as `mise exec -- /usr/bin/env ... claude` is resumable by Rex's `claude`
+rule, and what Ruby a restored agent gets. Expected: a restored agent loses the wrapper, as it loses the Claude profile.
+
 ## Known limits
 
 - Two concurrent `new` runs with the same name, plus a signal: the journal names the worktree before `worktree
