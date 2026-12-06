@@ -507,9 +507,9 @@ exactly `<worktrees>/<name>`, is a symlink, or isn't a linked worktree of this r
 ### What `done` does
 
 In order, each step surviving the failure of the one before: the checks (uncommitted changes, unmerged or unpushed
-commits, a detached HEAD with commits that would be lost; `--force` skips them); closes the Rex session; runs
-teardown; sends TERM (never KILL) to every process whose working directory is inside the worktree, then names any
-survivor after about 2 seconds; `git worktree remove --force` (up to 3 tries, 1 second apart); `git worktree prune`; a
+commits, a detached HEAD with commits that would be lost; `--force` skips them); closes the Rex session; sends TERM
+(never KILL) to every process whose working directory is inside the worktree, then names any survivor after about 2
+seconds; runs teardown (after the processes, so a test run still going can't recreate what teardown drops); `git worktree remove --force` (up to 3 tries, 1 second apart); `git worktree prune`; a
 guarded `rm -r -f` of a leftover folder git no longer lists; prune again; the branch step (deleted only if merged). If
 the folder is still on disk it prints `WARNING: <path> is still on disk; delete it by hand` and exits 1.
 

@@ -52,7 +52,10 @@ before, except for these (a repo with no hooks, no wrapper and no new keys still
    `--advisor` (each needs a value) and `--fresh` are the only options.
 2. **`done`'s added steps**, for every repo: the path guard (exactly `<worktrees>/<valid name>`, not a symlink, not the
    main checkout, listed by `git worktree list`); the made-by-agent-session marker; TERM (never KILL) to every process
-   whose cwd is in the worktree, with survivors named after about 2 s (`== Stopped process ...`, `still running in ...`);
+   whose cwd is in the worktree, with survivors named after about 2 s (`== Stopped process ...`, `still running in ...`),
+   and only then the repo's teardown hook (so a still-running `bin/test` can't recreate what teardown just dropped;
+   `parallel:create` did that to cmrails' `DROP DATABASE ... WITH (FORCE)`. Teardown stays before the removal, since it
+   runs with cwd = the worktree);
    `worktree remove --force` up to 3 tries, then always `prune`, a guarded `rm -r -f` of a leftover folder, and prune
    again; the branch step always runs; and `WARNING: <path> is still on disk; delete it by hand` with exit 1 when the
    folder survives. `done` also refuses a **detached HEAD whose commits would be lost** unless `--force`: checked

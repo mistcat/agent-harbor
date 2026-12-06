@@ -250,10 +250,13 @@ file. It runs:
      same marker. The refusal names the way out:
      `<name> wasn't made by agent-session; not touching it (remove it with: git worktree remove <path>)`. The Python panel keeps listing every worktree, which is cosmetic and left as is.
    - Then the existing refusals: uncommitted changes, and the merge check from §5.
-   - Close the session, then run teardown.
+   - Close the session.
    - **Stop processes.** TERM (never KILL) every process whose cwd is inside the worktree, never
      itself or its ancestors. Wait about 2 s, then name the survivors. A's port half (A:446-458) isn't
      needed: a listener under a worktree process is one of those processes.
+   - **Run teardown**, after the processes are stopped (changed 2026-12-05: a `bin/test` still running
+     could recreate the databases teardown had just dropped). Still before the worktree is removed,
+     since teardown runs with cwd = the worktree.
    - **Remove the worktree.** `git worktree remove --force`, up to 3 tries 1 s apart. Then always
      `prune`. Then a guarded `rm -rf` of a leftover dir that git no longer lists (3 tries). Then prune
      again.
