@@ -235,6 +235,9 @@ function M.controller(args, cfg, usage)
   rexids.show_in_app(sid)
   if resume_id then
     io.stdout:write("Controller wasn't running; resumed conversation ", resume_id, ".\n")
+  elseif view then
+    -- A new conversation in the session that was already open (no saved id, or --fresh).
+    io.stdout:write("Controller wasn't running; started a new conversation ", new_id, ".\n")
   else
     io.stdout:write("Controller ready in Rex session ", sid, " (tabs: Agent, Shell).\n")
   end

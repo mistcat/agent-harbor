@@ -99,10 +99,10 @@ def test_controller_fresh_flag_starts_new_conversation(world):
     close_claude(world, sid)
 
     r = controller(world, "--fresh")
-    assert r.stdout == f"Controller ready in Rex session {sid} (tabs: Agent, Shell).\n"
     argv = claude_run(world, 2)["argv"]
     assert "--resume" not in argv
     new = argv[argv.index("--session-id") + 1]
+    assert r.stdout == f"Controller wasn't running; started a new conversation {new}.\n"
     assert UUID.match(new) and new != old
     assert argv[-1].startswith("You are the controller for parallel agent sessions on this repo.")
     assert conversation_file(world).read_text() == new + "\n"
@@ -165,3 +165,17 @@ def test_controller_resumes_when_the_user_added_a_pane(world):
     assert r.stdout == f"Controller wasn't running; resumed conversation {uuid}.\n"
     assert claude_run(world, 2)["argv"][5:] == ["--resume", uuid]
     assert "Claude" in window_blocks(world, sid)["Agent"]
+
+
+def test_controller_without_saved_conversation_starts_one_in_the_open_session(world):
+    sid = controller_sid_from(controller(world))
+    close_claude(world, sid)
+    conversation_file(world).unlink()
+
+    r = controller(world)
+    argv = claude_run(world, 2)["argv"]
+    assert "--resume" not in argv
+    new = argv[argv.index("--session-id") + 1]
+    assert r.stdout == f"Controller wasn't running; started a new conversation {new}.\n"
+    assert conversation_file(world).read_text() == new + "\n"
+    assert len(world.server.sessions()) == 1
