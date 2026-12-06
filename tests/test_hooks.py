@@ -313,6 +313,32 @@ def test_done_runs_teardown_with_saved_values(world):
     assert_gone(world)
 
 
+def test_done_runs_teardown_after_stopping_the_worktrees_processes(world):
+    """A `bin/test` still running in the worktree could recreate what teardown just dropped, so teardown runs
+    once `done` has TERMed the worktree's processes: the sleep is gone when the hook looks."""
+    pidfile, seen = world.tmp / "sleep.pid", world.tmp / "teardown.saw"
+    hook(world, "teardown",
+         f'st=$(ps -o stat= -p "$(cat {pidfile})" | tr -d " ")\n'
+         f'case "$st" in ""|Z*) echo gone > {seen} ;; *) echo alive > {seen} ;; esac\n', record=False)
+    opt_in(world)
+    new(world, "a1")
+    proc = subprocess.Popen(["sleep", "300"], cwd=world.wt("a1"))
+    pidfile.write_text(str(proc.pid))
+    reaper = threading.Thread(target=proc.wait)
+    reaper.start()
+    try:
+        r = world.session("done", "a1")
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+        reaper.join(10)
+    assert r.returncode == 0, r.stderr
+    assert proc.returncode == -15
+    assert seen.read_text() == "gone\n"
+    assert r.stdout.index(f"== Stopped process {proc.pid} (sleep)") < r.stdout.index("== Running .agent-session/teardown")
+    assert_gone(world)
+
+
 def test_teardown_failure_is_not_fatal(world):
     hook(world, "teardown", "exit 1\n")
     opt_in(world)
