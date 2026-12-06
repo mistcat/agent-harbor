@@ -302,6 +302,24 @@ def test_teardown_failure_is_not_fatal(world):
     assert_gone(world)
 
 
+def test_done_carries_on_when_teardown_cannot_be_built(world):
+    """A LAUNCH_WRAPPER whose program is gone from PATH by `done` time: teardown can't even be built. `done`
+    warns and still closes the session and removes the worktree."""
+    from tests.test_settings import install_wrapper
+    install_wrapper(world)
+    hook(world, "teardown", "exit 0\n")
+    (world.repo / ".agent-session" / "config").write_text("LAUNCH_WRAPPER=mywrap --\n")
+    opt_in(world)
+    new(world, "a1")
+    world.env["PATH"] = world.env["PATH"].replace(str(world.tmp / "wrapbin") + ":", "")
+    r = world.session("done", "a1")
+    assert r.returncode == 0, r.stderr
+    assert r.stderr == ("agent-session: warning: .agent-session/teardown failed: "
+                        "LAUNCH_WRAPPER program not found: mywrap\n")
+    assert runs(world, "teardown") == []
+    assert_gone(world)
+
+
 def test_done_without_opt_in_refuses_and_force_skips_teardown(world):
     hook(world, "teardown", "exit 0\n")
     opt_in(world)

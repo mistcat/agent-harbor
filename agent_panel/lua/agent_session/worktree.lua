@@ -33,7 +33,7 @@ local function rollback(cfg, made, err)
   if made.setup and cfg.hooks.teardown then
     io.stderr:write("== Running .agent-session/teardown\n")
     io.stderr:flush()
-    pcall(hooks.teardown, cfg, made.setup, { to_stderr = true })
+    hooks.teardown_guarded(cfg, function() return made.setup end, { to_stderr = true })
   end
   -- Three tries, as `done` gives it: something can still be writing into the folder.
   for try = 1, 3 do
@@ -525,9 +525,11 @@ function M.done(args, cfg, usage)
   if cfg.hooks.teardown then
     if cfg.run_hooks then
       util.say("== Running .agent-session/teardown")
-      local launch = hooks.read_launch(wt)
-      hooks.teardown(cfg, { name = name, wt = wt, branch = branch, mode = launch.mode, server = launch.server,
-                            values_file = hooks.values_path(wt) })
+      hooks.teardown_guarded(cfg, function()
+        local launch = hooks.read_launch(wt)
+        return { name = name, wt = wt, branch = branch, mode = launch.mode, server = launch.server,
+                 values_file = hooks.values_path(wt) }
+      end)
     else
       util.warn("warning: skipping .agent-session/teardown (not allowed: agent-session.runHooks isn't true)")
     end

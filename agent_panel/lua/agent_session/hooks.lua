@@ -137,6 +137,16 @@ function M.teardown(cfg, ctx, opts)
   return ok
 end
 
+-- Teardown that never stops the caller, even when it can't be built or started (a LAUNCH_WRAPPER
+-- gone from PATH, no git dir to find): ctx_fn() makes the ctx inside the guard, and any error is
+-- a warning. `done` and the rollback carry on either way.
+function M.teardown_guarded(cfg, ctx_fn, opts)
+  local ok, err = pcall(function() M.teardown(cfg, ctx_fn(), opts) end)
+  if not ok then
+    util.warn("warning: .agent-session/teardown failed: " .. (util.die_message(err) or tostring(err)))
+  end
+end
+
 -- A setup/teardown/server file that isn't usable (not executable, a symlink, not a regular file)
 -- is ignored, with a warning so it isn't silently skipped.
 function M.warn_unusable(cfg)
