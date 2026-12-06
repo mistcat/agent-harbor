@@ -547,6 +547,12 @@ function M.done(args, cfg, usage)
     end
   end
 
+  -- Stop the worktree's processes before teardown: one still running (a `bin/test`) could recreate
+  -- what teardown drops. Teardown still needs the worktree, so removal comes after. A failure here
+  -- must not stop a later step: teardown, the prune and the branch step always run.
+  local sok, serr = pcall(stop_processes, wt, real)
+  if not sok then util.warn("warning: couldn't stop the worktree's processes: " .. tostring(serr)) end
+
   hooks.warn_unusable(cfg)
   if cfg.hooks.teardown then
     if cfg.run_hooks then
@@ -560,11 +566,6 @@ function M.done(args, cfg, usage)
       util.warn("warning: skipping .agent-session/teardown (not allowed: agent-session.runHooks isn't true)")
     end
   end
-
-  -- Something (Finder's .DS_Store, a closing Rex pane) can write into the folder while git deletes
-  -- it, so no step from here on may stop a later one: the prune and the branch step always run.
-  local sok, serr = pcall(stop_processes, wt, real)
-  if not sok then util.warn("warning: couldn't stop the worktree's processes: " .. tostring(serr)) end
 
   util.say("== Removing worktree")
   for try = 1, 3 do
