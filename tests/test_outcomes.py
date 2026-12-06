@@ -1816,6 +1816,26 @@ exec "{world.server.bin / "rex"}" "$@"
     return flags, {**world.env, "PATH": f"{wrap}:{world.env['PATH']}"}
 
 
+def broken_procps_bin(directory):
+    """`pgrep` and `pkill` first on PATH, broken the way Homebrew's procps ones are on macOS while any zombie
+    exists: `pgrep -P <pid>` lists every process, the zombie among them as its own child. These list just the
+    pid asked about (enough to loop a caller that walks the tree with them) and signal nothing. Each call
+    appends its argv to the returned file, so a test can check that none was made."""
+    directory.mkdir()
+    calls = directory / "calls"
+    for tool in ("pgrep", "pkill"):
+        (directory / tool).write_text(f"""#!/bin/sh
+echo "{tool} $*" >> "{calls}"
+while [ $# -gt 0 ]; do
+  case "$1" in -P) [ "{tool}" = pgrep ] && echo "$2"; shift ;; esac
+  shift
+done
+exit 0
+""")
+        (directory / tool).chmod(0o755)
+    return calls
+
+
 def started_follower(world, followers, env):
     """A follower (through `env`), returned once it is past the launcher and printing reports."""
     f = follower(world, env=env)
@@ -1879,6 +1899,22 @@ def test_follow_stopped_during_a_hung_status_check_claims_nothing(world, status,
     assert f.quiet(0.3)
     assert (world.inbox / "z-300").exists()
     assert not (world.inbox / "read" / "z-300").exists()
+
+
+def test_follow_stops_a_hung_status_check_without_pgrep_or_pkill(world, status, followers):
+    """Ending a hung __ships call never goes through pgrep/pkill (Homebrew's procps ones match every process
+    while a zombie exists), and the follower still exits at once."""
+    new(world, "a1")
+    flags, env = rex_wrapper(world)
+    calls = broken_procps_bin(world.tmp / "procpsbin")
+    env["PATH"] = f"{calls.parent}:{env['PATH']}"
+    f = started_follower(world, followers, env)
+    (flags / "slow").touch()
+    time.sleep(1)  # the next pass is inside a hung __ships call
+    t0 = time.monotonic()
+    assert f.stop() == 0
+    assert time.monotonic() - t0 < 3
+    assert not calls.exists(), calls.read_text()
 
 
 def rival_writer_bin(directory, inbox):

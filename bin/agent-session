@@ -196,14 +196,22 @@ fi
 # (the shell Rex started) and "setup_pgid <pgid>" (the hook's group) once it runs, and
 # "setup_exited" once it has ended.
 
-# The processes under pid, deepest first (collected before any is signalled: a child whose parent
-# dies is re-parented and can't be found from it any more).
-descendants() {
-  local c
-  for c in $(pgrep -P "$1" 2>/dev/null); do
-    descendants "$c"
-    echo "$c"
-  done
+# The processes under the given pids, deepest first, from one snapshot taken before any is
+# signalled (a child whose parent dies is re-parented and can't be found from it any more). The
+# system ps, never pgrep: Homebrew's procps pgrep on macOS answers -P with every process while a
+# zombie exists, the zombie as its own child, which looped this walk and would have TERMed them all.
+descendants() { # descendants <pid>...
+  command -p ps -A -o pid= -o ppid= 2>/dev/null | awk -v roots="$*" '
+    function walk(p,   n, a, i) {
+      n = split(kids[p], a, " ")
+      for (i = 1; i <= n; i++) if (!(a[i] in seen)) { seen[a[i]] = 1; walk(a[i]); print a[i] }
+    }
+    { kids[$2] = kids[$2] " " $1 }
+    END {
+      n = split(roots, r, " ")
+      for (i = 1; i <= n; i++) seen[r[i]] = 1
+      for (i = 1; i <= n; i++) walk(r[i])
+    }'
 }
 
 # TERM process group <pgid> (if given), and each pid given and its descendants, CONT the group (a
@@ -212,7 +220,7 @@ descendants() {
 stop_setup() { # stop_setup <pgid or ""> <pid>...
   local pgid="$1" pids=() p i alive
   shift
-  for p in "$@"; do pids+=($(descendants "$p") "$p"); done
+  pids=($(descendants "$@") "$@")
   [[ -z "$pgid" ]] || kill -TERM -- "-$pgid" 2>/dev/null
   kill -TERM "${pids[@]}" 2>/dev/null
   [[ -z "$pgid" ]] || kill -CONT -- "-$pgid" 2>/dev/null
