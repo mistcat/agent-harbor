@@ -259,8 +259,8 @@ agent-session panel [name]
 
 `new --brief` makes a read-only analysis session instead of a coding one. It needs `--prompt` or `--prompt-file`
 and can't be combined with `--branch` or `--server`. The worktree is a detached checkout of `origin/<base>` (fetched
-first), with no branch. Its preamble tells the agent to write only under `<repo>/<BRIEF_DIR>/<name>/` (default
-`docs/briefs`), to revert any experiments so `git status --porcelain` is empty, and not to commit, push, open a PR or
+first), with no branch. Its preamble tells the agent to write only the files its task names, under
+`<repo>/<BRIEF_DIR>/` (default `docs/briefs`), to revert any experiments so `git status --porcelain` is empty, and not to commit, push, open a PR or
 comment on GitHub. Put project rules for briefs in `.agent-session/brief-rules.md`. A brief's report leaves the main
 checkout's tree dirty until the controller commits or moves it. `done` on a brief skips the merge check and the
 branch step, but refuses a detached HEAD that has commits not on `origin/<base>` unless you pass `--force`.
@@ -329,7 +329,9 @@ project settings that run the installed hook (by `~/.local/bin` or by its real p
 wiring, and a project copy that is only a symlink to the installed hook. Both wire the same hook twice; drop
 one of the two wirings.
 
-Reports land in `${XDG_STATE_HOME:-~/.local/state}/agent-session/<prefix>/inbox` (override with
+`<state>` below means `${XDG_STATE_HOME:-~/.local/state}/agent-session/<state dir>`, where `<state dir>` is the prefix without its trailing dash (the repo directory's name for an empty prefix).
+
+Reports land in `${XDG_STATE_HOME:-~/.local/state}/agent-session/<state dir>/inbox` (override with
 `AGENT_SESSION_INBOX`); `agent-session inbox` prints and archives them, oldest first, moving each to
 `inbox/read/`. To watch them arrive, run `agent-session inbox --follow` once, in the background, for the
 whole session: it prints each report as it lands (checking every `--interval` seconds, default 2), prints
@@ -376,7 +378,7 @@ tab has a Claude block. The cases:
   none, it is left alone and a new controller session opens.
 - No session at all: a fresh controller starts, with a new conversation. It does not resume the old conversation
   into a new session.
-- `--fresh` always starts a new conversation. With no saved conversation id, the same happens.
+- `--fresh` starts a new conversation when the controller's Claude isn't running. With a live Claude it only switches, and `--fresh` is listed as ignored. With no saved conversation id, a new one starts anyway.
 
 A session that can't be read dies rather than start a second Claude.
 
@@ -400,10 +402,10 @@ Config keys. A value with no default listed behaves as if the key were absent.
 
 | Key | Meaning | Default |
 | --- | --- | --- |
-| `PREFIX` | Prefix of every session label (`<prefix><name>`). Lowercase letters, digits, dashes, at most 21 characters. May be empty (`PREFIX=`) for bare labels. With an empty prefix the state directory is named after the repo directory | `<repo dir>-` |
-| `CONTROLLER_LABEL` | The controller session's label. Same character set as an agent name | `<prefix>controller` |
+| `PREFIX` | Prefix of every session label (`<prefix><name>`). Lowercase letters, digits, dashes, starting with a letter or digit, at most 21 characters. May be empty (`PREFIX=`) for bare labels. The state directory (`<state dir>` below) is the prefix without its trailing dash, or the repo directory's name when the prefix is empty | `<repo dir>-` |
+| `CONTROLLER_LABEL` | The controller session's label. Same rules as an agent name: lowercase letters, digits and dashes, starting with a letter or digit | `<prefix>controller` |
 | `COPY_FILES` | Space-separated git-ignored files copied into each new worktree. Relative paths, no `..`. An entry that is a directory (or ends in `/`) is copied whole, modes kept | `.env` |
-| `INBOX` | Inbox directory. Relative means relative to the main checkout, no `..`; absolute is allowed. `AGENT_SESSION_INBOX` still wins | `${XDG_STATE_HOME:-~/.local/state}/agent-session/<prefix>/inbox` |
+| `INBOX` | Inbox directory. Relative means relative to the main checkout, no `..`; absolute is allowed. `AGENT_SESSION_INBOX` still wins | `${XDG_STATE_HOME:-~/.local/state}/agent-session/<state dir>/inbox`, e.g. `agent-session/repo/inbox` for `PREFIX=repo-` |
 | `PRACTICE_DOC` | The controller's practice doc, relative path | `ai-ops/local-config/agent-sessions.md` if present, else the shipped doc |
 | `CONTROLLER_MODEL`, `ADVISOR_MODEL` | Models for the controller and its advisor (`AGENT_SESSION_CONTROLLER_MODEL` / `AGENT_SESSION_ADVISOR_MODEL` and the `--model` / `--advisor` flags override) | `sonnet`, `fable` |
 | `PANEL` | `0` or `1`: open `agent-panel` beside Claude | `1` |
@@ -431,7 +433,7 @@ A repo can run its own commands around an agent's life: `.agent-session/setup` (
 are copied and before the Rex session opens), `.agent-session/teardown` (in `done`, and when `new` fails or is
 interrupted after setup started) and `.agent-session/server` (the Server tab, with `new --server`). Typical uses are a
 per-agent test database and a dev-server port. Each hook is read from the **main checkout's** `.agent-session/`, never
-the worktree's copy, and must be an executable regular file (not a symlink); one that isn't is ignored with a warning.
+the worktree's copy, and must be an executable regular file (not a symlink); one that isn't is ignored. Only `new` warns about it; `done` and `controller` skip it silently.
 
 **Opt-in.** Hooks and `LAUNCH_WRAPPER` run repo code, so a repo has to be allowed, per clone:
 

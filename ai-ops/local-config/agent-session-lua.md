@@ -66,7 +66,7 @@ before, except for these (a repo with no hooks, no wrapper and no new keys still
    (the Agent tab has a Claude block). It resumes only into a session still labelled as the controller; a renamed session
    with a live Claude is switched to; a renamed session whose Claude exited is left alone and a new controller session
    opens. If the session is gone entirely, the controller starts fresh (a new conversation, not the old one): that is
-   an open question for Nate. `--fresh` forces a new conversation. A failed session read dies rather than start a second
+   an open question for Nate. `--fresh` starts a new conversation when the Claude isn't running (a live one is only switched to). A failed session read dies rather than start a second
    Claude.
 
 Also changed, and visible with the new keys or flags:
@@ -77,7 +77,7 @@ Also changed, and visible with the new keys or flags:
   [prompt...]` (was `controller [extra prompt...]`). Anything matching the old lines breaks.
 - `--server` without a `.agent-session/server` script, `--brief` with `--branch` or `--server`, and `--model` or
   `--advisor` without a value print usage.
-- A hook that isn't an executable regular file is ignored with a warning. Hooks and `LAUNCH_WRAPPER` need
+- A hook that isn't an executable regular file is ignored (`new` warns; `done` and `controller` skip it silently). Hooks and `LAUNCH_WRAPPER` need
   `git config --local agent-session.runHooks true`; without it `new` and `done` refuse (`done --force` skips teardown
   with a warning), and `controller` refuses to open a new session. A repo with neither is unaffected.
 - **Hooks contract.** Setup runs in its own process group with no terminal input, so a hook must not prompt or read the
