@@ -171,9 +171,10 @@ def test_partial_setup_values_reach_teardown(world):
     assert_gone(world)
 
 
-def interrupt_setup(world, setup_body, marker):
-    """Run `new a1` with this setup, SIGINT its process group once setup has started, and return
-    (exit code, stdout, stderr, the pids still running `marker` once the launcher has exited)."""
+def interrupt_setup(world, setup_body, marker, sig=signal.SIGINT):
+    """Run `new a1` with this setup, send `sig` (SIGINT unless given) to its process group once setup has
+    started, and return (exit code, stdout, stderr, the pids still running `marker` once the launcher has
+    exited)."""
     started = world.tmp / "setup-started"
     hook(world, "setup", setup_body.replace("STARTED", str(started)))
     opt_in(world)
@@ -186,7 +187,7 @@ def interrupt_setup(world, setup_body, marker):
         assert started.exists(), p.communicate(timeout=10)
         assert sleepers(marker), "setup's sleep isn't running"
         time.sleep(0.5)
-        os.killpg(p.pid, signal.SIGINT)
+        os.killpg(p.pid, sig)
         out, err = p.communicate(timeout=30)
         left = sleepers(marker)
     finally:
@@ -222,6 +223,17 @@ def test_signal_during_setup_kills_a_setup_that_ignores_term(world):
         world, f"trap '' INT TERM\ntouch \"STARTED\"\n{marker}\nexit 0\n", marker)
     assert rc == 130, err
     assert left == [], "a setup ignoring TERM outlived the rollback"
+    assert len(runs(world, "teardown")) == 1
+    assert_gone(world)
+
+
+def test_hangup_during_setup_rolls_back(world):
+    # Closing the terminal that runs `new` sends SIGHUP: the launcher still replays the journal.
+    hook(world, "teardown", "exit 0\n")
+    rc, out, err, left = interrupt_setup(
+        world, f"trap '' INT\ntouch \"STARTED\"\n{SLEEPER}\nexit 0\n", SLEEPER, signal.SIGHUP)
+    assert rc == 129, err
+    assert left == [], "setup's processes outlived the rollback"
     assert len(runs(world, "teardown")) == 1
     assert_gone(world)
 

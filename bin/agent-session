@@ -134,6 +134,7 @@ journal="$(mktemp "${TMPDIR:-/tmp}/agent-session-journal.XXXXXX")" || { rm -f "$
 trap 'rm -f "$tmp" "$tmp.err" "$journal"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+trap 'exit 129' HUP
 
 # The arguments for the Lua script: argv, cwd, this directory, the journal, and the variables it
 # reads (unset ones left out; Rex panes don't see the caller's environment otherwise).
@@ -169,7 +170,7 @@ printf '%s' "$json" >"$tmp" || die "can't write $tmp"
 if [[ "${1:-}" == inbox ]]; then
   inbox="$("${REX[@]}" do "$LUA" --args "@$tmp")" || exit
   rm -f "$tmp" "$tmp.err" "$journal"
-  trap - EXIT INT TERM
+  trap - EXIT INT TERM HUP
   exec "$HERE/agent-session-inbox" "$inbox" "${@:2}"
 fi
 
@@ -225,7 +226,7 @@ stop_setup() { # stop_setup <pgid or ""> <pid>...
 
 # Teardown as the Lua runs it: cwd the worktree, the saved KEY=VALUE values in front of the
 # journalled command, stdin /dev/null, its output on our stderr. A failure only warns. The replay
-# ignores INT and TERM (it must finish), but teardown gets them back: an ignored signal would
+# ignores INT, TERM and HUP (it must finish), but teardown gets them back: an ignored signal would
 # survive the exec and leave the hook unstoppable.
 run_teardown() { # run_teardown <wt> <values file> <command...>
   local wt="$1" values="$2" line status
@@ -237,7 +238,7 @@ run_teardown() { # run_teardown <wt> <values file> <command...>
     done <"$values"
   fi
   echo "== Running .agent-session/teardown" >&2
-  (trap - INT TERM; cd "$wt" && /usr/bin/env ${vals[@]+"${vals[@]}"} "$@") </dev/null >&2
+  (trap - INT TERM HUP; cd "$wt" && /usr/bin/env ${vals[@]+"${vals[@]}"} "$@") </dev/null >&2
   status=$?
   [[ $status -eq 0 ]] || echo "agent-session: warning: .agent-session/teardown failed (exit $status)" >&2
 }
@@ -290,14 +291,16 @@ replay_journal() {
 }
 
 # A signal here waits for `rex do` to end (bash runs a trap after the foreground command), then
-# exits 130/143 as bash's own EXIT trap did; the journal decides whether there is anything to undo.
+# exits 130/143 as bash's own EXIT trap did (129 for HUP: the terminal running `new` was closed);
+# the journal decides whether there is anything to undo.
 sig=""
 trap 'sig=130' INT
 trap 'sig=143' TERM
+trap 'sig=129' HUP
 "${REX[@]}" do "$LUA" --args "@$tmp"
 status=$?
 if [[ -s "$journal" ]] && ! grep -qx finished "$journal"; then
-  trap '' INT TERM # finish the rollback
+  trap '' INT TERM HUP # finish the rollback
   replay_journal
   exit "${sig:-$status}"
 fi
