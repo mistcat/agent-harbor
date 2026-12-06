@@ -145,3 +145,23 @@ def test_controller_does_not_resume_into_renamed_session(world):
     argv = claude_run(world, 2)["argv"]
     assert "--session-id" in argv and "--resume" not in argv
     assert (world.state / "agent-session" / "proj" / "controller-rex-id").read_text() == new_sid + "\n"
+
+
+def test_controller_resumes_when_the_user_added_a_pane(world):
+    """Ruling B: only a block labelled Claude counts as a live controller Claude. An extra pane the user
+    split into the Agent window doesn't, so with Claude gone `controller` resumes."""
+    sid = controller_sid_from(controller(world))
+    uuid = conversation_file(world).read_text().strip()
+    bid = claude_block(world, sid)
+    code = ('assert(rex.call("session.new_split", { session_id = "%s", anchor_id = "%s", direction = "vertical", '
+            'side = "after", focus = false, layout = { block = { flavor = "com.superlogical.terminal.shell", '
+            'options = { command = { "/bin/sleep", "600" } } } } }))' % (sid, bid))
+    r = world.server.rex("do", "-s", sid, "-e", code)
+    assert r.returncode == 0, r.stderr
+    close_claude(world, sid)
+    assert sorted(window_blocks(world, sid)["Agent"]) == ["Agents", "shell"]  # the user's pane stays
+
+    r = controller(world)
+    assert r.stdout == f"Controller wasn't running; resumed conversation {uuid}.\n"
+    assert claude_run(world, 2)["argv"][5:] == ["--resume", uuid]
+    assert "Claude" in window_blocks(world, sid)["Agent"]

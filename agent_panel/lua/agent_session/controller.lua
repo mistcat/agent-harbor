@@ -128,7 +128,8 @@ function M.controller(args, cfg, usage)
     end
   end
   local extra = table.concat(rest, " ")
-  -- Open means a live Claude: the session is found and its Agent window has Claude's block. A
+  -- Open means a live Claude: the session is found and its Agent window has a block labelled
+  -- Claude (strict: a pane the user added there is not one, so it doesn't stop a resume). A
   -- failed read dies rather than start a second Claude on the conversation. A Claude-less session
   -- is resumed into only while it still carries the controller's label: one renamed since (reused
   -- for other work) is left alone, and a new controller session opens instead.
@@ -136,7 +137,7 @@ function M.controller(args, cfg, usage)
   local existing = rexids.controller_sid(cfg, list)
   local view
   if existing then
-    local block, err, v = rexids.agent_block(existing)
+    local block, err, v = rexids.agent_block(existing, true)
     if err then util.die("can't read Rex session '" .. cfg.controller .. "': " .. err) end
     if not block then
       local label

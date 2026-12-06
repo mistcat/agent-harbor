@@ -163,10 +163,12 @@ end
 -- window labelled exactly "Agent"; in a session made before that label, the first block in that
 -- window (layers in order, blocks in order) not labelled "Agents" (the panel). Never the focused
 -- block: the user may have clicked into the panel. Returns the block ID, or nil.
+-- strict: only the block labelled "Claude" counts, no legacy fallback. The controller's liveness
+-- check uses it, since a pane the user split into the window is not a live Claude.
 M.AGENT_WINDOW = "Agent"
 M.CLAUDE_LABEL = "Claude"
 
-function M.claude_block_in(view)
+function M.claude_block_in(view, strict)
   for _, w in ipairs(type(view) == "table" and view.windows or {}) do
     if w.label == M.AGENT_WINDOW then
       local fallback
@@ -175,7 +177,7 @@ function M.claude_block_in(view)
           if b.block_id then
             if b.label == M.CLAUDE_LABEL then return b.block_id end
             -- "Agents" is panel.LABEL (not required here: panel requires this module).
-            if fallback == nil and b.label ~= "Agents" then fallback = b.block_id end
+            if not strict and fallback == nil and b.label ~= "Agents" then fallback = b.block_id end
           end
         end
       end
@@ -188,13 +190,13 @@ end
 -- Claude's block in open session id (see claude_block_in). Returns the block ID; or nil and nil
 -- when the session has no such block; or nil and the error when attaching or reading it failed.
 -- A read that worked also returns the view it read, third. Read-only: attaches this script and
--- reads the view, nothing else.
-function M.agent_block(id)
+-- reads the view, nothing else. strict: as claude_block_in's.
+function M.agent_block(id, strict)
   local ok, err = M.attach(id)
   if not ok then return nil, tostring(err) end
   local view, verr = rex.call("session.view", { session_id = id })
   if not view then return nil, tostring(verr) end
-  return M.claude_block_in(view), nil, view
+  return M.claude_block_in(view, strict), nil, view
 end
 
 -- Bring a session up in the first connected Rex app, if there is one, the way the CLI does it:
