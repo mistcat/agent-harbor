@@ -9,7 +9,7 @@ import time
 
 import pytest
 
-from tests.test_outcomes import SESSION, git, new, real, with_env
+from tests.test_outcomes import SESSION, broken_procps_bin, git, new, real, with_env
 
 OPT_IN_MSG = ("agent-session: this repo has .agent-session hooks; allow them with: "
               "git config --local agent-session.runHooks true\n")
@@ -246,6 +246,35 @@ def test_signal_during_setup_kills_a_setup_that_ignores_term(world):
     assert rc == 130, err
     assert left == [], "a setup ignoring TERM outlived the rollback"
     assert len(runs(world, "teardown")) == 1
+    assert_gone(world)
+
+
+def test_signal_during_setup_stops_it_without_pgrep_or_pkill(world):
+    """The rollback finds setup's processes without pgrep/pkill: Homebrew's procps pgrep on macOS lists a zombie
+    as its own child, which once looped the rollback for 100 s (and would have TERMed every process)."""
+    calls = broken_procps_bin(world.tmp / "procpsbin")
+    world.env["PATH"] = f"{calls.parent}:{world.env['PATH']}"
+    hook(world, "teardown", "exit 0\n")
+    t0 = time.monotonic()
+    rc, out, err, left = interrupt_setup(
+        world, f"trap '' INT\ntouch \"STARTED\"\n{SLEEPER}\nexit 0\n", SLEEPER)
+    assert rc == 130, err
+    assert time.monotonic() - t0 < 20
+    assert left == [], "setup's processes outlived the rollback"
+    assert not calls.exists(), calls.read_text()
+    assert len(runs(world, "teardown")) == 1
+    assert_gone(world)
+
+
+def test_signal_during_setup_stops_a_child_that_left_its_group(world):
+    """A setup child in a process group of its own (a job-control shell's background job) isn't reached by the
+    TERM to setup's group, only by the rollback's walk of setup's descendants."""
+    marker = "sleep 30.321"
+    hook(world, "teardown", "exit 0\n")
+    rc, out, err, left = interrupt_setup(
+        world, f"trap '' INT\nset -m\n{marker} &\nset +m\ntouch \"STARTED\"\n{SLEEPER}\nexit 0\n", marker)
+    assert rc == 130, err
+    assert left == [], "a setup child outside setup's group outlived the rollback"
     assert_gone(world)
 
 

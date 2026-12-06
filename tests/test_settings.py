@@ -160,6 +160,20 @@ def test_wrapper_not_found_dies(world):
     assert "LAUNCH_WRAPPER program not found: nosuchwrap" in c.stderr
 
 
+def test_wrapper_tilde_is_home(world):
+    """LAUNCH_WRAPPER's "~/" words are $HOME, as in PANEL_ARGS, so a wrapper off PATH (mise in ~/.local/bin,
+    for a shell that lacks it) can be named in full."""
+    wrap, log = install_wrapper(world)
+    world.env["PATH"] = world.env["PATH"].split(":", 1)[1]  # the wrapper's folder is off PATH again
+    assert wrap == str(world.tmp / "wrapbin" / "mywrap") and world.env["HOME"] == str(world.tmp)
+    write_config(world, "LAUNCH_WRAPPER=~/wrapbin/mywrap --\n")
+    opt_in(world)
+    new(world, "a1")
+    runs = wrapped(log, 2)
+    assert len(runs) == 2, runs
+    assert all(r[:2] == [wrap, "--"] for r in runs)
+
+
 def test_panel_args_passed(world):
     write_config(world, "PANEL_ARGS=--also-repo ~/x\n")
     new(world, "a1")

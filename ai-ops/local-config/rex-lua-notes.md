@@ -413,3 +413,12 @@ environment and process group, with stdin `/dev/null`. `hooks.lua` therefore sta
 `/bin/bash -c 'set -m; ...'` (its own process group, journalled as `setup_pgid`), and the launcher's replay TERMs
 that group as well as walking `setup_pid`. `/bin/sh` won't do for this: dash refuses `set -m` without a tty, and
 bash prints a "Done" job notice on stderr unless `set +m` follows the `&`.
+
+Follow-up (2026-12-06): **never use `pgrep`/`pkill` in the launchers.** On this machine `pgrep`/`pkill` on PATH
+are Homebrew's procps (`/opt/homebrew/bin`), and on macOS they answer `-P <pid>` with every process on the
+machine while any zombie exists (even for a pid that doesn't exist), the zombie listed as its own child. The
+replay's recursive `pgrep -P` walk looped on that zombie until bash gave up (~100 s), so Ctrl-C during setup
+waited that long before rolling back; had it returned, it would have TERMed every process. The inbox follower's
+`pkill -TERM -P` had the same exposure. Both now read one `command -p ps -A -o pid= -o ppid=` snapshot
+(the system ps, which reports a zombie's real parent) and walk it in awk with a visited set. `/usr/bin/pgrep` is
+fine; the zombies were the panel's finished `afplay` children, reaped only when that sound next plays.

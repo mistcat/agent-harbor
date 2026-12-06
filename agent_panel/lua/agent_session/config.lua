@@ -25,6 +25,18 @@ local function words(s)
   return list
 end
 
+-- words(s), each word starting "~/" with $HOME in place of the "~" (LAUNCH_WRAPPER, PANEL_ARGS).
+-- Without HOME the words stay as written, so "~/bin/x" is never quietly "/bin/x".
+local function home_words(s)
+  local list = words(s)
+  local home = util.args.env and util.args.env.HOME or ""
+  if home == "" then return list end
+  for i, a in ipairs(list) do
+    if a:sub(1, 2) == "~/" then list[i] = home .. a:sub(2) end
+  end
+  return list
+end
+
 -- Apply the KEY=value lines of the file at path (if it is a file) to cfg.
 function M.parse(cfg, path)
   if not util.is_file(path) then return end
@@ -66,7 +78,7 @@ function M.parse(cfg, path)
           cfg.inbox_conf = val
         end
       elseif key == "LAUNCH_WRAPPER" then
-        cfg.launch_wrapper = words(val)
+        cfg.launch_wrapper = home_words(val)
       elseif key == "MERGE_TARGET" then
         if val ~= "local" and val ~= "origin" then
           util.die("config: MERGE_TARGET must be local or origin: '" .. val .. "'")
@@ -83,11 +95,7 @@ function M.parse(cfg, path)
         end
         cfg.push = val
       elseif key == "PANEL_ARGS" then
-        cfg.panel_args = words(val)
-        local home = util.args.env and util.args.env.HOME or ""
-        for i, a in ipairs(cfg.panel_args) do
-          if a:sub(1, 2) == "~/" then cfg.panel_args[i] = home .. a:sub(2) end
-        end
+        cfg.panel_args = home_words(val)
       elseif key == "LS_VALUES" then
         cfg.ls_values = {}
         for _, entry in ipairs(words(val)) do
