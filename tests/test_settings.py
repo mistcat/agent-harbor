@@ -130,6 +130,28 @@ def test_wrapper_without_opt_in_refuses(world):
     assert world.fakes.recorded("claude") == []
 
 
+WRAPPER_OPT_IN_MSG = ("agent-session: this repo's .agent-session/config sets LAUNCH_WRAPPER; allow it with: "
+                      "git config --local agent-session.runHooks true\n")
+
+
+def test_wrapper_only_opt_in_message_names_the_wrapper(world):
+    install_wrapper(world)
+    write_config(world, "LAUNCH_WRAPPER=mywrap --\n")
+    for cmd in ("new", "controller"):
+        r = world.session(cmd, "a1") if cmd == "new" else world.session(cmd)
+        assert (r.returncode, r.stdout, r.stderr) == (1, "", WRAPPER_OPT_IN_MSG), cmd
+    assert world.fakes.recorded("claude") == []
+
+
+def test_controller_needs_no_opt_in_for_hooks_alone(world):
+    """The controller never runs hooks, so a repo with hooks but no LAUNCH_WRAPPER needs no opt-in for it."""
+    from tests.test_hooks import hook
+    hook(world, "setup", "exit 0\n")
+    r = controller(world)
+    assert "Controller ready in Rex session" in r.stdout
+    assert claude_run(world)
+
+
 def test_wrapper_not_found_dies(world):
     write_config(world, "LAUNCH_WRAPPER=nosuchwrap --\n")
     opt_in(world)

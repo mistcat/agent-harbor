@@ -432,10 +432,21 @@ function TestRequireOptIn:setUp() H.reset() end
 
 function TestRequireOptIn:test_require_opt_in()
   local msg = "this repo has .agent-session hooks; allow them with: git config --local agent-session.runHooks true"
+  local wmsg = "this repo's .agent-session/config sets LAUNCH_WRAPPER; allow it with: git config --local agent-session.runHooks true"
   lu.assertEquals(H.dies(function() config.require_opt_in({ hooks = { setup = "/x" }, launch_wrapper = {}, run_hooks = false }) end), msg)
-  lu.assertEquals(H.dies(function() config.require_opt_in({ hooks = {}, launch_wrapper = { "mise" }, run_hooks = false }) end), msg)
+  lu.assertEquals(H.dies(function() config.require_opt_in({ hooks = {}, launch_wrapper = { "mise" }, run_hooks = false }) end), wmsg)
+  lu.assertEquals(H.dies(function() config.require_opt_in({ hooks = { setup = "/x" }, launch_wrapper = { "mise" }, run_hooks = false }) end), msg)
   lu.assertNil(H.dies(function() config.require_opt_in({ hooks = { setup = "/x" }, launch_wrapper = {}, run_hooks = true }) end))
   lu.assertNil(H.dies(function() config.require_opt_in({ hooks = {}, launch_wrapper = {}, run_hooks = false }) end))
+end
+
+-- The controller runs no hooks: only a LAUNCH_WRAPPER needs the opt-in there.
+function TestRequireOptIn:test_wrapper_only_scope()
+  local wmsg = "this repo's .agent-session/config sets LAUNCH_WRAPPER; allow it with: git config --local agent-session.runHooks true"
+  lu.assertNil(H.dies(function() config.require_opt_in({ hooks = { setup = "/x" }, launch_wrapper = {}, run_hooks = false }, true) end))
+  lu.assertEquals(H.dies(function() config.require_opt_in({ hooks = {}, launch_wrapper = { "mise" }, run_hooks = false }, true) end), wmsg)
+  lu.assertEquals(H.dies(function() config.require_opt_in({ hooks = { setup = "/x" }, launch_wrapper = { "mise" }, run_hooks = false }, true) end), wmsg)
+  lu.assertNil(H.dies(function() config.require_opt_in({ hooks = {}, launch_wrapper = { "mise" }, run_hooks = true }, true) end))
 end
 
 os.exit(lu.LuaUnit.run())

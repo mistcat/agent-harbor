@@ -161,8 +161,9 @@ function M.controller(args, cfg, usage)
   if model then config.check_model("--model", model) end
   if advisor then config.check_model("--advisor", advisor) end
   model, advisor = model or cfg.controller_model, advisor or cfg.advisor_model
-  -- Only a new session needs these, so switching works without them.
-  config.require_opt_in(cfg)
+  -- Only a new session needs these, so switching works without them. The controller runs no hooks,
+  -- so only a LAUNCH_WRAPPER needs the opt-in here.
+  config.require_opt_in(cfg, true)
   local claude = util.which("claude")
   if not claude then util.die("claude not found") end
   local shell

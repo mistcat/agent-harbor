@@ -182,9 +182,15 @@ function M.load(root)
 end
 
 -- Hooks and a launch wrapper run code from the repo, so a repo has to opt in (per clone, in .git/config).
-function M.require_opt_in(cfg)
-  if (next(cfg.hooks) or #cfg.launch_wrapper > 0) and not cfg.run_hooks then
-    util.die("this repo has .agent-session hooks; allow them with: git config --local agent-session.runHooks true")
+-- wrapper_only: only a LAUNCH_WRAPPER counts (the controller, which never runs hooks).
+function M.require_opt_in(cfg, wrapper_only)
+  if cfg.run_hooks then return end
+  local allow = "git config --local agent-session.runHooks true"
+  if not wrapper_only and next(cfg.hooks) then
+    util.die("this repo has .agent-session hooks; allow them with: " .. allow)
+  end
+  if #cfg.launch_wrapper > 0 then
+    util.die("this repo's .agent-session/config sets LAUNCH_WRAPPER; allow it with: " .. allow)
   end
 end
 
