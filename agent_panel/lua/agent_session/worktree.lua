@@ -244,7 +244,12 @@ function M.new(args, cfg, usage)
   local ok, err = pcall(function()
     util.say("== Copying git-ignored files")
     for _, f in ipairs(cfg.copy_files) do
-      if util.test("-f", cfg.root .. "/" .. f) then
+      local rel = f:gsub("/+$", "")
+      if rel ~= "" and util.test("-d", cfg.root .. "/" .. rel) then
+        -- A folder is copied whole, contents and modes (cp -R src/. dst/ also takes dotfiles).
+        util.must({ "mkdir", "-p", wt .. "/" .. rel })
+        util.must({ "cp", "-R", cfg.root .. "/" .. rel .. "/.", wt .. "/" .. rel .. "/" })
+      elseif util.test("-f", cfg.root .. "/" .. f) then
         -- cp, not a Lua copy: it keeps the file's mode (a read-only .env stays read-only).
         util.must({ "mkdir", "-p", util.dirname(wt .. "/" .. f) })
         util.must({ "cp", cfg.root .. "/" .. f, wt .. "/" .. f })

@@ -183,3 +183,35 @@ def test_controller_flags_on_open_controller_warn(world):
     assert r.stderr == "warning: controller is already open; ignored: --model opus\n"
     r = world.session("controller")
     assert r.stderr == ""
+
+
+def test_copy_files_folder(world):
+    write_config(world, "COPY_FILES=.env .secrets/\n")
+    secrets = world.repo / ".secrets"
+    secrets.mkdir()
+    (secrets / "key.json").write_text("{}\n")
+    (secrets / "key.json").chmod(0o600)
+    (secrets / ".gitkeep").write_text("")
+    r = new(world, "a1")
+    assert r.returncode == 0, r.stderr
+    wt = world.wt("a1")
+    assert (wt / ".env").read_text().startswith("SECRET=1\n")
+    assert (wt / ".secrets" / "key.json").read_text() == "{}\n"
+    assert (wt / ".secrets" / ".gitkeep").exists()
+    assert (wt / ".secrets" / "key.json").stat().st_mode & 0o777 == 0o600
+    assert not (wt / ".secrets" / ".secrets").exists()
+
+
+def test_copy_files_folder_without_trailing_slash(world):
+    write_config(world, "COPY_FILES=.secrets\n")
+    (world.repo / ".secrets").mkdir()
+    (world.repo / ".secrets" / "key.json").write_text("{}\n")
+    r = new(world, "a1")
+    assert r.returncode == 0, r.stderr
+    assert (world.wt("a1") / ".secrets" / "key.json").read_text() == "{}\n"
+
+
+def test_copy_files_missing_folder_warns(world):
+    write_config(world, "COPY_FILES=.nope/\n")
+    r = new(world, "a1")
+    assert r.stderr == f"agent-session: warning: .nope/ not found in {world.repo}, not copied\n"
