@@ -342,6 +342,23 @@ def test_done_carries_on_when_teardown_cannot_be_built(world):
     assert_gone(world)
 
 
+def test_rollback_carries_on_when_teardown_cannot_be_built(world):
+    """Setup removes the LAUNCH_WRAPPER program and fails: the rollback's teardown can't be built. It warns and
+    the rollback still removes the worktree and branch."""
+    from tests.test_settings import install_wrapper
+    wrap, _ = install_wrapper(world)
+    hook(world, "setup", f'rm -f "{wrap}"\nexit 3\n')
+    hook(world, "teardown", "exit 0\n")
+    (world.repo / ".agent-session" / "config").write_text("LAUNCH_WRAPPER=mywrap --\n")
+    opt_in(world)
+    r = world.session("new", "a1")
+    assert r.returncode == 3, r.stderr
+    assert ("agent-session: warning: .agent-session/teardown failed: "
+            "LAUNCH_WRAPPER program not found: mywrap\n") in r.stderr
+    assert runs(world, "teardown") == []
+    assert_gone(world)
+
+
 def test_done_without_opt_in_refuses_and_force_skips_teardown(world):
     hook(world, "teardown", "exit 0\n")
     opt_in(world)
