@@ -75,8 +75,10 @@ worktree), sections c, d and e. "c1" to "c8" and "d1" to "d12" below are that re
    `test_silent_stream_goes_stale_and_polling_takes_over`.
 3. **A ship first seen already blocked**, such as a new agent at Claude's trust prompt before any
    transcript exists. It must get a row, the flag and the question text, and it must ring the deep
-   cannon once when it joined after the panel started. A ship already blocked when the panel
-   starts stays silent. Owned by Task 4:
+   cannon once when it joined after the panel started. A ship that joins with its turn already
+   ended rings the check-in once, the same way. A ship already blocked, or already ended, when the
+   panel starts stays silent. Owned by Task 4:
+   `test_a_ship_that_joins_with_its_turn_ended_checks_in_once`,
    `test_ship_without_transcript_first_seen_blocked_has_row_and_flag`,
    `test_a_ship_that_joins_already_blocked_rings_once`,
    `test_a_ship_blocked_when_the_panel_starts_stays_silent`.
@@ -205,7 +207,8 @@ Resolved by a gate task before anything depends on them:
   saved block ID (Task 9).
 - **Deep cannon:** a ship that becomes blocked after the panel started rings the deep cannon, also
   when the panel first sees it already blocked. Only episodes in progress when the panel itself
-  starts stay silent (Task 4; spec decision 9).
+  starts stay silent. Check-ins ring the same way: a ship that joins after the panel started with
+  its turn already ended rings the cannon once (Task 4; spec decision 9).
 - **d7 is "last check-in", not an unread count.** The controller's `inbox --follow` moves each
   report to `read/` as it prints it (`bin/agent-session-inbox:9`), so a count would sit at 0. The
   second line shows the age of the agent's newest report, `read/` included (Task 12).
@@ -361,16 +364,18 @@ Controller and Nate only. Use a scratch repo, never a client repo.
   baseline (`sound.py:116-118,145-150`). New rule: only the first snapshot after the panel starts
   (or after `FleetCalls` resets, `sound.py:137-139`) is a baseline. A ship whose key first appears
   in a later snapshot and is blocked joins `_unrung`, so `"blocked"` is asked for until
-  `blocked_rang()`. Check-ins don't change: a ship first seen with its turn ended stays quiet.
+  `blocked_rang()`. Check-ins follow the same rule: a ship whose key first appears in a later
+  snapshot with `turn_ended` true (and a non-empty key, so never the flagship) adds `"checkin"`
+  once.
 
 **Test inventory:**
 - `test_a_ship_first_seen_blocked_or_ended_stays_quiet` and
   `test_a_status_seen_first_is_still_the_baseline` (`tests/test_fleet_sounds.py:91-99`): keep. Both
   feed the ship in the first snapshot, which is the "blocked when the panel starts" case.
 - `README.md:119`, "A ship seen for the first time never sounds.": change to say that a ship
-  already blocked when the panel starts is silent, and one that joins later already blocked
-  rings once.
-- `sound.py:116-118` (the class docstring's baseline sentence): change to match.
+  already blocked, or with its turn already ended, when the panel starts is silent, and one that
+  joins later in either state sounds once (deep cannon for blocked, cannon for a check-in).
+- `sound.py:116-118` (the class docstring's baseline sentence): change to match, for both calls.
 - `test_worktree_without_a_session_adds_no_ship`, `test_no_flagship_session_is_waiting_even_with_ships`
   (`tests/test_fleet.py:111-122`): keep. No Rex, no placeholder.
 - `test_runs_ships_json_without_autostart_bounded_and_quiet`, `test_only_blocked_comes_from_rex`
@@ -394,8 +399,8 @@ Controller and Nate only. Use a scratch repo, never a client repo.
       `[set(), {"blocked"}, set()]`.
     - `test_a_ship_blocked_when_the_panel_starts_stays_silent`: `fleet_snap(a=("blocked", False,
       "t1"))` twice: `[set(), set()]`.
-    - `test_a_ship_that_joins_with_its_turn_ended_does_not_check_in`: `fleet_snap()`, then
-      `fleet_snap(a=("idle", True))`: `[set(), set()]`.
+    - `test_a_ship_that_joins_with_its_turn_ended_checks_in_once`: `fleet_snap()`, then
+      `fleet_snap(a=("idle", True))` twice: `[set(), {"checkin"}, set()]`.
   - `test_closed_ship_without_transcript_gets_a_row`: `open: false`, no transcript:
     `rex_open is False`.
   - `test_hand_made_worktree_keeps_its_row`: a worktree `__ships` doesn't list, with a transcript:

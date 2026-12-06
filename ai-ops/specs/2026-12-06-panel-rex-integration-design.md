@@ -88,10 +88,11 @@ in the tree.
    exited process can't drive state once c2 lands.
 8. **Tests:** private Rex servers and fake Claude only, as now. The stream gets a test that a status change
    on a private server reaches the panel model without a poll.
-9. **Deep cannon for a ship that joins blocked (Nate, 2026-12-06):** a ship that becomes blocked after the
-   panel started rings the deep cannon, also when the panel first sees it already blocked (a new agent
-   stuck at the trust prompt before it has a transcript). Only episodes in progress when the panel itself
-   starts stay silent. This replaces "a ship seen for the first time never sounds" for blocked ships.
+9. **Sounds for a ship that joins after the panel started (Nate, 2026-12-06):** a ship that becomes
+   blocked after the panel started rings the deep cannon, also when the panel first sees it already
+   blocked (a new agent stuck at the trust prompt before it has a transcript). Check-ins ring the same
+   way: a ship that joins with its turn already ended rings the cannon once. Only the panel's first
+   snapshot is a baseline, for both. This replaces "a ship seen for the first time never sounds".
 
 ## Risks (review e) and where each goes
 
