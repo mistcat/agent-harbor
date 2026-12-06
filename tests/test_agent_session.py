@@ -127,7 +127,7 @@ def test_hook_defers_to_a_project_that_wires_its_own_copy(world, tmp_path, setti
     assert len(list(inbox.iterdir())) == 2
 
 
-@pytest.mark.parametrize("settings", [None, "command -v agent-stop-hook >/dev/null && agent-stop-hook || true"])
+@pytest.mark.parametrize("settings", [None, "command -v agent-stop-hook >/dev/null && agent-stop-hook || true", 'f="$HOME/.local/bin/agent-stop-hook"; [ -x "$f" ] || f="$(command -v agent-stop-hook)"; [ -n "$f" ] && "$f" || true'])
 def test_hook_reports_from_a_worktree_with_an_unwired_copy(world, tmp_path, settings):
     """An agent-harbor worktree has its own bin/agent-stop-hook, but its settings don't run it (or run only
     the one on PATH), so the user-level hook is the only one reporting and must not stand down."""
@@ -141,7 +141,8 @@ def test_hook_reports_from_a_worktree_with_an_unwired_copy(world, tmp_path, sett
     assert "agent: harbor-x" in report.read_text() and "report" in report.read_text()
 
 
-USER_STOP = "command -v agent-stop-hook >/dev/null && agent-stop-hook || true"  # as the README wires it
+USER_STOP = 'f="$HOME/.local/bin/agent-stop-hook"; [ -x "$f" ] || f="$(command -v agent-stop-hook)"; [ -n "$f" ] && "$f" || true'  # as the README wires it
+OLD_USER_STOP = "command -v agent-stop-hook >/dev/null && agent-stop-hook || true"  # as the README wired it before 2026-12-06
 
 
 def one_stop(world, tmp_path, proj, user_cmds=(USER_STOP,)):
@@ -166,6 +167,28 @@ def one_stop(world, tmp_path, proj, user_cmds=(USER_STOP,)):
     for cmd in cmds:
         assert run(["bash", "-c", cmd], proj, env, input=json.dumps({"last_assistant_message": "x"})).returncode == 0
     return len(list(inbox.iterdir())) if inbox.exists() else 0
+
+
+@pytest.mark.parametrize("cmd,reports", [(USER_STOP, 1), (OLD_USER_STOP, 0)], ids=["readme", "old-readme"])
+def test_user_stop_command_reports_without_local_bin_on_path(world, tmp_path, cmd, reports):
+    """Rex starts an agent's Claude in the login environment, which may lack ~/.local/bin (when only ~/.zshrc
+    adds it). The README's command names the hook in full, so the report still lands; the old one, which
+    looked the hook up on PATH, silently wrote nothing."""
+    home = tmp_path / "home"
+    local = home / ".local" / "bin"
+    local.mkdir(parents=True)
+    (local / "agent-stop-hook").symlink_to(HOOK)
+    inbox = tmp_path / "hookbox"
+    proj = tmp_path / "plain"
+    proj.mkdir()
+    env = {k: v for k, v in world.env.items() if not k.startswith("AGENT_SESSION_")}
+    path = ":".join(d for d in env["PATH"].split(":") if not d.endswith("/.local/bin") and "agent-harbor" not in d)
+    env.update(HOME=str(home), PATH=path, CLAUDE_PROJECT_DIR=str(proj),
+               AGENT_SESSION_NAME="a", AGENT_SESSION_INBOX=str(inbox))
+    assert run(["bash", "-c", "command -v agent-stop-hook || true"], proj, env).stdout == ""
+    r = run(["bash", "-c", cmd], proj, env, input=json.dumps({"last_assistant_message": "x"}))
+    assert r.returncode == 0, r.stderr
+    assert (len(list(inbox.iterdir())) if inbox.exists() else 0) == reports
 
 
 def worktree(tmp_path, settings=None, settings_file="settings.json"):

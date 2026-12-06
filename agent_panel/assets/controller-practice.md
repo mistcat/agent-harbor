@@ -98,7 +98,7 @@ Claude settings (`~/.claude/settings.json`, or the settings folder `CLAUDE_CONFI
         "hooks": [
           {
             "type": "command",
-            "command": "command -v agent-stop-hook >/dev/null && agent-stop-hook || true",
+            "command": "f=\"$HOME/.local/bin/agent-stop-hook\"; [ -x \"$f\" ] || f=\"$(command -v agent-stop-hook)\"; [ -n \"$f\" ] && \"$f\" || true",
             "timeout": 5
           }
         ]
