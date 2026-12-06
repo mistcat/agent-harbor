@@ -225,7 +225,9 @@ the revision".
   assumes `gh` is on that PATH and signed in there. If not, the source shows `gh not found` and
   `queue sync` from a shell still works.
 - **For Nate:** Task 2 step 1 (captured samples are scrubbed to generic titles, ids, owners and numbers before they are committed: agent-harbor is public) reads one of Nate's real private GitHub Projects and a PR list once, by hand,
-  read-only, to capture samples. It needs your go. The three frozen-surface changes above also need it.
+  read-only, to capture samples. **Approved by Nate 2026-12-06,** together with the three frozen-surface
+  changes above: the new `agent-session queue ...` usage line, the controller-panel header cue, and the
+  reworded README read-only promise.
 
 ---
 
