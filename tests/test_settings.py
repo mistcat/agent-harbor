@@ -54,8 +54,31 @@ def test_bare_labels_and_controller_label(world):
     assert world.sid_of("captains-chair")
 
 
-def test_new_refuses_label_taken_by_other_session(world):
+def test_empty_prefix_needs_controller_label(world):
     write_config(world, "PREFIX=\n")
+    r = world.session("controller")
+    assert (r.returncode, r.stdout, r.stderr) == (
+        1, "", "agent-session: config: CONTROLLER_LABEL is required when PREFIX is empty\n")
+    assert world.server.sessions() == []
+
+
+def test_bare_controller_label_never_falls_back_to_a_foreign_session(world):
+    """Ruling A: with PREFIX= the controller is only the session it recorded. A foreign session labelled
+    CONTROLLER_LABEL, with no recorded ID, is never switched to or touched; a new controller session opens."""
+    from tests.test_outcomes import controller_sid_from, impostor
+    write_config(world, "PREFIX=\nCONTROLLER_LABEL=cc\n")
+    other = impostor(world, "cc")
+    before = json.dumps(world.server.view(other), sort_keys=True)
+    r = controller(world)
+    sid = controller_sid_from(r)
+    assert sid != other
+    assert sorted(s["session_id"] for s in world.server.sessions()) == sorted([sid, other])
+    assert json.dumps(world.server.view(other), sort_keys=True) == before
+    assert claude_run(world)
+
+
+def test_new_refuses_label_taken_by_other_session(world):
+    write_config(world, "PREFIX=\nCONTROLLER_LABEL=cc\n")
     world.server.rex("new", "a1")
     r = world.session("new", "a1")
     assert r.returncode == 1

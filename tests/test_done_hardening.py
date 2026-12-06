@@ -30,7 +30,7 @@ def listed(world, wt):
 
 def test_done_refuses_worktree_without_saved_id(world):
     (world.repo / ".agent-session").mkdir()
-    (world.repo / ".agent-session" / "config").write_text("PREFIX=\n")
+    (world.repo / ".agent-session" / "config").write_text("PREFIX=\nCONTROLLER_LABEL=cc\n")
     new(world, "a1")
     wt = hand_made(world)
     other = impostor(world, "release-1")  # a session someone opened under the worktree's name
@@ -89,7 +89,7 @@ def test_done_without_saved_id_leaves_a_bare_label_session_open(world, force):
     """Spec §1: with PREFIX= labels are global, so a session holding the bare label may be another repo's.
     `done` on a marked worktree with no saved ID doesn't close it; it says so and tears down the rest."""
     (world.repo / ".agent-session").mkdir()
-    (world.repo / ".agent-session" / "config").write_text("PREFIX=\n")
+    (world.repo / ".agent-session" / "config").write_text("PREFIX=\nCONTROLLER_LABEL=cc\n")
     new(world, "a1")
     assert world.server.rex("kill", world.sid_of("a1")).returncode == 0
     (world.wt("a1") / ".env").write_text("SECRET=1\n")  # no saved ID; the git-dir inbox marker stays
@@ -103,6 +103,33 @@ def test_done_without_saved_id_leaves_a_bare_label_session_open(world, force):
     assert other in [s["session_id"] for s in world.server.sessions()]
     assert not world.wt("a1").exists()
     assert not git(world.repo, "branch", "--list", "agent/a1")
+
+
+def test_bare_label_without_saved_id_is_never_this_agents_session(world):
+    """Ruling A: with PREFIX= there is no label fallback. A foreign session holding the bare name is not the
+    agent's: `ls` shows it closed, `peek` finds no session, `__ships` reports none, and `done` leaves it open."""
+    (world.repo / ".agent-session").mkdir()
+    (world.repo / ".agent-session" / "config").write_text("PREFIX=\nCONTROLLER_LABEL=cc\n")
+    new(world, "a1")
+    assert world.server.rex("kill", world.sid_of("a1")).returncode == 0
+    (world.wt("a1") / ".env").write_text("SECRET=1\n")  # no saved ID
+    other = impostor(world, "a1")
+    before = json.dumps(world.server.view(other), sort_keys=True)
+    assert world.session("ls").stdout == ls_line("a1", "agent/a1", "closed") + "\n"
+    r = world.session("peek", "a1")
+    assert (r.returncode, r.stdout) == (1, "")
+    assert r.stderr == "agent-session: no open Rex session for 'a1' (saved ID or label 'a1')\n"
+    r = world.session("__ships", "--json")
+    assert r.returncode == 0, r.stderr
+    a1 = next(s for s in json.loads(r.stdout)["ships"] if s["name"] == "a1")
+    assert (a1["session_id"], a1["open"], a1["claude_block"]) == (None, False, None)
+    r = world.session("done", "a1")
+    assert r.returncode == 0, r.stderr
+    assert r.stderr == ("agent-session: no saved Rex ID for a1; not closing session 'a1' "
+                        "(close it by hand if it is this agent's)\n")
+    assert other in [s["session_id"] for s in world.server.sessions()]
+    assert json.dumps(world.server.view(other), sort_keys=True) == before
+    assert not world.wt("a1").exists()
 
 
 def test_done_refuses_detached_with_commits(world):

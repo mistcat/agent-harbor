@@ -1,6 +1,7 @@
 -- Finding Rex sessions by the IDs agent-session saved, since Rex and agents rename sessions. Same
 -- rules as the bash agent-session: a saved session that has closed is closed, whatever now holds
--- its label; only a worktree (or controller) with no saved ID falls back to the label.
+-- its label; only a worktree (or controller) with no saved ID falls back to the label, and only
+-- under a PREFIX. A bare label (PREFIX=) is global, so it may be another repo's: never a fallback.
 local util = require("agent_session.util")
 
 local M = {}
@@ -147,10 +148,13 @@ function M.made_by_us(worktree)
   return false
 end
 
--- The agent's open Rex session, by saved ID (else by label), or nil.
+-- The agent's open Rex session, by saved ID (else by label, under a PREFIX only), or nil.
 function M.agent_sid(cfg, name, list)
   local id = M.saved(cfg.worktrees .. "/" .. name)
-  if id == nil then return M.by_label(cfg.prefix .. name, list) end
+  if id == nil then
+    if cfg.prefix == "" then return nil end
+    return M.by_label(cfg.prefix .. name, list)
+  end
   if M.session_open(id, list) then return id end
   return nil
 end
@@ -212,12 +216,14 @@ function M.show_in_app(id)
 end
 
 -- The controller's Rex session: the ID `controller` recorded, while that session is open (it
--- survives a rename), else the one labelled CONTROLLER_LABEL (default <prefix>controller).
+-- survives a rename), else the one labelled CONTROLLER_LABEL (default <prefix>controller). With an
+-- empty PREFIX the recorded ID only: CONTROLLER_LABEL is then a bare, global label.
 function M.controller_sid(cfg, list)
   list = list or M.sessions()
   local id = util.read(cfg.controller_id_file)
   id = id and util.strip_newlines(id) or ""
   if id ~= "" and M.session_open(id, list) then return id end
+  if cfg.prefix == "" then return nil end
   return M.by_label(cfg.controller, list)
 end
 

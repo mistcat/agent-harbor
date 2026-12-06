@@ -143,6 +143,10 @@ function M.load(root)
     cfg.practice_doc = "ai-ops/local-config/agent-sessions.md"
   end
   M.parse(cfg, cfg.config_dir .. "/config")
+  -- Rex labels are global: a bare `controller` could be any repo's.
+  if cfg.prefix == "" and not cfg.controller_label then
+    util.die("config: CONTROLLER_LABEL is required when PREFIX is empty")
+  end
   cfg.controller = cfg.controller_label or (cfg.prefix .. "controller")
   cfg.controller_model = util.getenv("AGENT_SESSION_CONTROLLER_MODEL") or cfg.controller_model
   cfg.advisor_model = util.getenv("AGENT_SESSION_ADVISOR_MODEL") or cfg.advisor_model

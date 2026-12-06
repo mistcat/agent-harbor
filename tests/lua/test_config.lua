@@ -294,11 +294,16 @@ local function died_of(text)
 end
 
 function TestLoad:test_empty_prefix_allowed()
-  H.write(root .. "/.agent-session/config", "PREFIX=\n")
+  H.write(root .. "/.agent-session/config", "PREFIX=\nCONTROLLER_LABEL=cc\n")
   local cfg = load()
   lu.assertEquals(cfg.prefix, "")
   lu.assertEquals(cfg.state, "/home/u/.local/state/agent-session/proj")
-  lu.assertEquals(cfg.controller, "controller")
+  lu.assertEquals(cfg.controller, "cc")
+end
+
+-- A bare `controller` label would be global, like every bare label.
+function TestLoad:test_empty_prefix_needs_controller_label()
+  lu.assertEquals(died_of("PREFIX=\n"), "config: CONTROLLER_LABEL is required when PREFIX is empty")
 end
 
 function TestLoad:test_prefix_default_unchanged()

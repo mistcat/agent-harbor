@@ -505,12 +505,10 @@ function M.done(args, cfg, usage)
     end
   end
 
-  -- With no saved ID only the label is left. Under a prefix it is this repo's; a bare label
-  -- (PREFIX=) is global, so the session holding it may be another repo's: say so, close nothing.
-  local sid
-  if rexids.saved(wt) ~= nil or cfg.prefix ~= "" then
-    sid = rexids.agent_sid(cfg, name)
-  elseif rexids.by_label(name) then
+  -- With no saved ID and PREFIX= agent_sid finds nothing: a bare label is global, so a session
+  -- holding it may be another repo's. Say so when one does, and close nothing.
+  local sid = rexids.agent_sid(cfg, name)
+  if not sid and cfg.prefix == "" and rexids.saved(wt) == nil and rexids.by_label(name) then
     util.warn("no saved Rex ID for " .. name .. "; not closing session '" .. name
               .. "' (close it by hand if it is this agent's)")
   end
