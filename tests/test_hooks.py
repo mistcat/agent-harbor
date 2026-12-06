@@ -266,6 +266,18 @@ def test_signal_during_setup_stops_it_without_pgrep_or_pkill(world):
     assert_gone(world)
 
 
+def test_signal_during_setup_stops_a_child_that_left_its_group(world):
+    """A setup child in a process group of its own (a job-control shell's background job) isn't reached by the
+    TERM to setup's group, only by the rollback's walk of setup's descendants."""
+    marker = "sleep 30.321"
+    hook(world, "teardown", "exit 0\n")
+    rc, out, err, left = interrupt_setup(
+        world, f"trap '' INT\nset -m\n{marker} &\nset +m\ntouch \"STARTED\"\n{SLEEPER}\nexit 0\n", marker)
+    assert rc == 130, err
+    assert left == [], "a setup child outside setup's group outlived the rollback"
+    assert_gone(world)
+
+
 def test_hangup_during_setup_rolls_back(world):
     # Closing the terminal that runs `new` sends SIGHUP: the launcher still replays the journal.
     hook(world, "teardown", "exit 0\n")

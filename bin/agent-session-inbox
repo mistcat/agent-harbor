@@ -127,7 +127,7 @@ end_ships_call() { # stop the __ships call in flight: its children (rex do) firs
   # process while a zombie exists.
   for c in $(command -p ps -A -o pid= -o ppid= 2>/dev/null |
              awk -v p="$ships_pid" '$2 == p && $1 != p { print $1 }'); do
-    kill -TERM "$c" 2>/dev/null
+    kill -TERM "$c" 2>/dev/null || true
   done
   kill "$ships_pid" 2>/dev/null || true
   ships_pid=""

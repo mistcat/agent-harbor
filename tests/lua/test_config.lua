@@ -375,6 +375,8 @@ end
 function TestLoad:test_launch_wrapper_tilde()
   H.write(root .. "/.agent-session/config", "LAUNCH_WRAPPER=~/.local/bin/mise exec -- ~y\n")
   lu.assertEquals(load().launch_wrapper, { "/home/u/.local/bin/mise", "exec", "--", "~y" })
+  util.args.env = {}
+  lu.assertEquals(load().launch_wrapper, { "~/.local/bin/mise", "exec", "--", "~y" })
 end
 
 function TestLoad:test_panel_args_tilde()

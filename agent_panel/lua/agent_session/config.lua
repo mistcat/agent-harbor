@@ -26,9 +26,11 @@ local function words(s)
 end
 
 -- words(s), each word starting "~/" with $HOME in place of the "~" (LAUNCH_WRAPPER, PANEL_ARGS).
+-- Without HOME the words stay as written, so "~/bin/x" is never quietly "/bin/x".
 local function home_words(s)
   local list = words(s)
   local home = util.args.env and util.args.env.HOME or ""
+  if home == "" then return list end
   for i, a in ipairs(list) do
     if a:sub(1, 2) == "~/" then list[i] = home .. a:sub(2) end
   end
