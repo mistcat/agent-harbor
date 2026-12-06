@@ -2,6 +2,7 @@
 -- in the bash agent-session they replace.
 local util = require("agent_session.util")
 local rexids = require("agent_session.rexids")
+local hooks = require("agent_session.hooks")
 
 local M = {}
 
@@ -24,12 +25,31 @@ function M.worktree_names(cfg)
   return names
 end
 
-function M.ls(args, cfg)
+-- The worktree_names that `new` made (rexids.made_by_us): the agents `ls` and `__ships` list.
+function M.agent_names(cfg)
+  local names = {}
   for _, name in ipairs(M.worktree_names(cfg)) do
+    if rexids.made_by_us(cfg.worktrees .. "/" .. name) then names[#names + 1] = name end
+  end
+  return names
+end
+
+function M.ls(args, cfg)
+  for _, name in ipairs(M.agent_names(cfg)) do
     local wt = cfg.worktrees .. "/" .. name
     local branch = util.strip_newlines(util.sh({ "git", "-C", wt, "branch", "--show-current" }).stdout)
     local state = rexids.agent_sid(cfg, name) and "open" or "closed"
-    io.stdout:write(string.format("%-28s %-36s rex %s\n", name, branch, state))
+    -- LS_VALUES columns, "<label> <value>" each, from the values setup saved ("-" when missing).
+    local cols = ""
+    if #cfg.ls_values > 0 then
+      local saved = {}
+      local ok, values = pcall(hooks.read_values, wt)
+      for _, kv in ipairs(ok and values.vars or {}) do saved[kv[1]] = kv[2] end
+      for _, c in ipairs(cfg.ls_values) do
+        cols = cols .. string.format("%s %-5s ", c.label, saved[c.key] or "-")
+      end
+    end
+    io.stdout:write(string.format("%-28s %-36s %srex %s\n", name, branch, cols, state))
   end
   return 0
 end

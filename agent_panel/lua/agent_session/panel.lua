@@ -13,23 +13,25 @@ M.LABEL = "Agents"
 M.RATIO = 0.65
 
 -- The layout node for the panel block, running panel_bin in dir.
-function M.block(panel_bin, dir)
-  return { block = { flavor = M.FLAVOR, label = M.LABEL, options = { command = { panel_bin }, cwd = dir } } }
+function M.block(panel_bin, dir, args)
+  local command = { panel_bin }
+  for _, a in ipairs(args or {}) do command[#command + 1] = a end
+  return { block = { flavor = M.FLAVOR, label = M.LABEL, options = { command = command, cwd = dir } } }
 end
 
 -- A layout with the panel (running panel_bin in dir) split to the right of node.
-function M.beside(node, panel_bin, dir)
-  return { split = { direction = "horizontal", ratio = M.RATIO, before = node, after = M.block(panel_bin, dir) } }
+function M.beside(node, panel_bin, dir, args)
+  return { split = { direction = "horizontal", ratio = M.RATIO, before = node, after = M.block(panel_bin, dir, args) } }
 end
 
 -- Split panel_bin (running in dir) beside block_id of open session sid. Returns true, or nil and
 -- the error.
-function M.split(sid, block_id, panel_bin, dir)
+function M.split(sid, block_id, panel_bin, dir, args)
   local ok, err = rexids.attach(sid)
   if not ok then return nil, err end
   local r, serr = rex.call("session.new_split", {
     session_id = sid, anchor_id = block_id, direction = "horizontal", side = "after",
-    ratio = M.RATIO, focus = false, layout = M.block(panel_bin, dir),
+    ratio = M.RATIO, focus = false, layout = M.block(panel_bin, dir, args),
   })
   if not r then return nil, serr end
   return true

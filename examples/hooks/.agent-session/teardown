@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Sample .agent-session/teardown. Runs in `done` (after the Rex session closes), and in `new`'s
+# rollback and signal cleanup once setup has started. Needs: git config --local agent-session.runHooks true
+#
+# Rules:
+#  - Idempotent: it can run twice (a signal can land mid-rollback).
+#  - Cope with missing values: setup may have died before writing any. Saved values arrive as
+#    environment variables, so an unset TEST_DB_SUFFIX means setup never got that far.
+#  - A non-zero exit only prints a warning; it never stops `done`.
+set -uo pipefail
+
+suffix="${TEST_DB_SUFFIX:-}"
+if [[ -z "$suffix" ]]; then
+  echo "no TEST_DB_SUFFIX saved; nothing to drop"
+  exit 0
+fi
+
+echo "dropping test database myapp_test$suffix (if it exists)"
+# dropdb --if-exists "myapp_test$suffix"
+exit 0

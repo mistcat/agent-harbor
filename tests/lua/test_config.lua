@@ -91,7 +91,7 @@ end
 function TestParse:test_prefix_validation()
   lu.assertEquals(parsed("PREFIX=" .. string.rep("a", 21) .. "\n").prefix, string.rep("a", 21))
   lu.assertEquals(parsed("PREFIX=0-9\n").prefix, "0-9")
-  for _, bad in ipairs({ "Bad_Prefix", string.rep("a", 22), "-zz", "", "zz-$(touch pwned)", "z z" }) do
+  for _, bad in ipairs({ "Bad_Prefix", string.rep("a", 22), "-zz", "zz-$(touch pwned)", "z z" }) do
     local _, _, died = parse("PREFIX=" .. bad .. "\n")
     lu.assertEquals(died, "config: PREFIX must match ^[a-z0-9][a-z0-9-]{0,20}$: '" .. bad .. "'")
   end
@@ -283,6 +283,170 @@ function TestLoad:test_text_of_a_config_file()
   lu.assertEquals(config.text(cfg, "agent-rules.md"), "")
   H.write(root .. "/.agent-session/agent-rules.md", "- be careful\n")
   lu.assertEquals(config.text(cfg, "agent-rules.md"), "- be careful\n")
+end
+
+-- ---- the cmrails-migration keys ----
+
+local function died_of(text)
+  H.write(root .. "/.agent-session/config", text)
+  local _, _, died = load()
+  return died
+end
+
+function TestLoad:test_empty_prefix_allowed()
+  H.write(root .. "/.agent-session/config", "PREFIX=\nCONTROLLER_LABEL=cc\n")
+  local cfg = load()
+  lu.assertEquals(cfg.prefix, "")
+  lu.assertEquals(cfg.state, "/home/u/.local/state/agent-session/proj")
+  lu.assertEquals(cfg.controller, "cc")
+end
+
+-- A bare `controller` label would be global, like every bare label.
+function TestLoad:test_empty_prefix_needs_controller_label()
+  lu.assertEquals(died_of("PREFIX=\n"), "config: CONTROLLER_LABEL is required when PREFIX is empty")
+end
+
+function TestLoad:test_prefix_default_unchanged()
+  local cfg = load()
+  lu.assertEquals(cfg.prefix, "proj-")
+  lu.assertEquals(cfg.state, "/home/u/.local/state/agent-session/proj")
+  lu.assertEquals(cfg.controller, "proj-controller")
+  lu.assertEquals(died_of("PREFIX=Bad\n"), "config: PREFIX must match ^[a-z0-9][a-z0-9-]{0,20}$: 'Bad'")
+end
+
+function TestLoad:test_controller_label()
+  H.write(root .. "/.agent-session/config", "CONTROLLER_LABEL=captains-chair\n")
+  lu.assertEquals(load().controller, "captains-chair")
+  lu.assertEquals(died_of("CONTROLLER_LABEL=Bad Label\n"),
+                  "config: CONTROLLER_LABEL must match ^[a-z0-9][a-z0-9-]{0,40}$: 'Bad Label'")
+  lu.assertNotNil(died_of("CONTROLLER_LABEL=" .. string.rep("a", 42) .. "\n"))
+  lu.assertNil(died_of("CONTROLLER_LABEL=" .. string.rep("a", 41) .. "\n"))
+end
+
+function TestLoad:test_inbox_relative_to_root()
+  H.write(root .. "/.agent-session/config", "INBOX=tmp/agent-inbox\n")
+  lu.assertEquals(load().inbox, root .. "/tmp/agent-inbox")
+  util.args.env = { HOME = "/home/u", AGENT_SESSION_INBOX = "rel/box" }
+  lu.assertEquals(load().inbox, "/nowhere/rel/box")  -- the env value stays relative to the cwd
+  util.args.env = { HOME = "/home/u" }
+  lu.assertEquals(died_of("INBOX=../x\n"), "config: INBOX entries must be relative paths without '..': '../x'")
+  H.write(root .. "/.agent-session/config", "INBOX=/abs/box\n")
+  lu.assertEquals(load().inbox, "/abs/box")
+end
+
+function TestLoad:test_empty_brief_dir_keeps_default()
+  lu.assertEquals(load().brief_dir, "docs/briefs")
+  H.write(root .. "/.agent-session/config", "BRIEF_DIR=\n")
+  lu.assertEquals(load().brief_dir, "docs/briefs")
+  H.write(root .. "/.agent-session/config", "BRIEF_DIR=notes/b\n")
+  lu.assertEquals(load().brief_dir, "notes/b")
+end
+
+function TestLoad:test_merge_target()
+  lu.assertEquals(load().merge_target, "local")
+  H.write(root .. "/.agent-session/config", "MERGE_TARGET=origin\n")
+  lu.assertEquals(load().merge_target, "origin")
+  H.write(root .. "/.agent-session/config", "MERGE_TARGET=local\n")
+  lu.assertEquals(load().merge_target, "local")
+  lu.assertEquals(died_of("MERGE_TARGET=github\n"), "config: MERGE_TARGET must be local or origin: 'github'")
+end
+
+function TestLoad:test_push()
+  lu.assertEquals(load().push, "never")
+  H.write(root .. "/.agent-session/config", "PUSH=task\n")
+  lu.assertEquals(load().push, "task")
+  lu.assertEquals(died_of("PUSH=always\n"), "config: PUSH must be never or task: 'always'")
+end
+
+function TestLoad:test_brief_dir()
+  lu.assertEquals(load().brief_dir, "docs/briefs")
+  H.write(root .. "/.agent-session/config", "BRIEF_DIR=docs/defects\n")
+  lu.assertEquals(load().brief_dir, "docs/defects")
+  lu.assertEquals(died_of("BRIEF_DIR=/abs\n"), "config: BRIEF_DIR entries must be relative paths without '..': '/abs'")
+  lu.assertEquals(died_of("BRIEF_DIR=a/../b\n"), "config: BRIEF_DIR entries must be relative paths without '..': 'a/../b'")
+end
+
+function TestLoad:test_launch_wrapper_words()
+  lu.assertEquals(load().launch_wrapper, {})
+  H.write(root .. "/.agent-session/config", "LAUNCH_WRAPPER=mise exec --\n")
+  lu.assertEquals(load().launch_wrapper, { "mise", "exec", "--" })
+end
+
+function TestLoad:test_panel_args_tilde()
+  lu.assertEquals(load().panel_args, {})
+  H.write(root .. "/.agent-session/config", "PANEL_ARGS=--also-repo ~/x ~y\n")
+  lu.assertEquals(load().panel_args, { "--also-repo", "/home/u/x", "~y" })
+end
+
+function TestLoad:test_ls_values()
+  lu.assertEquals(load().ls_values, {})
+  H.write(root .. "/.agent-session/config", "LS_VALUES=port:AGENT_SESSION_PORT db:DB_NAME\n")
+  lu.assertEquals(load().ls_values, { { label = "port", key = "AGENT_SESSION_PORT" }, { label = "db", key = "DB_NAME" } })
+  lu.assertEquals(died_of("LS_VALUES=port\n"), "config: LS_VALUES entries are label:KEY: 'port'")
+  lu.assertEquals(died_of("LS_VALUES=port:lower\n"), "config: LS_VALUES entries are label:KEY: 'port:lower'")
+  lu.assertEquals(died_of("LS_VALUES=a:B c\n"), "config: LS_VALUES entries are label:KEY: 'c'")
+end
+
+-- hooks and run_hooks: files are real, /bin/test and git answer from the stub.
+function TestLoad:test_hooks_and_run_hooks()
+  local dir = root .. "/.agent-session"
+  H.write(dir .. "/setup", "#!/bin/sh\n")
+  H.write(dir .. "/teardown", "#!/bin/sh\n")
+  H.write(dir .. "/server", "#!/bin/sh\n")
+  local flags = { ["-x " .. dir .. "/setup"] = true, ["-x " .. dir .. "/server"] = true,
+                  ["-L " .. dir .. "/server"] = true }  -- teardown is not executable; server is a symlink
+  local runhooks = "true\n"
+  H.exec_handler = function(argv)
+    if argv[1] == "/bin/test" then
+      return { ok = flags[argv[2] .. " " .. argv[3]] == true, code = 0, stdout = "", stderr = "" }
+    elseif argv[4] == "config" then
+      return { ok = true, code = 0, stdout = runhooks, stderr = "" }
+    end
+    return { ok = false, code = 1, stdout = "", stderr = "" }
+  end
+  local cfg = load()
+  lu.assertEquals(cfg.hooks, { setup = dir .. "/setup" })
+  lu.assertTrue(cfg.run_hooks)
+  local ran
+  for _, c in ipairs(H.exec_calls) do
+    if c.argv[4] == "config" then ran = c.argv end
+  end
+  lu.assertEquals(ran, { "git", "-C", root, "config", "--local", "--get", "agent-session.runHooks" })
+  runhooks = "yes\n"
+  lu.assertFalse(load().run_hooks)
+  runhooks = "true\n"
+  os.remove(dir .. "/setup")
+  lu.assertEquals(load().hooks, {})
+end
+
+function TestLoad:test_no_hooks_means_no_extra_command()
+  local cfg = load()
+  lu.assertEquals(cfg.hooks, {})
+  lu.assertFalse(cfg.run_hooks)
+  lu.assertEquals(#H.exec_calls, 1)
+end
+
+TestRequireOptIn = {}
+
+function TestRequireOptIn:setUp() H.reset() end
+
+function TestRequireOptIn:test_require_opt_in()
+  local msg = "this repo has .agent-session hooks; allow them with: git config --local agent-session.runHooks true"
+  local wmsg = "this repo's .agent-session/config sets LAUNCH_WRAPPER; allow it with: git config --local agent-session.runHooks true"
+  lu.assertEquals(H.dies(function() config.require_opt_in({ hooks = { setup = "/x" }, launch_wrapper = {}, run_hooks = false }) end), msg)
+  lu.assertEquals(H.dies(function() config.require_opt_in({ hooks = {}, launch_wrapper = { "mise" }, run_hooks = false }) end), wmsg)
+  lu.assertEquals(H.dies(function() config.require_opt_in({ hooks = { setup = "/x" }, launch_wrapper = { "mise" }, run_hooks = false }) end), msg)
+  lu.assertNil(H.dies(function() config.require_opt_in({ hooks = { setup = "/x" }, launch_wrapper = {}, run_hooks = true }) end))
+  lu.assertNil(H.dies(function() config.require_opt_in({ hooks = {}, launch_wrapper = {}, run_hooks = false }) end))
+end
+
+-- The controller runs no hooks: only a LAUNCH_WRAPPER needs the opt-in there.
+function TestRequireOptIn:test_wrapper_only_scope()
+  local wmsg = "this repo's .agent-session/config sets LAUNCH_WRAPPER; allow it with: git config --local agent-session.runHooks true"
+  lu.assertNil(H.dies(function() config.require_opt_in({ hooks = { setup = "/x" }, launch_wrapper = {}, run_hooks = false }, true) end))
+  lu.assertEquals(H.dies(function() config.require_opt_in({ hooks = {}, launch_wrapper = { "mise" }, run_hooks = false }, true) end), wmsg)
+  lu.assertEquals(H.dies(function() config.require_opt_in({ hooks = { setup = "/x" }, launch_wrapper = { "mise" }, run_hooks = false }, true) end), wmsg)
+  lu.assertNil(H.dies(function() config.require_opt_in({ hooks = {}, launch_wrapper = { "mise" }, run_hooks = true }, true) end))
 end
 
 os.exit(lu.LuaUnit.run())

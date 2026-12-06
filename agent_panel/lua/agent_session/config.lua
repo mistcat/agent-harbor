@@ -39,7 +39,7 @@ function M.parse(cfg, path)
       local val = line:match("^[^=]*=(.*)$"):match("^%s*(.-)%s*$")
       if val:match('^".*"$') or val:match("^'.*'$") then val = val:sub(2, -2) end
       if key == "PREFIX" then
-        if not (val:match("^[a-z0-9][a-z0-9%-]*$") and #val <= 21) then
+        if not (val == "" or (val:match("^[a-z0-9][a-z0-9%-]*$") and #val <= 21)) then
           util.die("config: PREFIX must match ^[a-z0-9][a-z0-9-]{0,20}$: '" .. val .. "'")
         end
         cfg.prefix = val
@@ -55,6 +55,48 @@ function M.parse(cfg, path)
       elseif key == "PANEL" then
         if val ~= "0" and val ~= "1" then util.die("config: PANEL must be 0 or 1: '" .. val .. "'") end
         cfg.panel = val
+      elseif key == "CONTROLLER_LABEL" then
+        if not (val:match("^[a-z0-9][a-z0-9%-]*$") and #val <= 41) then
+          util.die("config: CONTROLLER_LABEL must match ^[a-z0-9][a-z0-9-]{0,40}$: '" .. val .. "'")
+        end
+        cfg.controller_label = val
+      elseif key == "INBOX" then
+        if val ~= "" then
+          if val:sub(1, 1) ~= "/" then safe_relpath("INBOX", val) end
+          cfg.inbox_conf = val
+        end
+      elseif key == "LAUNCH_WRAPPER" then
+        cfg.launch_wrapper = words(val)
+      elseif key == "MERGE_TARGET" then
+        if val ~= "local" and val ~= "origin" then
+          util.die("config: MERGE_TARGET must be local or origin: '" .. val .. "'")
+        end
+        cfg.merge_target = val
+      elseif key == "BRIEF_DIR" then
+        if val ~= "" then
+          safe_relpath("BRIEF_DIR", val)
+          cfg.brief_dir = val
+        end
+      elseif key == "PUSH" then
+        if val ~= "never" and val ~= "task" then
+          util.die("config: PUSH must be never or task: '" .. val .. "'")
+        end
+        cfg.push = val
+      elseif key == "PANEL_ARGS" then
+        cfg.panel_args = words(val)
+        local home = util.args.env and util.args.env.HOME or ""
+        for i, a in ipairs(cfg.panel_args) do
+          if a:sub(1, 2) == "~/" then cfg.panel_args[i] = home .. a:sub(2) end
+        end
+      elseif key == "LS_VALUES" then
+        cfg.ls_values = {}
+        for _, entry in ipairs(words(val)) do
+          local label, k = entry:match("^([^:]+):(.+)$")
+          if not (label and k:match("^[A-Z][A-Z0-9_]*$")) then
+            util.die("config: LS_VALUES entries are label:KEY: '" .. entry .. "'")
+          end
+          cfg.ls_values[#cfg.ls_values + 1] = { label = label, key = k }
+        end
       else
         util.warn("ignoring unknown config key '" .. key .. "' in " .. path)
       end
@@ -90,26 +132,66 @@ function M.load(root)
     controller_model = "sonnet",
     advisor_model = "fable",
     panel = "1",
+    launch_wrapper = {},
+    merge_target = "local",
+    brief_dir = "docs/briefs",
+    push = "never",
+    panel_args = {},
+    ls_values = {},
   }
   if util.is_file(root .. "/ai-ops/local-config/agent-sessions.md") then
     cfg.practice_doc = "ai-ops/local-config/agent-sessions.md"
   end
   M.parse(cfg, cfg.config_dir .. "/config")
-  cfg.controller = cfg.prefix .. "controller"
+  -- Rex labels are global: a bare `controller` could be any repo's.
+  if cfg.prefix == "" and not cfg.controller_label then
+    util.die("config: CONTROLLER_LABEL is required when PREFIX is empty")
+  end
+  cfg.controller = cfg.controller_label or (cfg.prefix .. "controller")
   cfg.controller_model = util.getenv("AGENT_SESSION_CONTROLLER_MODEL") or cfg.controller_model
   cfg.advisor_model = util.getenv("AGENT_SESSION_ADVISOR_MODEL") or cfg.advisor_model
   M.check_model("AGENT_SESSION_CONTROLLER_MODEL", cfg.controller_model)
   M.check_model("AGENT_SESSION_ADVISOR_MODEL", cfg.advisor_model)
   cfg.panel = util.getenv("AGENT_SESSION_PANEL") or cfg.panel
   local state_home = util.getenv("XDG_STATE_HOME") or ((util.args.env.HOME or "") .. "/.local/state")
-  cfg.state = state_home .. "/agent-session/" .. (cfg.prefix:gsub("%-$", ""))
-  cfg.inbox = util.getenv("AGENT_SESSION_INBOX") or (cfg.state .. "/inbox")
+  local state_name = cfg.prefix == "" and util.basename(root) or (cfg.prefix:gsub("%-$", ""))
+  cfg.state = state_home .. "/agent-session/" .. state_name
+  local conf_inbox = cfg.inbox_conf
+  if conf_inbox and conf_inbox:sub(1, 1) ~= "/" then conf_inbox = root .. "/" .. conf_inbox end
+  cfg.inbox = util.getenv("AGENT_SESSION_INBOX") or conf_inbox or (cfg.state .. "/inbox")
   -- Absolute, so the path `new` saves for a restored agent's hook (which runs elsewhere) means the same dir.
   if cfg.inbox:sub(1, 1) ~= "/" then cfg.inbox = (util.args.cwd or ".") .. "/" .. cfg.inbox end
   cfg.controller_id_file = cfg.state .. "/controller-rex-id"
   cfg.worktrees = util.dirname(root) .. "/" .. util.basename(root) .. "-worktrees"
   cfg.base = base_branch(root)
+  -- Hooks: executable regular files (not symlinks) in the config dir.
+  cfg.hooks = {}
+  for _, name in ipairs({ "setup", "teardown", "server" }) do
+    local path = cfg.config_dir .. "/" .. name
+    if util.is_file(path) and util.test("-x", path) and not util.test("-L", path) then
+      cfg.hooks[name] = path
+    end
+  end
+  -- Only asked when something needs the answer, so a repo with no hooks or wrapper runs no extra command.
+  cfg.run_hooks = false -- only authoritative when a hook or a LAUNCH_WRAPPER exists; false otherwise, without asking git
+  if next(cfg.hooks) or #cfg.launch_wrapper > 0 then
+    local r = util.run({ "git", "-C", root, "config", "--local", "--get", "agent-session.runHooks" }, { stderr = false })
+    cfg.run_hooks = r.ok and util.strip_newlines(r.stdout) == "true"
+  end
   return cfg
+end
+
+-- Hooks and a launch wrapper run code from the repo, so a repo has to opt in (per clone, in .git/config).
+-- wrapper_only: only a LAUNCH_WRAPPER counts (the controller, which never runs hooks).
+function M.require_opt_in(cfg, wrapper_only)
+  if cfg.run_hooks then return end
+  local allow = "git config --local agent-session.runHooks true"
+  if not wrapper_only and next(cfg.hooks) then
+    util.die("this repo has .agent-session hooks; allow them with: " .. allow)
+  end
+  if #cfg.launch_wrapper > 0 then
+    util.die("this repo's .agent-session/config sets LAUNCH_WRAPPER; allow it with: " .. allow)
+  end
 end
 
 -- A config file's text, if the project has it (non-empty), else "".

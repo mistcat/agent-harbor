@@ -1,6 +1,7 @@
 -- Finding Rex sessions by the IDs agent-session saved, since Rex and agents rename sessions. Same
 -- rules as the bash agent-session: a saved session that has closed is closed, whatever now holds
--- its label; only a worktree (or controller) with no saved ID falls back to the label.
+-- its label; only a worktree (or controller) with no saved ID falls back to the label, and only
+-- under a PREFIX. A bare label (PREFIX=) is global, so it may be another repo's: never a fallback.
 local util = require("agent_session.util")
 
 local M = {}
@@ -56,11 +57,12 @@ function M.destroy(id)
   return nil, tostring(err)
 end
 
--- A file in the worktree's own git dir (never shared with other worktrees), or nil.
-local function git_dir_file(worktree, name)
-  local r = util.run({ "git", "-C", worktree, "rev-parse", "--absolute-git-dir" }, { stderr = false })
-  if not r.ok then return nil end
-  return util.strip_newlines(r.stdout) .. "/" .. name
+-- A file in the worktree's own git dir (never shared with other worktrees), or nil. gd: that git
+-- dir when the caller has already looked it up.
+local function git_dir_file(worktree, name, gd)
+  gd = gd or util.git_dir(worktree)
+  if not gd then return nil end
+  return gd .. "/" .. name
 end
 
 local function id_file(worktree)
@@ -126,18 +128,37 @@ end
 -- Save the resolved inbox path for the agent-stop-hook of a Claude that Rex restored without the
 -- env `new` launched it with: always in the worktree's own git dir (agent-session-inbox, one line),
 -- never in .env. Returns true; or nil and nil when there is no git dir; or nil and the write error.
-function M.save_inbox(worktree, inbox)
-  local f = git_dir_file(worktree, "agent-session-inbox")
+-- gd: as git_dir_file's.
+function M.save_inbox(worktree, inbox, gd)
+  local f = git_dir_file(worktree, "agent-session-inbox", gd)
   if not f then return nil, nil end
   local ok, err = util.write_atomic(f, inbox .. "\n")
   if not ok then return nil, tostring(err) end
   return true
 end
 
--- The agent's open Rex session, by saved ID (else by label), or nil.
+-- Whether `new` made this worktree: a non-empty agent-session-inbox (every `new` writes it, right
+-- after `git worktree add`) or agent-session-rex-id in the worktree's own git dir. Git-dir files
+-- only: a .env can be copied from an agent's worktree, the private git dir can't. A worktree made
+-- by hand (a release-* one) has neither, and `ls`, `__ships` and `done` leave it alone. gd: as
+-- git_dir_file's; either way the git dir is looked up once for both files.
+function M.made_by_us(worktree, gd)
+  gd = gd or util.git_dir(worktree)
+  if not gd then return false end
+  for _, name in ipairs({ "agent-session-inbox", "agent-session-rex-id" }) do
+    local text = util.read(gd .. "/" .. name)
+    if text ~= nil and text:match("%S") ~= nil then return true end
+  end
+  return false
+end
+
+-- The agent's open Rex session, by saved ID (else by label, under a PREFIX only), or nil.
 function M.agent_sid(cfg, name, list)
   local id = M.saved(cfg.worktrees .. "/" .. name)
-  if id == nil then return M.by_label(cfg.prefix .. name, list) end
+  if id == nil then
+    if cfg.prefix == "" then return nil end
+    return M.by_label(cfg.prefix .. name, list)
+  end
   if M.session_open(id, list) then return id end
   return nil
 end
@@ -146,10 +167,12 @@ end
 -- window labelled exactly "Agent"; in a session made before that label, the first block in that
 -- window (layers in order, blocks in order) not labelled "Agents" (the panel). Never the focused
 -- block: the user may have clicked into the panel. Returns the block ID, or nil.
+-- strict: only the block labelled "Claude" counts, no legacy fallback. The controller's liveness
+-- check uses it, since a pane the user split into the window is not a live Claude.
 M.AGENT_WINDOW = "Agent"
 M.CLAUDE_LABEL = "Claude"
 
-function M.claude_block_in(view)
+function M.claude_block_in(view, strict)
   for _, w in ipairs(type(view) == "table" and view.windows or {}) do
     if w.label == M.AGENT_WINDOW then
       local fallback
@@ -158,7 +181,7 @@ function M.claude_block_in(view)
           if b.block_id then
             if b.label == M.CLAUDE_LABEL then return b.block_id end
             -- "Agents" is panel.LABEL (not required here: panel requires this module).
-            if fallback == nil and b.label ~= "Agents" then fallback = b.block_id end
+            if not strict and fallback == nil and b.label ~= "Agents" then fallback = b.block_id end
           end
         end
       end
@@ -170,13 +193,14 @@ end
 
 -- Claude's block in open session id (see claude_block_in). Returns the block ID; or nil and nil
 -- when the session has no such block; or nil and the error when attaching or reading it failed.
--- Read-only: attaches this script and reads the view, nothing else.
-function M.agent_block(id)
+-- A read that worked also returns the view it read, third. Read-only: attaches this script and
+-- reads the view, nothing else. strict: as claude_block_in's.
+function M.agent_block(id, strict)
   local ok, err = M.attach(id)
   if not ok then return nil, tostring(err) end
   local view, verr = rex.call("session.view", { session_id = id })
   if not view then return nil, tostring(verr) end
-  return M.claude_block_in(view), nil
+  return M.claude_block_in(view, strict), nil, view
 end
 
 -- Bring a session up in the first connected Rex app, if there is one, the way the CLI does it:
@@ -198,12 +222,14 @@ function M.show_in_app(id)
 end
 
 -- The controller's Rex session: the ID `controller` recorded, while that session is open (it
--- survives a rename), else the one labelled <prefix>controller.
+-- survives a rename), else the one labelled CONTROLLER_LABEL (default <prefix>controller). With an
+-- empty PREFIX the recorded ID only: CONTROLLER_LABEL is then a bare, global label.
 function M.controller_sid(cfg, list)
   list = list or M.sessions()
   local id = util.read(cfg.controller_id_file)
   id = id and util.strip_newlines(id) or ""
   if id ~= "" and M.session_open(id, list) then return id end
+  if cfg.prefix == "" then return nil end
   return M.by_label(cfg.controller, list)
 end
 

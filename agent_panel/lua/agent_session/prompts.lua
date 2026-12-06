@@ -6,15 +6,59 @@ local config = require("agent_session.config")
 
 local M = {}
 
--- The preamble put before an agent's task; the caller adds "\n" and the task.
-function M.preamble(cfg, wt, branch)
+-- text with each {{KEY}} that vars ({{key, value}...}, a later one winning) has replaced by its
+-- value. An unknown {{KEY}} is left as it is, with one warning per key. name is the file the text
+-- came from, for the warning (default agent-rules.md).
+function M.fill(text, vars, name)
+  local map = {}
+  for _, kv in ipairs(vars or {}) do map[kv[1]] = kv[2] end
+  local warned = {}
+  return (text:gsub("{{([A-Z][A-Z0-9_]*)}}", function(key)
+    if map[key] then return map[key] end
+    if not warned[key] then
+      warned[key] = true
+      util.warn("warning: " .. (name or "agent-rules.md") .. " uses {{" .. key .. "}}, which setup didn't set")
+    end
+    return nil
+  end))
+end
+
+-- The preamble put before an agent's task; the caller adds "\n" and the task. vars: the values
+-- setup saved, filled into agent-rules.md; nil (no setup ran) leaves the rules as they are.
+function M.preamble(cfg, wt, branch, vars)
+  local rules = config.text(cfg, "agent-rules.md")
+  if vars then rules = M.fill(rules, vars) end
   return util.strip_newlines(table.concat({
     "You are working in an isolated git worktree. Before anything else, run `pwd` and\n",
     "`git branch --show-current` and confirm they are ", wt, " and ", branch, ". Every edit,\n",
     "command and commit happens in this directory, never in ", cfg.root, ".\n",
     "\n",
-    config.text(cfg, "agent-rules.md"),
-    "- Commit with a trailing pathspec. Don't push.\n",
+    rules,
+    cfg.push == "task" and "- Commit with a trailing pathspec. Don't push or open a PR unless the task says to.\n"
+      or "- Commit with a trailing pathspec. Don't push.\n",
+    "- When you stop, end with your report as your last message: a Stop hook delivers it to the\n",
+    "  controller. Never type into another Rex session or pane (the controller's included).\n",
+    "\n",
+    "Task:\n",
+  }))
+end
+
+-- The preamble put before a brief's task (`new --brief`); the caller adds "\n" and the task. Ported
+-- from the cmrails bash brief_preamble, with origin/<base> and <root>/<brief_dir>/ for its fixed
+-- paths; what was cmrails-specific lives in brief-rules.md (filled with vars, like agent-rules.md).
+function M.brief_preamble(cfg, wt, vars)
+  local rules = config.text(cfg, "brief-rules.md")
+  if vars then rules = M.fill(rules, vars, "brief-rules.md") end
+  return util.strip_newlines(table.concat({
+    "You are doing read-only analysis in a detached checkout of origin/", cfg.base, " at ", wt, ". Before\n",
+    "anything else, run `pwd` and confirm it is ", wt, ".\n",
+    "\n",
+    "- Don't change the app. The only files you may write are the output file(s) your\n",
+    "  task names under ", cfg.root, "/", cfg.brief_dir, "/.\n",
+    "- You may make throwaway edits and specs in ", wt, " to confirm a root cause, but revert\n",
+    "  them before you finish: `git -C ", wt, " status --porcelain` must come back empty.\n",
+    "- Don't commit, push, open PRs or comment on GitHub.\n",
+    rules,
     "- When you stop, end with your report as your last message: a Stop hook delivers it to the\n",
     "  controller. Never type into another Rex session or pane (the controller's included).\n",
     "\n",

@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # Spin up an isolated worktree + Rex session for a coding agent, and tear it down.
 #
-#   agent-session new <name> [--branch <existing-branch>] [--prompt <text> | --prompt-file <path>]
+#   agent-session new <name> [--branch <b> | --brief] [--server] [--prompt <text> | --prompt-file <path>]
+#                            [--model <m>] [--advisor <m>]
 #   agent-session done <name> [--force]
 #   agent-session ls
 #   agent-session peek <name> [lines]
 #   agent-session inbox [--wait [--timeout <seconds>] | --follow [--interval <seconds>] | --peek | --count]
-#   agent-session controller [extra prompt...]
+#   agent-session controller [--fresh] [--model <m>] [--advisor <m>] [prompt...]
 #   agent-session panel [name]
 #
 # Run it from any git repo. `new` creates ../<repo>-worktrees/<name> (on a new agent/<name>
@@ -19,8 +20,15 @@
 # agent's preamble.
 #
 # `done` closes the Rex session, removes the worktree and deletes the branch if it's
-# merged into the local base branch (the controller merges agent branches locally). It
-# refuses on uncommitted or unmerged work unless --force.
+# merged into the local base branch (the controller merges agent branches locally; with
+# MERGE_TARGET=origin, into origin/<base>). It refuses on uncommitted or unmerged work, or a
+# detached HEAD with commits not on origin/<base>, unless --force.
+#
+# `new --brief` opens a read-only analysis session on a detached checkout of origin/<base>
+# (needs a prompt; not with --branch or --server). The agent writes only the files its task names
+# under <BRIEF_DIR>/.
+# `new --server` opens a Server tab running .agent-session/server. --model and --advisor set that
+# agent's models (controller takes them too, and --fresh).
 #
 # The agent's Claude gets AGENT_SESSION_NAME and AGENT_SESSION_INBOX, so the Stop hook
 # (agent-stop-hook) drops a report in the inbox each time the agent stops. The inbox is
@@ -33,8 +41,9 @@
 # are, so a watcher can look without eating reports meant for the controller.
 #
 # `peek` prints the last lines of an agent's Agent tab. `controller` opens (or switches to) a
-# Rex session named "<prefix>controller" in the main checkout, running a Claude that
-# coordinates the agents by the practice doc. It records that session's ID next to the inbox
+# Rex session labelled CONTROLLER_LABEL (default "<prefix>controller") in the main checkout,
+# running a Claude that coordinates the agents by the practice doc. If that session's Claude has exited, `controller`
+# resumes the saved conversation in it (--fresh starts a new one). It records that session's ID next to the inbox
 # (controller-rex-id), so `controller` and `panel` still find it after a rename, and a copy in the
 # main checkout's git dir (agent-session-rex-id), so it can be found by path. The controller runs on
 # $AGENT_SESSION_CONTROLLER_MODEL (default sonnet) with the advisor on
@@ -44,7 +53,9 @@
 # it as AGENT_SESSION_REX_ID in the worktree's .env (creating it if there was none to copy), or, in
 # a repo that doesn't ignore .env, in the worktree's own git dir (agent-session-rex-id), so the tree
 # stays clean. `done`, `ls`, `peek` and `panel` use the saved ID: a saved session that has closed is
-# closed, whatever now holds its label. Worktrees with no saved ID fall back to the label.
+# closed, whatever now holds its label. Worktrees with no saved ID fall back to the label, and the
+# controller to CONTROLLER_LABEL, only under a PREFIX: with PREFIX= (bare labels, global in Rex, so
+# CONTROLLER_LABEL is required) nothing is ever found by label.
 #
 # `new` and `controller` also open `agent-panel` in a split beside the Agent tab's Claude
 # (35% wide, not focused, following the checkout it was started for). AGENT_SESSION_PANEL=0 or
@@ -53,11 +64,17 @@
 # or beside agent session <name>.
 #
 # Optional per-project config in <repo>/.agent-session/:
-#   config               KEY=value lines (never sourced): PREFIX, COPY_FILES (space-separated),
-#                        PRACTICE_DOC, CONTROLLER_MODEL, ADVISOR_MODEL,
-#                        PANEL (0 or 1)
-#   agent-rules.md       extra rules inserted into every agent's preamble
+#   config               KEY=value lines (never sourced): PREFIX, CONTROLLER_LABEL, COPY_FILES
+#                        (space-separated; folders allowed), INBOX, PRACTICE_DOC, CONTROLLER_MODEL,
+#                        ADVISOR_MODEL, PANEL (0 or 1), PANEL_ARGS, PUSH (never|task),
+#                        MERGE_TARGET (local|origin), BRIEF_DIR, LAUNCH_WRAPPER, LS_VALUES
+#   agent-rules.md       extra rules inserted into every agent's preamble ({{KEY}} = a setup value)
+#   brief-rules.md       the same for `new --brief`
 #   controller-rules.md  extra rules appended to the controller's prompt
+#   setup, teardown, server   hooks (executable files), run from the main checkout only after
+#                        `git config --local agent-session.runHooks true`. Setup must not prompt;
+#                        teardown must be idempotent; setup writes each value to
+#                        $AGENT_SESSION_VALUES before creating what it names. See README.md.
 #
 # This file is only the launcher: the commands are Lua (agent_panel/lua/agent-session.lua, package
 # data) run by `rex do`, except `inbox`, which runs in bash (bin/agent-session-inbox) so a signal never
@@ -120,6 +137,7 @@ journal="$(mktemp "${TMPDIR:-/tmp}/agent-session-journal.XXXXXX")" || { rm -f "$
 trap 'rm -f "$tmp" "$tmp.err" "$journal"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+trap 'exit 129' HUP
 
 # The arguments for the Lua script: argv, cwd, this directory, the journal, and the variables it
 # reads (unset ones left out; Rex panes don't see the caller's environment otherwise).
@@ -155,19 +173,88 @@ printf '%s' "$json" >"$tmp" || die "can't write $tmp"
 if [[ "${1:-}" == inbox ]]; then
   inbox="$("${REX[@]}" do "$LUA" --args "@$tmp")" || exit
   rm -f "$tmp" "$tmp.err" "$journal"
-  trap - EXIT INT TERM
+  trap - EXIT INT TERM HUP
   exec "$HERE/agent-session-inbox" "$inbox" "${@:2}"
 fi
 
 # Undo what an interrupted `new` made, from the journal the Lua wrote (util.journal): `rex do`
 # stops a script dead on a signal, so its own rollback never runs. Fixed order, every step
 # idempotent and quiet about things that aren't there: the session (by ID, else by the label it
-# was being created under, looked for again a second later in case the create was in flight), the
-# worktree, then the branch, only if `new` recorded making it. The notice is skipped when the
-# journal says "rollback": the Lua's own rollback, cut short by the signal, had printed it. rex.exec children (git, cp) have
-# already exited by now: Rex ends them with the script (see ai-ops/local-config/rex-lua-notes.md).
+# was being created under, looked for again a second later in case the create was in flight; the
+# Lua journals no label under PREFIX=, since a bare label may be another repo's session),
+# teardown if setup had started, the worktree, then the branch, only if `new` recorded making it.
+# The notice is skipped when the journal says "rollback": the Lua's own rollback, cut short by the
+# signal, had printed it. rex.exec children (git, cp) have already exited by now: Rex ends them with
+# the script. Of a command started with rex.exec.start, Rex TERMs only the process it started; that
+# process's children outlive it, re-parented to launchd (see ai-ops/local-config/rex-lua-notes.md).
+# So a setup still running is stopped first: TERM to its process group (hooks.lua runs it in one of
+# its own) and to every process found under it or under the pid Rex started, then up to 2 s to go.
+#
+# Setup's journal lines: "values <file>", the teardown command in two parts around its values slot
+# (one "teardown_pre <word>" per word of the wrapper and /usr/bin/env, one "teardown_post <word>" per
+# word of the hook env and the hook), "setup" just before it starts, "setup_pid <pid>"
+# (the shell Rex started) and "setup_pgid <pgid>" (the hook's group) once it runs, and
+# "setup_exited" once it has ended.
+
+# The processes under pid, deepest first (collected before any is signalled: a child whose parent
+# dies is re-parented and can't be found from it any more).
+descendants() {
+  local c
+  for c in $(pgrep -P "$1" 2>/dev/null); do
+    descendants "$c"
+    echo "$c"
+  done
+}
+
+# TERM process group <pgid> (if given), and each pid given and its descendants, CONT the group (a
+# process stopped by SIGTTIN can't act on TERM), wait up to 2 s for them all to go, then KILL what's
+# left: no setup process may outlive a signalled `new`.
+stop_setup() { # stop_setup <pgid or ""> <pid>...
+  local pgid="$1" pids=() p i alive
+  shift
+  for p in "$@"; do pids+=($(descendants "$p") "$p"); done
+  [[ -z "$pgid" ]] || kill -TERM -- "-$pgid" 2>/dev/null
+  kill -TERM "${pids[@]}" 2>/dev/null
+  [[ -z "$pgid" ]] || kill -CONT -- "-$pgid" 2>/dev/null
+  kill -CONT "${pids[@]}" 2>/dev/null
+  for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+    alive=""
+    [[ -z "$pgid" ]] || ! kill -0 -- "-$pgid" 2>/dev/null || alive=1
+    for p in "${pids[@]}"; do kill -0 "$p" 2>/dev/null && alive=1; done
+    [[ -n "$alive" ]] || return 0
+    sleep 0.1
+  done
+  [[ -z "$pgid" ]] || kill -KILL -- "-$pgid" 2>/dev/null
+  kill -KILL "${pids[@]}" 2>/dev/null
+  return 0
+}
+
+# Teardown as the Lua runs it (hooks.command): cwd the worktree, the saved KEY=VALUE values between
+# the journalled parts (after the wrapper and /usr/bin/env, before the hook env), stdin /dev/null,
+# its output on our stderr. A failure only warns. The replay ignores INT, TERM and HUP (it must
+# finish), but teardown gets them back: an ignored signal would survive the exec and leave the hook
+# unstoppable.
+run_teardown() { # run_teardown <wt> <values file> <number of pre words> <pre words...> <post words...>
+  local wt="$1" values="$2" npre="$3" line status
+  local -a vals=() pre=() post=()
+  shift 3
+  [[ "$npre" -eq 0 ]] || pre=("${@:1:$npre}")
+  [[ $# -le "$npre" ]] || post=("${@:$((npre + 1))}")
+  if [[ -n "$values" && -f "$values" ]]; then
+    while IFS= read -r line || [[ -n "$line" ]]; do
+      [[ "$line" =~ ^[A-Z][A-Z0-9_]*= ]] && vals+=("$line")
+    done <"$values"
+  fi
+  echo "== Running .agent-session/teardown" >&2
+  (trap - INT TERM HUP; cd "$wt" && "${pre[@]}" ${vals[@]+"${vals[@]}"} ${post[@]+"${post[@]}"}) </dev/null >&2
+  status=$?
+  [[ $status -eq 0 ]] || echo "agent-session: warning: .agent-session/teardown failed (exit $status)" >&2
+}
+
 replay_journal() {
-  local line root="" wt="" label="" branch="" sid="" said="" i
+  local line root="" wt="" label="" branch="" sid="" said="" setup="" setup_pid="" setup_pgid="" setup_exited=""
+  local values="" i
+  local -a teardown_pre=() teardown_post=()
   while IFS= read -r line || [[ -n "$line" ]]; do
     case "$line" in
       "root "*) root="${line#root }" ;;
@@ -176,6 +263,13 @@ replay_journal() {
       "branch "*) branch="${line#branch }" ;;
       "sid "*) sid="${line#sid }" ;;
       rollback) said=1 ;; # the Lua's rollback had already printed the notice
+      setup) setup=1 ;;
+      "setup_pid "*) setup_pid="${line#setup_pid }" ;;
+      "setup_pgid "*) setup_pgid="${line#setup_pgid }" ;;
+      setup_exited) setup_exited=1 ;;
+      "values "*) values="${line#values }" ;;
+      "teardown_pre "*) teardown_pre+=("${line#teardown_pre }") ;;
+      "teardown_post "*) teardown_post+=("${line#teardown_post }") ;;
     esac
   done <"$journal"
   [[ -n "$root" && -n "$wt" ]] || return 0
@@ -186,6 +280,15 @@ replay_journal() {
     rex kill "$label" >/dev/null 2>&1
     sleep 1
     rex kill "$label" >/dev/null 2>&1
+  fi
+  if [[ -n "$setup" ]]; then
+    if [[ -z "$setup_exited" && -n "$setup_pid$setup_pgid" ]]; then
+      stop_setup "$setup_pgid" $setup_pid $setup_pgid
+    fi
+    if [[ ${#teardown_pre[@]} -gt 0 && -d "$wt" ]]; then
+      run_teardown "$wt" "$values" "${#teardown_pre[@]}" "${teardown_pre[@]}" \
+        ${teardown_post[@]+"${teardown_post[@]}"}
+    fi
   fi
   for i in 1 2 3 4 5; do
     git -C "$root" worktree remove --force "$wt" >/dev/null 2>&1
@@ -198,14 +301,16 @@ replay_journal() {
 }
 
 # A signal here waits for `rex do` to end (bash runs a trap after the foreground command), then
-# exits 130/143 as bash's own EXIT trap did; the journal decides whether there is anything to undo.
+# exits 130/143 as bash's own EXIT trap did (129 for HUP: the terminal running `new` was closed);
+# the journal decides whether there is anything to undo.
 sig=""
 trap 'sig=130' INT
 trap 'sig=143' TERM
+trap 'sig=129' HUP
 "${REX[@]}" do "$LUA" --args "@$tmp"
 status=$?
 if [[ -s "$journal" ]] && ! grep -qx finished "$journal"; then
-  trap '' INT TERM # finish the rollback
+  trap '' INT TERM HUP # finish the rollback
   replay_journal
   exit "${sig:-$status}"
 fi

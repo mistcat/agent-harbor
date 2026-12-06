@@ -4,9 +4,9 @@
 --   { state, inbox, worktrees, prefix,
 --     ships = [ { name, role, path, session_id, open, claude_block, status } ] }
 -- The controller comes first (name "controller", path the main checkout), then each agent worktree
--- in `ls` order. session_id is the open session found as every other command finds it
--- (rexids.controller_sid / agent_sid), or null when closed. claude_block is rexids.agent_block's;
--- status is that block's root program_status record, as { state, kind, msg, updated_at } with
+-- `new` made (inspect.agent_names) in `ls` order. session_id is the open session found as every
+-- other command finds it (rexids.controller_sid / agent_sid), or null when closed. claude_block is
+-- rexids.agent_block's; status is that block's root program_status record, as { state, kind, msg, updated_at } with
 -- absent keys null, or null when there is none. A session that closes while it is being read
 -- leaves its block and status null rather than failing the snapshot. Nothing here creates,
 -- closes, focuses or types into anything: it lists sessions, attaches, and reads.
@@ -48,7 +48,7 @@ function M.ships(args, cfg, usage)
   -- One session listing for every lookup (it is the same moment's snapshot anyway).
   local open = rexids.sessions()
   local list = { ship("controller", "controller", cfg.root, rexids.controller_sid(cfg, open)) }
-  for _, name in ipairs(inspect.worktree_names(cfg)) do
+  for _, name in ipairs(inspect.agent_names(cfg)) do
     list[#list + 1] = ship(name, "agent", cfg.worktrees .. "/" .. name, rexids.agent_sid(cfg, name, open))
   end
   io.stdout:write(util.json(util.json_object({

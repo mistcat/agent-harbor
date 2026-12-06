@@ -716,3 +716,45 @@ def test_the_block_flavor_is_defined_once():
     lua = BIN.parent / "agent_panel" / "lua"
     defs = [f.name for f in lua.rglob("*.lua") if '"com.superlogical.terminal.shell"' in f.read_text()]
     assert defs == ["panel.lua"]
+
+
+def test_hook_controller_role_writes_session_id(world, tmp_path):
+    f = tmp_path / "state" / "controller-claude-id"
+    role = {"AGENT_SESSION_ROLE": "controller", "AGENT_SESSION_CONTROLLER_ID_FILE": str(f)}
+    r = hook(world.env, json.dumps({"session_id": "abc-123"}), **role)
+    assert (r.returncode, r.stdout, r.stderr) == (0, "", "")
+    assert f.read_text() == "abc-123\n"
+    assert not list(f.parent.glob("*.tmp"))
+    f.unlink()
+
+    # A bad id leaves the file absent.
+    for bad in ("../x", "", "-x", "a b"):
+        assert hook(world.env, json.dumps({"session_id": bad}), **role).returncode == 0
+        assert not f.exists(), bad
+    assert hook(world.env, "not json", **role).returncode == 0
+    assert not f.exists()
+
+    # An agent identity wins: its report is written and the file isn't touched.
+    inbox = tmp_path / "hookbox"
+    r = hook(world.env, json.dumps({"session_id": "abc-123", "last_assistant_message": "all done"}),
+             AGENT_SESSION_NAME="a", AGENT_SESSION_INBOX=str(inbox), **role)
+    assert r.returncode == 0
+    (report,) = list(inbox.iterdir())
+    assert "agent: a" in report.read_text()
+    assert not f.exists()
+
+
+def test_hook_controller_role_skips_a_claude_under_claude(world, tmp_path):
+    """A `claude -p` run from inside the controller's Claude inherits the role; with two claude
+    processes above the hook it records nothing (the controller's Claude runs straight under Rex)."""
+    nest = tmp_path / "nest"
+    nest.mkdir()
+    fake = nest / "claude"  # bash run by this name, so ps reports it as claude (a copy gets killed)
+    fake.symlink_to("/bin/bash")
+    f = tmp_path / "controller-claude-id"
+    e = {k: v for k, v in world.env.items() if not k.startswith("AGENT_SESSION_")}
+    e.update(AGENT_SESSION_ROLE="controller", AGENT_SESSION_CONTROLLER_ID_FILE=str(f))
+    inner = f"'{HOOK}'; true"
+    r = run([str(fake), "-c", f'"{fake}" -c "{inner}"; true'], None, e, input='{"session_id":"abc-123"}')
+    assert r.returncode == 0, r.stderr
+    assert not f.exists()

@@ -54,11 +54,22 @@ function TestShips:setUp()
   for _, n in ipairs({ "a1", "a2", "a3" }) do H.mkdir(self.cfg.worktrees .. "/" .. n) end
   H.write(self.cfg.worktrees .. "/a1/.env", "AGENT_SESSION_REX_ID=sid-a1\n")
   H.write(self.cfg.worktrees .. "/a2/.env", "AGENT_SESSION_REX_ID=sid-a2-gone\n")
-  -- a3 has no saved ID: found by its label. The listing is find's; every other command fails.
+  -- `new` marked all three with the inbox path in their git dirs (so they are listed); a3 has no
+  -- saved ID: found by its label. The listing is find's, the git dirs rev-parse's; every other
+  -- command fails.
   local wts = self.cfg.worktrees
+  local git_dirs = {}
+  for _, n in ipairs({ "a1", "a2", "a3" }) do
+    git_dirs[wts .. "/" .. n] = self.dir .. "/" .. n .. "-git-dir"
+    H.mkdir(git_dirs[wts .. "/" .. n])
+    H.write(git_dirs[wts .. "/" .. n] .. "/agent-session-inbox", self.cfg.inbox .. "\n")
+  end
   H.exec_handler = function(argv)
     if argv[1] == "find" then
       return { ok = true, code = 0, stdout = wts .. "/a1\0" .. wts .. "/a2\0" .. wts .. "/a3\0", stderr = "" }
+    end
+    if argv[1] == "git" and git_dirs[argv[3]] and argv[4] == "rev-parse" and argv[5] == "--absolute-git-dir" then
+      return { ok = true, code = 0, stdout = git_dirs[argv[3]] .. "\n", stderr = "" }
     end
     return { ok = false, code = 1, stdout = "", stderr = "" }
   end

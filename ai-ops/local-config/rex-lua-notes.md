@@ -383,3 +383,33 @@ Probed on a private server from `rex do -e` (one connection, three sessions A, B
 
 So a read-only scan reads every session first, attaches only the ones whose read conflicted, and
 detaches exactly those at the end (`examples/rex/harbor-actions.lua`, `M.blocked`).
+
+## rex.exec.start under rex do (Task 1 spike, 2026-12-05)
+
+Private server as in `tests/rexserver.py` (`rex server run --listen /tmp/rx.XXXXXX/s --restore=false`, empty
+`init.lua`); client `rex -S <sock> --autostart=false do spike_stream.lua [cmd=...]` under
+`Popen(start_new_session=True)`. The script (scratch, not committed) is
+`local h = rex.exec.start({"/bin/sh","-c",sh}, {stdout = function(s) io.stdout:write(s); io.stdout:flush() end}); h:wait()`
+and prints `done code=N` after the wait. Times are seconds since the Popen.
+
+| Run | Observed |
+| --- | --- |
+| `sh = "echo one; sleep 2; echo two"` | `one` at 0.02 s, `two` at 2.03 s, `done code=0` at 2.03 s, rc 0. **Streaming works**: `one` arrives ~2.0 s before exit (needs >= 1.5 s). |
+| `sh = "echo one; sleep 30; echo two"`, SIGINT to `rex do` at 1.01 s | `one` at 0.05 s; `Error: interrupted` at 1.01 s; rc 130; `rex do` gone at ~1.0 s. Checked with `ps -axo pid,ppid,etime,command` (an exact `sleep 30` match; `pgrep -f` also matches the harness's own shell): 3 s after the signal, **`sleep 30` was still running, ppid 1** (orphaned). Same on a second run. It outlived the private server's stop too, and had to be killed by hand. |
+
+So: **the child is not killed when `rex do` is interrupted.** The docs say Rex stops commands it started when
+the script's top level finishes, but SIGINT stops the script (section 3 above) without that cleanup, and
+`detach` was not set. Not checked: whether the `/bin/sh -c` wrapper also survives (the `ps` filter only matched `sleep 30`).
+
+Gate branch for Task 4: streaming works (so no buffered "output follows when it finishes" variant), but the
+child survives a signal, so Task 4 journals `setup_pid <pid>` and `replay_journal` sends it TERM before
+teardown. Untested caveat: `h.pid` is the `sh` wrapper's pid, which may not be the long-running grandchild; consider `exec`ing the hook or signalling the process group, and test it.
+
+Follow-up (Task 4, 2026-12-05): **Rex sends SIGTERM to the process `rex.exec.start` started** when `rex do` is
+interrupted (a `/bin/sh` child that trapped TERM logged it; one that ignored INT still died), **but not to that
+process's children**: they survive, re-parented to launchd (ppid 1), still in the launcher's process group. So
+`setup_pid` plus a `pgrep -P` walk finds nothing after the signal. The child also runs in the caller's
+environment and process group, with stdin `/dev/null`. `hooks.lua` therefore starts setup as a background job of
+`/bin/bash -c 'set -m; ...'` (its own process group, journalled as `setup_pgid`), and the launcher's replay TERMs
+that group as well as walking `setup_pid`. `/bin/sh` won't do for this: dash refuses `set -m` without a tty, and
+bash prints a "Done" job notice on stderr unless `set +m` follows the `&`.

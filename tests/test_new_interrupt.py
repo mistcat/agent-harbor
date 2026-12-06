@@ -63,3 +63,48 @@ def test_interrupted_new_on_existing_branch_keeps_it(world):
     assert err.endswith(NOTICE), err
     assert_nothing_left(world)
     assert git(world.repo, "rev-parse", "feature") == sha  # the user's branch survives
+
+
+@pytest.mark.parametrize("prefix", ["", "proj-"], ids=["bare", "prefixed"])
+def test_bare_labels_are_never_journalled(world, prefix):
+    """Ruling A: with PREFIX= the journal never holds the session's label, only its ID once known, so the replay
+    can never `rex kill` a bare (global) label that another repo's session may hold. Under a prefix, the label is
+    journalled as before. The hold point is a one-shot `git` on PATH that parks `new` on the Rex ID save
+    (`git check-ignore`, after the session opens and its ID is journalled); the journal is read there."""
+    import shutil
+    if prefix == "":
+        (world.repo / ".agent-session").mkdir()
+        (world.repo / ".agent-session" / "config").write_text("PREFIX=\nCONTROLLER_LABEL=cc\n")
+    tmpdir = world.tmp / "launcher-tmp"
+    tmpdir.mkdir()
+    d = world.tmp / "hold-git"
+    d.mkdir()
+    held, release = world.tmp / "save-held", world.tmp / "save-release"
+    (d / "git").write_text(
+        "#!/bin/sh\n"
+        f'if [ "$3" = "check-ignore" ] && [ ! -e "{held}" ]; then\n'
+        f'  touch "{held}"\n'
+        f'  while [ ! -e "{release}" ]; do sleep 0.05; done\n'
+        "fi\n"
+        f'exec "{shutil.which("git")}" "$@"\n')
+    (d / "git").chmod(0o755)
+    env = {**world.env, "PATH": f"{d}:{world.env['PATH']}", "TMPDIR": str(tmpdir)}
+    p = subprocess.Popen([str(SESSION), "new", "a1"], cwd=world.repo, env=env, start_new_session=True,
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        deadline = time.monotonic() + 30
+        while not held.exists() and p.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert held.exists(), p.communicate(timeout=10)
+        (journal,) = tmpdir.glob("agent-session-journal.*")
+        lines = journal.read_text().splitlines()
+        release.touch()
+        out, err = p.communicate(timeout=30)
+    finally:
+        release.touch()
+        if p.poll() is None:
+            os.killpg(p.pid, signal.SIGKILL)
+    assert p.returncode == 0, err
+    assert any(line.startswith("sid ") for line in lines), lines
+    labels = [line for line in lines if line.startswith("label ")]
+    assert labels == ([] if prefix == "" else [f"label {prefix}a1"]), lines

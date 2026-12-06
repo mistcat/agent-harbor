@@ -27,12 +27,12 @@ die() { echo "agent-session: $*" >&2; exit 1; }
 
 usage() {
   cat <<'USAGE'
-agent-session new <name> [--branch <existing-branch>] [--prompt <text> | --prompt-file <path>]
+agent-session new <name> [--branch <b> | --brief] [--server] [--prompt <text> | --prompt-file <path>] [--model <m>] [--advisor <m>]
 agent-session done <name> [--force]
 agent-session ls
 agent-session peek <name> [lines]
 agent-session inbox [--wait [--timeout <seconds>] | --follow [--interval <seconds>] | --peek | --count]
-agent-session controller [extra prompt...]
+agent-session controller [--fresh] [--model <m>] [--advisor <m>] [prompt...]
 agent-session panel [name]
 USAGE
   exit 1
