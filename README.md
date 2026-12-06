@@ -263,7 +263,8 @@ first), with no branch. Its preamble tells the agent to write only the files its
 `<repo>/<BRIEF_DIR>/` (default `docs/briefs`), to revert any experiments so `git status --porcelain` is empty, and not to commit, push, open a PR or
 comment on GitHub. Put project rules for briefs in `.agent-session/brief-rules.md`. A brief's report leaves the main
 checkout's tree dirty until the controller commits or moves it. `done` on a brief skips the merge check and the
-branch step, but refuses a detached HEAD that has commits not on `origin/<base>` unless you pass `--force`.
+branch step, but refuses a detached HEAD that has commits that would be lost unless you pass `--force` (see What
+`done` does).
 
 `new --model M` and `--advisor M` start that agent's Claude on that model, with that advisor (`--settings
 {"advisorModel":"..."}`); each applies only when given. `--server` needs a `.agent-session/server` script (see
@@ -276,13 +277,16 @@ isn't on PATH it is skipped with a note, and a panel problem never fails the com
 opens one by hand beside the controller, or beside agent session `<name>`.
 `controller` records its Rex session's ID beside the inbox (`controller-rex-id`), so `controller` and `panel`
 still find the controller after something renames its session; they fall back to the `CONTROLLER_LABEL` label (default
-`<prefix>controller`).
+`<prefix>controller`), except with an empty `PREFIX`, where only the recorded ID counts.
 Agent sessions work the same way, since Rex renames sessions: `new` saves the agent's Rex session ID as
 `AGENT_SESSION_REX_ID` in the worktree's `.env` (creating it when there was none to copy), or, in a repo that
 doesn't git-ignore `.env`, in the worktree's own git dir (`agent-session-rex-id`), so the tree stays clean. `done`,
 `ls`, `peek` and `panel <name>` look the session up by that ID; a saved session that has closed counts as closed,
-whatever now holds its label. Only a worktree with no saved ID falls back to the `<prefix><name>` label. With an empty
-`PREFIX` that label is global in Rex, so `done` closes no session found by it: it names the session and leaves it open.
+whatever now holds its label. Only a worktree with no saved ID falls back to the `<prefix><name>` label, and only when
+`PREFIX` isn't empty. A bare label is global in Rex, so it may be another repo's session: with `PREFIX=` and no saved ID,
+`ls` shows the agent as closed, `peek` and `panel` find no session, and `done` closes nothing. When a session does hold the
+bare name, `done` warns `no saved Rex ID for <name>; not closing session '<name>' (close it by hand if it is this
+agent's)` and tears down the rest.
 
 Agents report back through a Claude Code Stop hook. `agent-stop-hook` does nothing unless `agent-session`
 started the Claude, so wire it once in your user-level Claude settings:
@@ -370,7 +374,7 @@ reports already accepted by a pipe's buffer when the reader quits are archived u
 the saved conversation instead of reporting "already open". The controller's Claude runs with
 `AGENT_SESSION_ROLE=controller`, and `agent-stop-hook` then writes the current conversation id (it follows a `/clear`)
 to `<state>/controller-claude-id` at the end of each turn. "Open" means a live Claude: the session exists and its Agent
-tab has a Claude block. The cases:
+tab has a block labelled `Claude`. A pane you split into the Agent tab yourself doesn't count. The cases:
 
 - Session open with a live Claude: switch to it. Extra words or flags you gave are ignored, with a warning.
 - Session open but its Claude has exited, and it still carries the controller's label: Claude resumes in it
@@ -381,6 +385,9 @@ tab has a Claude block. The cases:
 - No session at all: a fresh controller starts, with a new conversation. It does not resume the old conversation
   into a new session.
 - `--fresh` starts a new conversation when the controller's Claude isn't running. With a live Claude it only switches, and `--fresh` is listed as ignored. With no saved conversation id, a new one starts anyway.
+  Either way, a new conversation in a session that was already open prints
+  `Controller wasn't running; started a new conversation <id>.` A brand-new session prints
+  `Controller ready in Rex session <id> (tabs: Agent, Shell).`
 
 A session that can't be read dies rather than start a second Claude.
 
@@ -404,8 +411,8 @@ Config keys. A value with no default listed behaves as if the key were absent.
 
 | Key | Meaning | Default |
 | --- | --- | --- |
-| `PREFIX` | Prefix of every session label (`<prefix><name>`). Lowercase letters, digits, dashes, starting with a letter or digit, at most 21 characters. May be empty (`PREFIX=`) for bare labels. The state directory (`<state dir>` above) is the prefix without its trailing dash, or the repo directory's name when the prefix is empty | `<repo dir>-` |
-| `CONTROLLER_LABEL` | The controller session's label. Same rules as an agent name: lowercase letters, digits and dashes, starting with a letter or digit | `<prefix>controller` |
+| `PREFIX` | Prefix of every session label (`<prefix><name>`). Lowercase letters, digits, dashes, starting with a letter or digit, at most 21 characters. May be empty (`PREFIX=`) for bare labels, which then requires `CONTROLLER_LABEL` (`config: CONTROLLER_LABEL is required when PREFIX is empty`). Bare labels are global in Rex, so with `PREFIX=` sessions are found by their saved IDs only, never by label. The state directory (`<state dir>` above) is the prefix without its trailing dash, or the repo directory's name when the prefix is empty | `<repo dir>-` |
+| `CONTROLLER_LABEL` | The controller session's label. Same rules as an agent name: lowercase letters, digits and dashes, starting with a letter or digit. Required when `PREFIX` is empty | `<prefix>controller` |
 | `COPY_FILES` | Space-separated git-ignored files copied into each new worktree. Relative paths, no `..`. An entry that is a directory (or ends in `/`) is copied whole, modes kept | `.env` |
 | `INBOX` | Inbox directory. Relative means relative to the main checkout, no `..`; absolute is allowed. `AGENT_SESSION_INBOX` still wins | `${XDG_STATE_HOME:-~/.local/state}/agent-session/<state dir>/inbox`, e.g. `agent-session/repo/inbox` for `PREFIX=repo-` |
 | `PRACTICE_DOC` | The controller's practice doc, relative path | `ai-ops/local-config/agent-sessions.md` if present, else the shipped doc |
@@ -444,9 +451,12 @@ git config --local agent-session.runHooks true
 ```
 
 A clone can't opt itself in. Without it, a repo that has any hook or a wrapper makes `new` refuse before it
-creates anything (`this repo has .agent-session hooks; allow them with: ...`), and `done` refuse too, because skipping
-teardown would leak what setup made. `done --force` skips teardown with a warning. `controller` refuses to open a new
-session in that case, but still switches to an open one. A repo with no hooks and no wrapper is unaffected.
+creates anything, and `done` refuse too, because skipping teardown would leak what setup made. The message names the
+cause: `this repo has .agent-session hooks; allow them with: ...` when there are hooks, and `this repo's
+.agent-session/config sets LAUNCH_WRAPPER; allow it with: ...` when there is only a wrapper. `done --force` skips
+teardown with a warning. The controller never runs hooks, so `controller` needs the opt-in only when `LAUNCH_WRAPPER`
+is set: then it refuses to open a new session, but still switches to an open one. A repo with no hooks and no wrapper
+is unaffected.
 
 **What a hook gets.** Your environment, plus `AGENT_SESSION_NAME`, `AGENT_SESSION_ROOT` (the main checkout),
 `AGENT_SESSION_WORKTREE`, `AGENT_SESSION_BRANCH` (empty for a brief), `AGENT_SESSION_MODE` (`agent` or `brief`),
@@ -497,11 +507,20 @@ exactly `<worktrees>/<name>`, is a symlink, or isn't a linked worktree of this r
 ### What `done` does
 
 In order, each step surviving the failure of the one before: the checks (uncommitted changes, unmerged or unpushed
-commits, a detached HEAD whose commits aren't on `origin/<base>`; `--force` skips them); closes the Rex session; runs
+commits, a detached HEAD with commits that would be lost; `--force` skips them); closes the Rex session; runs
 teardown; sends TERM (never KILL) to every process whose working directory is inside the worktree, then names any
 survivor after about 2 seconds; `git worktree remove --force` (up to 3 tries, 1 second apart); `git worktree prune`; a
 guarded `rm -r -f` of a leftover folder git no longer lists; prune again; the branch step (deleted only if merged). If
 the folder is still on disk it prints `WARNING: <path> is still on disk; delete it by hand` and exits 1.
+
+A teardown that fails, or can't even be built (say the `LAUNCH_WRAPPER` program is gone from PATH), is only a warning:
+`warning: .agent-session/teardown failed: ...`. The removal goes on.
+
+A detached HEAD is checked against the merge target. With `MERGE_TARGET=local` that is the local `<base>`; commits
+already on `origin/<base>` (when it exists) count as kept too, since a brief starts there and the local base can lag it.
+With `MERGE_TARGET=origin` it is `origin/<base>`. When the ref to check against doesn't exist (a repo with no origin and
+no local `<base>`), `done` refuses: `<path> is detached and <ref> doesn't exist to check it against (use --force to
+abandon)`.
 
 ## License
 

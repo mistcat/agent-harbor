@@ -53,8 +53,9 @@
 # it as AGENT_SESSION_REX_ID in the worktree's .env (creating it if there was none to copy), or, in
 # a repo that doesn't ignore .env, in the worktree's own git dir (agent-session-rex-id), so the tree
 # stays clean. `done`, `ls`, `peek` and `panel` use the saved ID: a saved session that has closed is
-# closed, whatever now holds its label. Worktrees with no saved ID fall back to the label, except
-# that `done` with an empty PREFIX (bare labels, global in Rex) closes no session found that way.
+# closed, whatever now holds its label. Worktrees with no saved ID fall back to the label, and the
+# controller to CONTROLLER_LABEL, only under a PREFIX: with PREFIX= (bare labels, global in Rex, so
+# CONTROLLER_LABEL is required) nothing is ever found by label.
 #
 # `new` and `controller` also open `agent-panel` in a split beside the Agent tab's Claude
 # (35% wide, not focused, following the checkout it was started for). AGENT_SESSION_PANEL=0 or

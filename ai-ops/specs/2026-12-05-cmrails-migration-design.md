@@ -95,8 +95,8 @@ uneventful: cmrails keeps its names, its habits and everything its agents rely o
 
 | Key | Meaning | Default (unchanged behaviour) | cmrails value |
 |---|---|---|---|
-| `PREFIX` | may now be **empty** (`PREFIX=`): bare labels | `<repo basename>-` | (empty) |
-| `CONTROLLER_LABEL` | the controller session's label | `<prefix>controller` | `captains-chair` |
+| `PREFIX` | may now be **empty** (`PREFIX=`): bare labels. Then `CONTROLLER_LABEL` is required | `<repo basename>-` | (empty) |
+| `CONTROLLER_LABEL` | the controller session's label; required when `PREFIX` is empty | `<prefix>controller` | `captains-chair` |
 | `INBOX` | inbox dir; relative = to the main checkout. `AGENT_SESSION_INBOX` still wins | `<state>/inbox` | `tmp/agent-inbox` |
 | `LAUNCH_WRAPPER` | words put before every pane command (Claude, Tests, Shell, Server). First word resolved to an absolute path at launch, die if not found. **Needs the opt-in** | none | `mise exec --` |
 | `MERGE_TARGET` | `local` or `origin`: what `done` checks merges against (§5) | `local` | `origin` |
@@ -114,20 +114,27 @@ uneventful: cmrails keeps its names, its habits and everything its agents rely o
   `~/.local/state/agent-session/campaignmonitor-rails/` (controller id, conversation id, `blocked/`).
 - **Bare labels are global in Rex.** `new` already refuses a name whose label exists (`wt:107-109`).
   Lookup is by saved ID first, and `new` always saves one, so the label fallback in `agent_sid`
-  (`rexids.lua:138-143`) only applies to worktrees with no saved ID. Ruled at the final review
-  (Ruling 19): `done` closes a session it found only by label when `PREFIX` isn't empty, since those
-  labels are this repo's. With an empty `PREFIX` it never does. It warns
+  only applies to worktrees with no saved ID. Ruled at the PR #17 review (Ruling A, replacing the
+  `done`-only Ruling 19): with an empty `PREFIX` there is **no label fallback anywhere**.
+  `agent_sid` returns nothing for a worktree with no saved ID, so `ls` shows it closed, `peek`,
+  `panel` and `__ships` find no session, and `done` closes none. `controller_sid` uses the
+  recorded ID only. When a session does hold the bare name, `done` warns
   `no saved Rex ID for <name>; not closing session '<label>' (close it by hand if it is this agent's)`
-  and carries on with the teardown. Tested: another session holding the bare label stays open.
+  and carries on with the teardown. A bare `controller` label would be just as global, so
+  `config.load` dies with `config: CONTROLLER_LABEL is required when PREFIX is empty`. Tested: a
+  foreign session holding a bare agent label or the controller label is never found or touched.
 
 ### 2. The opt-in (Nate's decision 4)
 
 - `git -C <root> config --local --get agent-session.runHooks` must be `true` before the shared tool
   runs `.agent-session/setup`, `teardown`, `server`, or applies `LAUNCH_WRAPPER`.
 - Without it, if the repo has any of those, `new` refuses before making anything:
-  `agent-session: this repo has .agent-session hooks; allow them with: git config --local agent-session.runHooks true`.
+  `agent-session: this repo has .agent-session hooks; allow them with: git config --local agent-session.runHooks true`,
+  or, when only `LAUNCH_WRAPPER` is set,
+  `agent-session: this repo's .agent-session/config sets LAUNCH_WRAPPER; allow it with: git config --local agent-session.runHooks true`.
   `done` refuses the same way, because skipping teardown would leak (a DB, a port); `done --force`
-  skips the teardown with a warning that says what was skipped.
+  skips the teardown with a warning that says what was skipped. `controller` never runs hooks, so it
+  needs the opt-in only when `LAUNCH_WRAPPER` is set.
 - A repo with no hooks and no wrapper is unaffected (crm, agent-harbor).
 
 ### 3. Setup and teardown scripts
@@ -174,7 +181,9 @@ file. It runs:
 - in the Lua rollback (`worktree.lua:19-34`), before the worktree is removed, only if setup started;
 - **in the launcher's journal replay** (`bin/agent-session:162-211`) for a signalled `new`: the Lua
   journals that setup started, and the replay runs teardown (with wrapper, env and values) before
-  `worktree remove`. A signalled `new` must not leak a test DB.
+  `worktree remove`. A signalled `new` must not leak a test DB. The replay builds teardown in the
+  same order as `hooks.command`: wrapper, `/usr/bin/env`, the saved values, the hook env, the hook.
+  The journal holds the parts before and after the values slot (`teardown_pre`, `teardown_post`).
 
 ### 4. Generic features in the shared Lua
 
@@ -193,7 +202,11 @@ file. It runs:
 
      Then come `brief-rules.md` (if present), and then `Task:`.
    - `new`'s branch line reads `none (detached at origin/<base>, read-only brief)`.
-   - `done` on a brief skips the merge check and the branch step.
+   - `done` on a brief skips the merge check and the branch step. It still refuses a detached HEAD
+     whose commits would be lost: checked against the local `<base>` with `MERGE_TARGET=local`
+     (commits on `origin/<base>`, when it exists, count as kept, since a brief starts there and the
+     local base can lag it), or `origin/<base>` with `MERGE_TARGET=origin`. A missing ref refuses
+     with `<wt> is detached and <ref> doesn't exist to check it against (use --force to abandon)`.
 2. **`--model <m>` / `--advisor <m>`** on `new` (passed to Claude as `--model m` and
    `--settings {"advisorModel":"a"}`, each only when given) and on `controller` (overriding env and
    config). Checked with `check_model`. `controller` now rejects any other `-…` option with usage
@@ -206,13 +219,17 @@ file. It runs:
      writes the hook input's `session_id` (validated `^[a-zA-Z0-9][a-zA-Z0-9-]*$`) atomically to that
      file. It skips this when it has two or more `claude` ancestors (a `claude -p` child). An agent
      identity always wins.
-   - **Open means a live Claude.** The session is found (recorded ID, else `CONTROLLER_LABEL`) **and**
-     its Agent window has a Claude block (`rexids.claude_block_in`). A session that exists but has no
+   - **Open means a live Claude.** The session is found (recorded ID, else `CONTROLLER_LABEL` when
+     `PREFIX` isn't empty) **and** its Agent window has a block labelled `Claude`
+     (`rexids.claude_block_in` in strict mode: a pane the user split in doesn't count; `peek`,
+     `panel` and `__ships` keep the legacy first-block fallback). A session that exists but has no
      Claude block counts as not running.
    - **Resume.** In that case Claude is resumed in it: beside the panel in the Agent window, or in a
      new Agent window if that window is gone. It runs `claude --resume <id> [extra words]` and prints
      `Controller wasn't running; resumed conversation <id>.` With no recorded id, or with `--fresh`, a
-     new conversation starts instead.
+     new conversation starts instead, and it prints
+     `Controller wasn't running; started a new conversation <id>.` A brand-new session keeps
+     `Controller ready in Rex session <id> (tabs: Agent, Shell).`
    - **Refusals.** A failed session read dies rather than start a second Claude. A session with no
      Claude block is never treated as the controller unless it is the recorded ID or carries
      `CONTROLLER_LABEL`.

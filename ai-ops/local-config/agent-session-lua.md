@@ -55,21 +55,30 @@ before, except for these (a repo with no hooks, no wrapper and no new keys still
    whose cwd is in the worktree, with survivors named after about 2 s (`== Stopped process ...`, `still running in ...`);
    `worktree remove --force` up to 3 tries, then always `prune`, a guarded `rm -r -f` of a leftover folder, and prune
    again; the branch step always runs; and `WARNING: <path> is still on disk; delete it by hand` with exit 1 when the
-   folder survives. `done` also refuses a **detached HEAD that has commits not on `origin/<base>`** unless `--force`.
+   folder survives. `done` also refuses a **detached HEAD whose commits would be lost** unless `--force`: checked
+   against the local `<base>` with `MERGE_TARGET=local` (commits on `origin/<base>`, when it exists, also count as
+   kept), or `origin/<base>` with `MERGE_TARGET=origin`. A missing ref is a clean refusal (`<wt> is detached and <ref>
+   doesn't exist to check it against (use --force to abandon)`). A teardown that fails or can't be built only warns
+   (`warning: .agent-session/teardown failed: <err>`), in `done` and in the rollback.
 3. **`ls`, `__ships` and `done` skip or refuse worktrees without the marker.** The marker is a file in the worktree's
    own git dir: the inbox path (`agent-session-inbox`, which `new` writes right after `git worktree add`) or a saved
    Rex ID (`agent-session-rex-id`). A `.env` ID doesn't count, since a `.env` can be copied from an agent's worktree.
    Hand-made worktrees (a `release-*` one) have neither, so `ls` and `__ships` don't list them and `done` says
    `<name> wasn't made by agent-session; not touching it (remove it with: git worktree remove <path>)`. A worktree
    `new` made whose Rex ID was lost, or whose `new` died during setup, still counts through the inbox path. With an
-   empty `PREFIX`, `done` on such a worktree closes no session found by its bare label; it warns and tears down the
-   rest. The Python panel still lists every worktree; that is left as is. Hand-made worktrees such as
+   empty `PREFIX` there is no label fallback anywhere (bare labels are global): a worktree with no saved ID is closed
+   to `ls`, `peek`, `panel` and `__ships`, and the controller is found by its recorded ID only. `done` closes no
+   session then; if one holds the bare name it warns `no saved Rex ID for <name>; not closing session '<name>' (close
+   it by hand if it is this agent's)` and tears down the rest. The Python panel still lists every worktree; that is left as is. Hand-made worktrees such as
    agent-harbor's own `cmrails-migration` drop out of `ls` and are cleaned up by hand.
 4. **`controller` resumes instead of saying "already open" when its Claude has exited.** Open now means a live Claude
-   (the Agent tab has a Claude block). It resumes only into a session still labelled as the controller; a renamed session
+   (the Agent tab has a block labelled `Claude`; a pane the user split in doesn't count, though `peek`, `panel` and
+   `__ships` keep the legacy first-block fallback). It resumes only into a session still labelled as the controller; a renamed session
    with a live Claude is switched to; a renamed session whose Claude exited is left alone and a new controller session
    opens. If the session is gone entirely, the controller starts fresh (a new conversation, not the old one): that is
-   an open question for Nate. `--fresh` starts a new conversation when the Claude isn't running (a live one is only switched to). A failed session read dies rather than start a second
+   an open question for Nate. `--fresh` starts a new conversation when the Claude isn't running (a live one is only switched to). A new
+   conversation in an already-open session prints `Controller wasn't running; started a new conversation <id>.`; a new
+   session prints `Controller ready in Rex session <id> (tabs: Agent, Shell).` A failed session read dies rather than start a second
    Claude.
 
 Also changed, and visible with the new keys or flags:
@@ -82,7 +91,9 @@ Also changed, and visible with the new keys or flags:
   `--advisor` without a value print usage.
 - A hook that isn't an executable regular file is ignored (`new` warns; `done` and `controller` skip it silently). Hooks and `LAUNCH_WRAPPER` need
   `git config --local agent-session.runHooks true`; without it `new` and `done` refuse (`done --force` skips teardown
-  with a warning), and `controller` refuses to open a new session. A repo with neither is unaffected.
+  with a warning), and `controller`, which runs no hooks, refuses to open a new session only when `LAUNCH_WRAPPER` is
+  set. The message names the cause: `this repo has .agent-session hooks; allow them with: ...`, or with only a wrapper
+  `this repo's .agent-session/config sets LAUNCH_WRAPPER; allow it with: ...`. A repo with neither is unaffected.
 - **Hooks contract.** Setup runs in its own process group with no terminal input, so a hook must not prompt or read the
   terminal (`sudo`, password prompts, `mise trust`): one that does stalls `new`. Teardown must be idempotent and cope
   with missing values, because it can run twice when a signal lands mid-rollback. "Values before resources": setup
@@ -90,10 +101,13 @@ Also changed, and visible with the new keys or flags:
   the thing the value names. `new` records `mode=` and `server=` in `<git-dir>/agent-session-launch`, and `done`'s
   teardown gets the same `AGENT_SESSION_MODE` and `AGENT_SESSION_SERVER` that setup got.
 - **Ctrl-C during setup:** the launcher stops setup's process group (TERM, CONT, then KILL after about 2 s), then runs
-  teardown, then removes the worktree and any branch `new` made.
+  teardown, then removes the worktree and any branch `new` made. The journal holds the teardown command in two parts
+  (`teardown_pre`: wrapper and `/usr/bin/env`; `teardown_post`: hook env and hook) and the replay puts the saved
+  values between them, the same order as `hooks.command`, so a saved value beats one the wrapper exports.
 - `MERGE_TARGET=origin` checks merges against GitHub (`origin/<base>`) and runs `git fetch origin <base>` first, even
   under `--force`. A failed fetch prints `(couldn't fetch origin/<base>; using the last-known one)` and carries on.
-- `PREFIX=` (empty) is allowed. The state directory is then named after the repo directory instead of the prefix.
+- `PREFIX=` (empty) is allowed, but then `CONTROLLER_LABEL` is required (`config: CONTROLLER_LABEL is required when
+  PREFIX is empty`). The state directory is then named after the repo directory instead of the prefix.
 - `COPY_FILES` entries that are directories are copied whole with `cp -R <src>/. <dst>/`.
 
 **Task 1 outcome (rex.exec.start under rex do).** `rex.exec.start` streams output while it waits (output arrived ~2 s
