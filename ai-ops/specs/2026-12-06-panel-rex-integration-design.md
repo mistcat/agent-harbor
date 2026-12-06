@@ -53,7 +53,7 @@ Built in this work (data is free or comes with the goals above):
 | 6 | "session closed" / "Claude exited (code)" | Goal 5 |
 | 12 | Header mark when Rex status is stale or missing | Goal 3 |
 | 3 | Git progress per ship: commits ahead of base, dirty files, last-commit age | Read-only git, 5 s cadence |
-| 7 | Unread inbox reports per ship | Directory listing of the inbox `__ships` returns |
+| 7 | Last check-in per ship: the age of its newest inbox report, read ones included ("checked in 12m ago") | Directory listing of the inbox `__ships` returns, and its `read/` folder |
 | 9 | Setup values marked for `ls` (`LS_VALUES`, e.g. the port) | The values file, as `ls` reads it |
 | 8 | Tests tab running or last exit; Server tab port | Goal 6 |
 | 5 | Current tool of each agent and subagent (name and a short target) | Transcript `tool_use` blocks |
@@ -88,6 +88,10 @@ in the tree.
    exited process can't drive state once c2 lands.
 8. **Tests:** private Rex servers and fake Claude only, as now. The stream gets a test that a status change
    on a private server reaches the panel model without a poll.
+9. **Deep cannon for a ship that joins blocked (Nate, 2026-12-06):** a ship that becomes blocked after the
+   panel started rings the deep cannon, also when the panel first sees it already blocked (a new agent
+   stuck at the trust prompt before it has a transcript). Only episodes in progress when the panel itself
+   starts stay silent. This replaces "a ship seen for the first time never sounds" for blocked ships.
 
 ## Risks (review e) and where each goes
 

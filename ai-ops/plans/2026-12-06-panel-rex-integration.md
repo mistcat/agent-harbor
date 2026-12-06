@@ -74,9 +74,12 @@ worktree), sections c, d and e. "c1" to "c8" and "d1" to "d12" below are that re
    by Task 15: `test_stream_child_exits_when_its_reader_goes`,
    `test_silent_stream_goes_stale_and_polling_takes_over`.
 3. **A ship first seen already blocked**, such as a new agent at Claude's trust prompt before any
-   transcript exists. It must get a row, the flag and the question text. Owned by Task 4:
-   `test_ship_without_transcript_first_seen_blocked_has_row_and_flag`. Whether it also rings is an
-   open question (the README says a first-seen ship never sounds).
+   transcript exists. It must get a row, the flag and the question text, and it must ring the deep
+   cannon once when it joined after the panel started. A ship already blocked when the panel
+   starts stays silent. Owned by Task 4:
+   `test_ship_without_transcript_first_seen_blocked_has_row_and_flag`,
+   `test_a_ship_that_joins_already_blocked_rings_once`,
+   `test_a_ship_blocked_when_the_panel_starts_stays_silent`.
 4. **A stale transcript pin.** After `/clear`, or when a second Claude runs in the worktree's Tests
    tab, the panel must not follow the wrong conversation for long. Owned by Task 10:
    `test_pin_yields_to_a_newer_transcript_after_the_quiet_time`,
@@ -160,7 +163,7 @@ worktree), sections c, d and e. "c1" to "c8" and "d1" to "d12" below are that re
    git dir (`bin/agent-stop-hook:38-48`). Task 10 adds a new file for both roles.
 4. Decision 6 says the palette action shares the saved-ID lookup. The action scans every session
    and knows no worktree path (`harbor-actions.lua:74-99`), so it has no saved ID to pass. Task 9
-   shares the function and gives the palette the label rule. See OPEN QUESTIONS.
+   shares the function and gives the palette the label rule (decided by Nate, below).
 5. Decision 7 says a record counts when its `owner` is Claude's. `owner` is a process `{pid, name}`
    and may be left out (api-list.json). **ASSUMPTION:** the fakes' owner name is the Python
    interpreter, so a name test can't be written against them. Task 7 uses `effective_app`, pending
@@ -196,21 +199,19 @@ Resolved by a gate task before anything depends on them:
   `effective_app`? Does a Stop hook see `REX_BLOCK`, `session_id` and `transcript_path`? Is there a
   transcript file at the trust prompt?
 
-For Nate (each has a default the plan uses until he says otherwise):
+**Decided by Nate, 2026-12-06** (these were open questions; the tasks below carry the answers):
 
-- **OPEN QUESTION:** Should the palette action find Claude by saved block ID too? It would need a
-  map from session to worktree that it doesn't have. Default: label rule only, through the shared
-  function.
-- **OPEN QUESTION:** Should a ship first seen already blocked ring the deep cannon? `README.md:119`
-  says a first-seen ship never sounds, and `tests/test_fleet_sounds.py:97-99` pins it. Default:
-  unchanged, it shows the flag and stays silent.
-- **OPEN QUESTION:** Is an unread count worth its slot (d7)? The controller's `inbox --follow`
-  moves each report to `read/` as it prints it (`bin/agent-session-inbox:9`), so in the usual setup
-  the count sits at 0. Default: build it as the spec says; it shows reports nobody has read.
-- **OPEN QUESTION:** The fleet queue has a spec but no plan on `agent/queue` yet. The Phase 1
-  contract below is built from that spec's rule "an agent counts toward idle only if its session is
-  open and the panel shows it idle; no status means unknown"
-  (`agent/queue:ai-ops/specs/2026-12-04-fleet-queue-design.md:118-121`). Confirm it is enough.
+- **Palette action:** it finds Claude by the label rule, through the shared function. It gets no
+  saved block ID (Task 9).
+- **Deep cannon:** a ship that becomes blocked after the panel started rings the deep cannon, also
+  when the panel first sees it already blocked. Only episodes in progress when the panel itself
+  starts stay silent (Task 4; spec decision 9).
+- **d7 is "last check-in", not an unread count.** The controller's `inbox --follow` moves each
+  report to `read/` as it prints it (`bin/agent-session-inbox:9`), so a count would sit at 0. The
+  second line shows the age of the agent's newest report, `read/` included (Task 12).
+- **The queue's "idle and available" rule** is exactly the one in the Phase 1 Interfaces block, with
+  no debounce. It follows the queue spec's rule
+  (`agent/queue:ai-ops/specs/2026-12-04-fleet-queue-design.md:118-121`).
 
 ---
 
@@ -338,8 +339,10 @@ Controller and Nate only. Use a scratch repo, never a client repo.
 
 **Files:**
 - Modify: `agent_panel/rexstatus.py:64-71,113-128`, `agent_panel/model.py:5-28`,
-  `agent_panel/fleet.py:89-95,156-215`, `agent_panel/app.py:134`
-- Test: `tests/test_rexstatus.py`, `tests/test_fleet.py`, `tests/test_harbor.py`
+  `agent_panel/fleet.py:89-95,156-215`, `agent_panel/app.py:134`, `agent_panel/sound.py:111-162`,
+  `README.md:119`
+- Test: `tests/test_rexstatus.py`, `tests/test_fleet.py`, `tests/test_harbor.py`,
+  `tests/test_fleet_sounds.py`
 
 **Interfaces:**
 - Produces `RexStatus.read(root: Path, every: float = REFRESH_S) -> dict | None`: the whole parsed
@@ -354,8 +357,20 @@ Controller and Nate only. Use a scratch repo, never a client repo.
   `ship=key`, `worktree=path.name`. Its `status` comes from Rex, its only source: `blocked` gives
   `"blocked"`, `working` gives `"running"`, anything else `"idle"`. `state_from` is `"rex"` with a
   record, else `"none"`.
+- `FleetCalls` baseline rule (spec decision 9). Today any ship seen for the first time is a
+  baseline (`sound.py:116-118,145-150`). New rule: only the first snapshot after the panel starts
+  (or after `FleetCalls` resets, `sound.py:137-139`) is a baseline. A ship whose key first appears
+  in a later snapshot and is blocked joins `_unrung`, so `"blocked"` is asked for until
+  `blocked_rang()`. Check-ins don't change: a ship first seen with its turn ended stays quiet.
 
 **Test inventory:**
+- `test_a_ship_first_seen_blocked_or_ended_stays_quiet` and
+  `test_a_status_seen_first_is_still_the_baseline` (`tests/test_fleet_sounds.py:91-99`): keep. Both
+  feed the ship in the first snapshot, which is the "blocked when the panel starts" case.
+- `README.md:119`, "A ship seen for the first time never sounds.": change to say that a ship
+  already blocked when the panel starts is silent, and one that joins later already blocked
+  rings once.
+- `sound.py:116-118` (the class docstring's baseline sentence): change to match.
 - `test_worktree_without_a_session_adds_no_ship`, `test_no_flagship_session_is_waiting_even_with_ships`
   (`tests/test_fleet.py:111-122`): keep. No Rex, no placeholder.
 - `test_runs_ships_json_without_autostart_bounded_and_quiet`, `test_only_blocked_comes_from_rex`
@@ -372,7 +387,15 @@ Controller and Nate only. Use a scratch repo, never a client repo.
     `status="idle"`.
   - `test_ship_without_transcript_first_seen_blocked_has_row_and_flag`: beta blocked with a
     question. `(status, blocked_kind, blocked_msg)` are set, `render_tree` shows `BLOCKED_FLAG` on
-    beta's row, and `FleetCalls().update(snap)` is `set()` (the pinned first-sight rule).
+    beta's row, and `FleetCalls().update(snap)` is `set()`: here it is the first snapshot.
+  - In `tests/test_fleet_sounds.py` (`fleet_snap` and `calls`, `:19-38`):
+    - `test_a_ship_that_joins_already_blocked_rings_once`: through `calls` (it rings as asked),
+      `fleet_snap()`, then `fleet_snap(a=("blocked", False, "t1"))` twice:
+      `[set(), {"blocked"}, set()]`.
+    - `test_a_ship_blocked_when_the_panel_starts_stays_silent`: `fleet_snap(a=("blocked", False,
+      "t1"))` twice: `[set(), set()]`.
+    - `test_a_ship_that_joins_with_its_turn_ended_does_not_check_in`: `fleet_snap()`, then
+      `fleet_snap(a=("idle", True))`: `[set(), set()]`.
   - `test_closed_ship_without_transcript_gets_a_row`: `open: false`, no transcript:
     `rex_open is False`.
   - `test_hand_made_worktree_keeps_its_row`: a worktree `__ships` doesn't list, with a transcript:
@@ -386,7 +409,7 @@ Controller and Nate only. Use a scratch repo, never a client repo.
     message (`app.py:125`).
   - In `tests/test_harbor.py`, `test_a_ship_without_transcript_draws_a_boat`: `layout` and
     `render_harbor` accept the placeholder root without raising.
-- [ ] **Step 2:** Run `.venv/bin/pytest -q tests/test_rexstatus.py tests/test_fleet.py tests/test_harbor.py`.
+- [ ] **Step 2:** Run `.venv/bin/pytest -q tests/test_rexstatus.py tests/test_fleet.py tests/test_harbor.py tests/test_fleet_sounds.py`.
   Expected: FAIL (`RexStatus` has no `read`).
 - [ ] **Step 3: Implement.**
   - `rexstatus.py`: store the whole object; `read()`; `statuses()` derived.
@@ -397,6 +420,7 @@ Controller and Nate only. Use a scratch repo, never a client repo.
     and `"blocked"` as today. Placeholders are built as the Interfaces block says.
   - `app.py:134`: when `snap.session_id` is empty, the header leaves that segment out
     (`agent-panel · <dir>…`).
+  - `sound.py`: the baseline rule above. `README.md:119`: the new sentence; run `prose-preflight`.
 - [ ] **Step 4:** Run `.venv/bin/pytest -q`. Expected: PASS.
 - [ ] **Step 5: Commit** `"Panel: every ship Rex lists has a row, with or without a transcript"`.
 
@@ -635,7 +659,8 @@ names are frozen from here on.
   `agent_block` (the label was just set, so the rule is exact). A failed save only warns.
 - `harbor-actions.lua` loads the module with `dofile`, from its own directory:
   `<dir>/../../agent_panel/lua/agent_session/claudeblock.lua` (found as `tests/lua/helper.lua:7`
-  does), and passes `saved_id = nil`. It keeps no copy of the rule. When the file isn't there, it
+  does), and passes `saved_id = nil` (decided: the palette uses the label rule). It keeps no copy
+  of the rule. When the file isn't there, it
   fails at load with `harbor-actions.lua: can't find claudeblock.lua (keep this file inside the agent-harbor checkout)`.
 
 **Contract kept:** the legacy fallback and `strict` (`rexids.lua:166-171`); `peek` and `panel` never
@@ -780,7 +805,7 @@ reads `session_id` from `$input`.
 
 ## Phase 3: Local metadata (d3, d7, d5, d4)
 
-### Task 12: Git progress and unread reports per ship (d3, d7)
+### Task 12: Git progress and last check-in per ship (d3, d7)
 
 **Files:**
 - Create: `agent_panel/progress.py`
@@ -800,11 +825,15 @@ reads `session_id` from `$input`.
   `git -C <wt> --no-optional-locks status --porcelain`,
   `git -C <wt> rev-list --count <base>..HEAD`, `git -C <wt> log -1 --format=%ct`.
   A failed command leaves that field `None`.
-- Produces `progress.unread(inbox: Path, name: str) -> int`: the files directly in `inbox` whose
-  name matches `^<name>-\d+(\.\d+)?$` (the hook's names, `bin/agent-stop-hook:121,130`). `inbox`
-  comes from the `__ships` read. Not for the controller.
-- On `Agent`: `git: GitInfo | None = None`, `unread: int = 0`.
-- `detail_parts` gains, after the tabs: `f"{n} unread"` when above 0; then
+- Produces `progress.last_checkin(inbox: Path, name: str) -> float | None`: the largest `<epoch>`
+  among the files in `inbox` and in `inbox/read` whose name matches `^<name>-(\d+)(\.\d+)*$`,
+  or `None`. Those are the hook's names (`bin/agent-stop-hook:121,130`), the follower's blocked
+  reports (`bin/agent-session-inbox:105`) and the archive's `.<n>` suffix (`:69-70`). The time
+  comes from the name, not the file's mtime. `inbox` comes from the `__ships` read. Not for the
+  controller. It is listed in the same background pass as the git reads.
+- On `Agent`: `git: GitInfo | None = None`, `checkin_at: float | None = None`.
+- `detail_parts` gains, after the tabs: `f"checked in {fmt_age(now - checkin_at)} ago"` when set;
+  then
   `f"+{ahead} · {dirty} dirty · {fmt_age(now - commit_at)}"`, leaving out any `None` part and the
   dirty part when 0.
 
@@ -814,17 +843,20 @@ reads `session_id` from `$input`.
   - `test_one_pass_per_five_seconds_off_the_callers_thread` (the pattern of
     `test_background_refresh_never_blocks_the_caller`, `tests/test_rexstatus.py:79`).
   - `test_a_timeout_leaves_the_field_empty`.
-  - `test_unread_counts_only_that_agents_reports`: files `a-1700000000`, `a-1700000000.42`,
-    `a-1-1700000001`, `.a-1.hook.9.tmp`, `read/a-1`: `unread(inbox, "a") == 2`,
-    `unread(inbox, "a-1") == 1`.
-  - `test_git_and_unread_show_on_the_second_line`: `"   ↳ 2 unread · +3 · 2 dirty · 12m"`.
+  - `test_last_checkin_is_that_agents_newest_report_read_or_not`: files `a-1700000000`,
+    `read/a-1700000500`, `read/a-1700000100.42.1`, `a-1-1700000900`, `.a-1.hook.9.tmp`:
+    `last_checkin(inbox, "a") == 1700000500`, `last_checkin(inbox, "a-1") == 1700000900`,
+    `last_checkin(inbox, "b") is None`.
+  - `test_last_checkin_with_no_inbox_dir_is_none`.
+  - `test_git_and_checkin_show_on_the_second_line`:
+    `"   ↳ checked in 12m ago · +3 · 2 dirty · 12m"`.
   - `test_git_landed_still_agrees` (existing landing tests in `tests/test_fleet_sounds.py:204-229`
     pass unchanged).
 - [ ] **Step 2:** Run `.venv/bin/pytest -q tests/test_progress.py tests/test_tree.py`. Expected: FAIL.
 - [ ] **Step 3:** Implement. Add the three git commands and the
-  inbox listing to the README's read-only list.
+  inbox listing (the inbox and its `read/` folder, names only) to the README's read-only list.
 - [ ] **Step 4:** Run `.venv/bin/pytest -q`. Expected: PASS. `prose-preflight README.md`.
-- [ ] **Step 5: Commit** `"Panel: commits ahead, dirty files, last-commit age and unread reports per ship"`.
+- [ ] **Step 5: Commit** `"Panel: commits ahead, dirty files, last-commit age and last check-in per ship"`.
 
 ### Task 13: Current tool and context fill from the transcript (d5, d4)
 
