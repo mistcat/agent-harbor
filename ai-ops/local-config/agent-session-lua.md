@@ -67,7 +67,8 @@ before, except for these (a repo with no hooks, no wrapper and no new keys still
    `<name> wasn't made by agent-session; not touching it (remove it with: git worktree remove <path>)`. A worktree
    `new` made whose Rex ID was lost, or whose `new` died during setup, still counts through the inbox path. With an
    empty `PREFIX` there is no label fallback anywhere (bare labels are global): a worktree with no saved ID is closed
-   to `ls`, `peek`, `panel` and `__ships`, and the controller is found by its recorded ID only. `done` closes no
+   to `ls`, `peek`, `panel` and `__ships`, and the controller is found by its recorded ID only. `new` journals only
+   the session ID, never the bare label, so a signalled `new`'s replay can't `rex kill` another repo's session. `done` closes no
    session then; if one holds the bare name it warns `no saved Rex ID for <name>; not closing session '<name>' (close
    it by hand if it is this agent's)` and tears down the rest. The Python panel still lists every worktree; that is left as is. Hand-made worktrees such as
    agent-harbor's own `cmrails-migration` drop out of `ls` and are cleaned up by hand.
