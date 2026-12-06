@@ -106,7 +106,8 @@ the revision".
 - **Panel reader:** `rexstatus.py:30-48` (`run_bounded`: new session, stdout pipe, group kill on
   timeout), `:92-102` (`fetch`), `:104-128` (last-good and backoff rule), `:21-27` (constants). Each
   refresh starts its own daemon thread (`:122-123`). `_parse` keeps only each ship's `status`
-  (`:64-71`).
+  (`:64-71`). These are the lines at 482f2eb; panel-rex Phase 1 changes this file before the queue is
+  built (see "Built on panel-rex Phase 1").
 - **Panel wiring:** `fleet.py:186-215` (`poll`; Rex statuses read at `:209-210`, `controller` set at
   `:215`); `session.py:112-120` (`Snapshot`); `app.py:57-60` (compose: header, tree, harbor), `:117-138`
   (paint; header text at `:134`), `:140-150` (harbor rows are height minus 1 minus tree rows; hidden under
@@ -140,10 +141,10 @@ the revision".
    `queue.json`.
 5. **"Reads record the tip SHA" meets "all writes are explicit commands".** Resolved the same way: reads
    write only `queue-seen.json`. `queue.json` is written only by explicit commands.
-6. **The panel does not know which sessions are open.** Decision 2 counts an agent as idle "only if its
-   session is open", but `rexstatus._parse` keeps only the status (`rexstatus.py:64-71`). So
-   `queue --json` carries an `agents` list with `open`. `_parse` is left alone (the Rex integration
-   review's gap 1 wants to change it; this plan does not).
+6. **The panel does not know which sessions are open, at 482f2eb.** Decision 2 counts an agent as idle
+   "only if its session is open", but `rexstatus._parse` keeps only the status (`rexstatus.py:64-71`).
+   panel-rex Phase 1 closes this before the queue is built: every ship root carries `rex_open`. So
+   `queue --json` carries no agent list, and the queue plan changes nothing in `rexstatus.py`.
 7. **The README says the panel never touches the network** (`README.md:123`). A panel read can now start a
    detached `gh` refresh. The panel itself still makes no network call. Task 14 rewords the promise.
 8. **"Unknown providers are a config error (like other keys)":** unknown keys only warn
@@ -156,12 +157,39 @@ the revision".
     that directory goes on the test PATH (`test_outcomes.py:36-45`). Task 2 puts a refusing fake `gh` in
     the shared fakes first.
 
+## Built on panel-rex Phase 1 (the contract for every panel task here)
+
+The panel-rex plan's Phase 1 is built before this plan's Tasks 12 and 13. Its contract is the
+"Interfaces (what Phase 1 produces)" block, `../panel-rex/ai-ops/plans/2026-12-06-panel-rex-integration.md` `:596-610`.
+Nothing here is verified against code yet, because that code does not exist at 482f2eb. ASSUMPTION:
+Phase 1 lands with the names in that block. Task 12 starts by checking them.
+
+- **Idle and available** is the contract's expression, used as written (`:605-607`):
+  `not a.controller and a.rex_open is True and a.status == "idle" and a.state_from != "none"`.
+  `state_from == "none"` is this spec's "unknown". With no fresh Rex read, `rex_open` is `None`, so
+  nothing counts as idle and no nudge shows.
+- **The roster** is Phase 1's: one root `Agent` per ship, with or without a transcript (`:597-599`).
+  The queue links an item to a ship by `item["agent"] == a.worktree` on a non-controller root.
+- **The activity line** is Phase 1's `tree.detail_parts(a, now)` (`:414-419`). A queue row for a linked
+  item shows those parts. The queue builds no second renderer.
+- **The reader** is `RexStatus.read(root, every)` (`:345-347`, `:608`), the whole parsed object under the
+  last-good and `STALE_S` rules.
+- **The header** already carries Phase 1's Rex mark, `" · rex stale 40s"` or `" · no rex"`, after the
+  ships and done counts (`:432-434`). The queue's cues go after it.
+- **Line numbers** given for `agent_panel/*.py` in Tasks 12 and 13 are from 482f2eb. Find the same code
+  after Phase 1; do not trust the numbers.
+- **What the Lua side still keeps:** each item's own `open` flag, because the item's state word (`open`,
+  `closed`) and auto-link by name are decided in Lua, for the plain list as much as for the panel.
+
 ## Frozen surfaces this plan changes (flagged for Nate)
 
 - **Usage:** one line is added after `agent-session panel [name]`, in all five places above:
   `agent-session queue [add|order|link|after|done|rm|suggest|suggestions|apply|reject|setup|sync|help] ...`
 - **Panel header:** gains ` · coal: low` or ` · coal: empty`, and ` · <owner>/<n> stale <age>`, only on a
-  controller's panel and only when the condition holds. Otherwise the header is byte-for-byte as today.
+  controller's panel and only when the condition holds. They come after panel-rex Phase 1's Rex mark, in
+  the order Rex mark, coal, source, and drop from the right when the header is too narrow (Task 12,
+  `test_header_marks_keep_one_order_and_drop_from_the_right`). Otherwise the header is byte-for-byte
+  as Phase 1 leaves it.
 - **README "Read-only promise":** reworded (Task 14).
 - Nothing else. `done`, `ls`, `__ships`, `new` and `controller` print exactly what they print today.
 
@@ -190,13 +218,14 @@ the revision".
   `queue done` always counts.
 - **A merged PR counts only if its head SHA equals the recorded tip.** That is what stops an old PR for a
   reused branch name.
-- **`queue --json` never attaches to a session.** It reports `open` per agent. The panel takes
-  working, idle and blocked from its own rows (Decision 4: "ship statuses keep coming from `__ships`").
+- **`queue --json` never attaches to a session.** It reports `open` per item, and no agent list. The
+  panel takes working, idle, blocked and open from its own rows (Decision 4: "ship statuses keep coming
+  from `__ships`"; panel-rex Phase 1 puts them on each ship root).
   The plain list does read each linked open agent's Rex state, through the same code `__ships` uses.
 - **Stale source** means the cache is more than 120 s old: a refresh was due and did not land.
 - **Refresh throttle:** a refresh is started at most once per 60 s, whether or not the last one worked
   (`queue-refresh.json.attempted_at`), so a signed-out `gh` is not retried every 10 s.
-- **The panel's own fallback** (no queue result for 60 s) lists the other worktrees by name, marked
+- **The panel's own fallback** (no queue result for 60 s) lists Phase 1's ship roots by name, marked
   inferred, without "stacks on". Ancestry order is computed only in Lua.
 - **Stale refs reminder:** printed when `.git/FETCH_HEAD` exists and is over a day old and the repo uses
   `MERGE_TARGET=origin`, `DEPLOY_REF` or `DEPLOY_TAG_PATTERN`.
@@ -578,8 +607,8 @@ The gate for Tasks 9 to 11. Scratch scripts only; nothing under `agent_panel/` c
   - `queue.path(cfg, name) -> string` for `$STATE/<name>`.
   - `queue --json` version 1, an object with keys in this order: `version`, `now`, `exists`,
     `setup_done`, `config` (`nudge`, `low`, `deploy_mode`, `merge_check`, `merge_target`), `source`,
-    `items`, `suggestions`, `agents`, `providers`, `stale_refs`. In this task `source` is null,
-    `agents` and `providers` are `[]`, and each item has `id, key, title, order, agent, branch, after,
+    `items`, `suggestions`, `providers`, `stale_refs`. In this task `source` is null,
+    `providers` is `[]`, and each item has `id, key, title, order, agent, branch, after,
     state, open, merged, deployed, waiting, next, inferred, stacks_on, merged_at, hidden, meta`.
 - Test inventory: `test_usage_text_and_exit_code`, `test_usage_outside_a_repo`
   (`tests/test_outcomes.py:442-457`) and `tests/test_settings.py:231`: keep, they read the changed
@@ -648,7 +677,7 @@ The gate for Tasks 9 to 11. Scratch scripts only; nothing under `agent_panel/` c
       q(world, "add", "One")
       data = qjson(world)
       assert list(data) == ["version", "now", "exists", "setup_done", "config", "source", "items",
-                            "suggestions", "agents", "providers", "stale_refs"]
+                            "suggestions", "providers", "stale_refs"]
       assert data["config"] == {"nudge": True, "low": 1, "deploy_mode": "manual", "merge_check": "git",
                                 "merge_target": "local"}
   ```
@@ -702,11 +731,12 @@ The gate for Tasks 9 to 11. Scratch scripts only; nothing under `agent_panel/` c
   - `ships.root_status(sid, block)`: the existing local function (`ships.lua:22-32`), exported
     unchanged. `__ships` output must stay byte for byte (`tests/test_ships.py` is the check).
   - `queue.facts(cfg, items, opts) -> facts, agents`: `opts.rex_state` true reads each linked open
-    agent's Rex state (plain list only). `agents` is a list of `{ name, open, branch, sha }`.
+    agent's Rex state (plain list only). `agents` is a list of `{ name, open, branch, sha }`, used
+    inside Lua only (auto-link, inferred rows). It is not printed.
   - `queue.view(cfg, opts) -> model`: load, auto-link, facts, derive, inferred rows. Both the list and
     `--json` print from it. Task 9 adds the source to it.
   - `queue.seen(cfg)` and `queue.save_seen(cfg, seen)` (writes only when the table changed).
-  - `--json`: `agents` is now `[{name, open}]` for every agent worktree; inferred rows appear in `items`
+  - `--json`: inferred rows appear in `items`
     after the queued ones with `inferred = true`, `order = null`, `title` the branch name.
 
 - [ ] **Step 1: Write the failing tests** (they use `new(world, name)` and `git` from
@@ -760,7 +790,7 @@ The gate for Tasks 9 to 11. Scratch scripts only; nothing under `agent_panel/` c
   def test_controller_and_main_checkout_are_never_rows(world):
       controller(world); new(world, "a1")
       assert [i["id"] for i in qjson(world)["items"]] == ["a1"]
-      assert qjson(world)["agents"] == [{"name": "a1", "open": True}]
+      assert "agents" not in qjson(world)                # the panel has its own roster (panel-rex Phase 1)
 
   def test_json_read_never_rewrites_queue_json(world):
       new(world, "a1"); q(world, "add", "One", "--agent", "a1")
@@ -1098,11 +1128,11 @@ The gate for Tasks 9 to 11. Scratch scripts only; nothing under `agent_panel/` c
   def test_meta_tags_in_list_and_json(world):
       source(world, extra="QUEUE_META=project:Kind,Status pr\n")
       fakegh.install(world, pages=two_pages(CARDS_WITH_KIND), prs={"agent/def-127": [fakegh.pr(
-          414, "OPEN", None, reviewDecision="APPROVED", statusCheckRollup=PASSING)]})
+          42, "OPEN", None, reviewDecision="APPROVED", statusCheckRollup=PASSING)]})
       new(world, "def-127"); q(world, "sync")
       item = qjson(world)["items"][0]
       assert item["meta"] == {"project": {"Kind": "Defect", "Status": None},
-                              "pr": {"number": 414, "state": "open", "review": "approved", "checks": "passing"}}
+                              "pr": {"number": 42, "state": "open", "review": "approved", "checks": "passing"}}
       assert q(world).stdout.splitlines()[1].startswith(
           "1  def-127  DEF-127 : Loop [Defect] PR #42 checks passing, approved  def-127  ")   # the state word is Rex's
       assert item["state"] == "open"
@@ -1239,36 +1269,58 @@ The gate for Tasks 9 to 11. Scratch scripts only; nothing under `agent_panel/` c
   Expected: PASS.
 - [ ] **Step 5: Commit** with message `Fleet queue: queue setup (flags and questions) and the first-use notice`.
 
-### Task 12: The panel's Queue block, nudges and header cue
+### Task 12: The panel's Queue block, nudges and header cues
+
+Built after panel-rex Phase 1. Read "Built on panel-rex Phase 1" above first.
 
 **Files:**
 - Create: `agent_panel/queuestatus.py`, `agent_panel/queueview.py`
-- Modify: `agent_panel/session.py:112-120` (`Snapshot`), `agent_panel/fleet.py:112-132`, `:186-215`,
-  `agent_panel/app.py:26-30`, `:57-60`, `:117-150`, `agent_panel/cli.py:42-43`
+- Modify: `agent_panel/session.py` (`Snapshot`), `agent_panel/fleet.py` (`__init__`, `poll`),
+  `agent_panel/app.py` (CSS, compose, paint, the header line), `agent_panel/cli.py` (the `Fleet` call)
 - Test: `tests/test_queuestatus.py`, `tests/test_queueview.py`, `tests/test_app.py`
 
 **Interfaces:**
-- Consumes: `queue --json` version 1 (Tasks 5, 6, 8, 9, 10); `RexStatus`, `run_bounded`
-  (`rexstatus.py:30-48`, `:74-128`).
+- Consumes, from this plan: `queue --json` version 1 (Tasks 5, 6, 8, 9, 10).
+- Consumes, from panel-rex Phase 1 (`../panel-rex/ai-ops/plans/2026-12-06-panel-rex-integration.md`):
+  - `Agent.rex_open`, `rex_state`, `rex_msg`, `rex_since`, `state_from`, `controller`, `worktree`
+    (`:348-350`, `:600-604`);
+  - the "idle and available" expression (`:605-607`);
+  - `tree.detail_parts(a: Agent, now: float) -> list[str]` (`:414-419`);
+  - `RexStatus.read(root, every) -> dict | None` (`:345-347`);
+  - `Snapshot.rex_age`, `Snapshot.rex_expected` and the header's Rex mark (`:426-434`);
+  - `Fleet(…, in_rex=…)` (`:428-431`).
 - Produces:
   - `queuestatus.QUEUE_TIMEOUT_S = 5.0`, `QUEUE_REFRESH_S = 10.0`;
-    `class QueueStatus(RexStatus)` overriding `fetch(root) -> dict | None` and adding
-    `queue(root) -> dict | None` (`self.statuses(root, QUEUE_REFRESH_S)`: the same last-good, backoff
-    and 60 s rule).
-  - `Snapshot.queue: dict | None = None` and `Snapshot.worktrees: tuple[str, ...] = ()`, set by `Fleet`
-    on a controller only. `Fleet(..., queue: QueueStatus | None = None)`.
-  - `queueview.idle_agents(agents: list[Agent], q: dict) -> int`
+    `class QueueStatus(RexStatus)` overriding `fetch(root) -> dict | None` (runs `queue --json`, returns
+    the parsed model or `None`) and adding `queue(root) -> dict | None`, which is
+    `self.read(root, QUEUE_REFRESH_S)`: Phase 1's last-good, backoff and 60 s rule, unchanged.
+  - `Snapshot.queue: dict | None = None`, set by `Fleet` on a controller only.
+    `Fleet(..., queue: QueueStatus | None = None)`.
+  - `queueview.available(agents: list[Agent]) -> int`: how many roots satisfy Phase 1's expression.
+  - `queueview.ship_for(item: dict, agents: list[Agent]) -> Agent | None`: the non-controller root whose
+    `worktree == item["agent"]`.
   - `queueview.unstarted(q: dict) -> int`: visible, not inferred items in state `queued`, `next` or
     `waiting`.
   - `queueview.nudge(q: dict, idle: int) -> list[str]` (at most 3 lines; `[]` when quiet)
-  - `queueview.header_cue(q: dict | None, idle: int) -> str` (`""` when quiet)
-  - `queueview.fallback(worktrees: tuple[str, ...]) -> dict` (a version 1 model with inferred rows only)
-  - `queueview.render_queue(q: dict, idle: int, width: int, max_rows: int = 8) -> Text`
+  - `queueview.coal_cue(q: dict | None, idle: int) -> str` and `queueview.source_cue(q: dict | None) -> str`
+    (each `""` when quiet)
+  - `app.fit_header(base: str, marks: list[str], width: int) -> str`
+  - `queueview.fallback(agents: list[Agent]) -> dict` (a version 1 model with one inferred row per
+    non-controller ship root)
+  - `queueview.render_queue(q: dict, agents: list[Agent], width: int, now: float, max_rows: int = 8) -> Text`
   - `MAX_SUGGESTIONS = 3`.
+
+- [ ] **Step 0: Check the contract against the built code.** Open `agent_panel/model.py`,
+  `agent_panel/tree.py`, `agent_panel/rexstatus.py` and `agent_panel/app.py` as Phase 1 left them. Confirm
+  each consumed name above exists with that signature, and confirm `RexStatus.read` returns what `fetch`
+  returned (so a subclass that overrides `fetch` gets its own object back). If `read` checks for a
+  `"ships"` key, override that check too. Write the real `file:line` of each into this task before
+  going on. If Phase 1's Task 7 was not built, `state_from` is `"rex"` only for blocked ships and
+  placeholders (`:610`); the expression still works as written.
 
 - [ ] **Step 1: Write the failing tests.**
 
-  `tests/test_queuestatus.py` (the `FakeRunner` of `tests/test_rexstatus.py:29-38`):
+  `tests/test_queuestatus.py` (the `FakeRunner` of `tests/test_rexstatus.py`):
 
   ```python
   def test_runs_queue_json_without_autostart_bounded_and_quiet(tmp_path):
@@ -1287,21 +1339,36 @@ The gate for Tasks 9 to 11. Scratch scripts only; nothing under `agent_panel/` c
       for out in ("not json", '{"version": 2, "items": []}', '{"version": 1}', "[]"):
           assert QueueStatus(runner=FakeRunner(out), exe=EXE, background=False).queue(tmp_path) is None
 
+  def test_the_ships_reader_is_untouched(tmp_path):
+      # one FakeRunner answering by argv: RexStatus.read still returns the __ships object and
+      # QueueStatus.queue the queue model; neither sees the other's result.
+
   def test_only_a_controller_reads_the_queue(tmp_path):
       # a Fleet whose flagship is the main checkout calls QueueStatus once and sets snap.queue;
       # one whose flagship is a worktree never calls it and leaves snap.queue None (tests/test_fleet.py helpers).
   ```
 
-  `tests/test_queueview.py` (`model(**over)` builds a version 1 model with defaults `exists=True`,
-  `nudge=True`, `low=1`, no source, and `over` applied; `item(id, **over)` a visible `queued` item;
-  `ship(name, status)` an `Agent` ship root with `worktree=name`; `flagship(status)` the controller's
-  root row):
+  `tests/test_queueview.py`. Helpers: `model(**over)` builds a version 1 model with defaults
+  `exists=True`, `nudge=True`, `low=1`, no source, and `over` applied; `item(id, **over)` a visible
+  `queued` item; `ship(name, status, **over)` an `Agent` ship root with `worktree=name`,
+  `rex_open=True`, `state_from="transcript"` and `over` applied; `flagship(status)` the controller's
+  root (`controller=True`, `rex_open=True`); `NOW = 1_800_000_000.0`.
 
   ```python
-  def test_idle_counts_open_idle_agents_only():
-      q = model(agents=[{"name": "a1", "open": True}, {"name": "a2", "open": False}, {"name": "a3", "open": True}])
-      agents = [flagship("idle"), ship("a1", "idle"), ship("a2", "idle"), ship("a3", "running"), ship("a4", "idle")]
-      assert idle_agents(agents, q) == 1          # a2 is closed, a3 is busy, a4 is unknown to the queue, the controller never counts
+  def test_available_is_phase_1s_rule():
+      agents = [flagship("idle"),                                  # the controller never counts
+                ship("a1", "idle"),                                # counts
+                ship("a2", "idle", rex_open=False),                # session closed
+                ship("a3", "running"),                             # busy
+                ship("a4", "idle", rex_open=None),                 # no fresh Rex read lists it
+                ship("a5", "idle", state_from="none"),             # no transcript and no record: unknown
+                ship("a6", "blocked")]
+      assert available(agents) == 1
+
+  def test_no_fresh_rex_read_means_no_nudge_and_no_cue():
+      agents = [flagship("idle"), ship("a1", "idle", rex_open=None)]
+      assert available(agents) == 0
+      assert nudge(model(items=[]), available(agents)) == [] and coal_cue(model(items=[]), available(agents)) == ""
 
   def test_nudge_rules():
       empty, low, loaded = model(items=[]), model(items=[item("a")]), model(items=[item("a"), item("b")])
@@ -1320,70 +1387,128 @@ The gate for Tasks 9 to 11. Scratch scripts only; nothing under `agent_panel/` c
   def test_first_run_explains_once_there_is_no_queue():
       assert nudge(model(items=[], exists=False), idle=0)[0] == 'no queue yet: agent-session queue add "<title>" starts one'
 
-  def test_header_cue():
-      assert header_cue(model(items=[]), 1) == " · coal: empty" and header_cue(model(items=[item("a")]), 1) == " · coal: low"
-      assert header_cue(model(items=[item("a")]), 0) == "" and header_cue(None, 3) == ""
-      stale = model(items=[item("a"), item("b")], source={"project": "acme/7", "filter": None, "stale": True, "age": 720})
-      assert header_cue(stale, 0) == " · acme/7 stale 12m"
+  def test_cues():
+      assert coal_cue(model(items=[]), 1) == " · coal: empty" and coal_cue(model(items=[item("a")]), 1) == " · coal: low"
+      assert coal_cue(model(items=[item("a")]), 0) == "" and coal_cue(None, 3) == "" and source_cue(None) == ""
+      stale = model(items=[item("a")], source={"project": "acme/7", "filter": None, "stale": True, "age": 720})
+      assert source_cue(stale) == " · acme/7 stale 12m" and source_cue(model(items=[])) == ""
 
-  def test_rows_truncate_tags_first_then_the_hint_then_the_title():
-      it = item("def-127", title="Login loop", agent="def-127", state="working",
-                meta={"project": {"Kind": "Defect"}, "pr": {"number": 414, "state": "open", "review": "approved", "checks": "passing"}})
-      wide = render_queue(model(items=[it]), 0, 80).plain
-      assert " 1 def-127 Login loop Defect #42" in wide and wide.rstrip().endswith("working")
-      narrow = render_queue(model(items=[it]), 0, 34).plain
-      assert "Defect" not in narrow and "def-127" in narrow and "working" in narrow
-      assert all(cell_len(line) <= 34 for line in narrow.split("\n"))
+  def test_header_marks_keep_one_order_and_drop_from_the_right():
+      base = "agent-panel · abcdef12 · demo · 3 ships"                       # 39 cells
+      marks = [" · rex stale 40s", " · coal: low", " · acme/7 stale 12m"]     # 16, 12 and 19 cells
+      assert fit_header(base, marks, 86) == base + " · rex stale 40s · coal: low · acme/7 stale 12m"
+      assert fit_header(base, marks, 85) == base + " · rex stale 40s · coal: low"
+      assert fit_header(base, marks, 66) == base + " · rex stale 40s"
+      assert fit_header(base, marks, 54) == base
+      assert fit_header(base, marks, 30) == base[:29] + "…"
+      assert fit_header(base, ["", " · coal: low", ""], 86) == base + " · coal: low"   # an empty mark takes no room
+
+  def test_linked_row_shows_the_ships_activity_line_not_a_state_word():
+      it = item("def-127", title="Login loop", agent="def-127", state="open")
+      a = ship("def-127", "running", rex_state="working", rex_msg="Writing …/probe.txt", state_from="rex")
+      agents = [flagship("idle"), a]
+      text = render_queue(model(items=[it]), agents, 80, NOW).plain
+      assert text == " 1 def-127 Login loop def-127 → Writing …/probe.txt"
+      assert text.endswith(" → " + " · ".join(detail_parts(a, NOW)))            # Phase 1's parts, not a copy
+
+  def test_linked_row_for_blocked_closed_and_quiet_ships():
+      it = item("def-127", title="Login loop", agent="def-127", state="open")
+      def tail(a): return render_queue(model(items=[it]), [a], 80, NOW).plain.split(" → ")[1]
+      since = datetime.fromtimestamp(NOW - 185, timezone.utc).isoformat()
+      assert tail(ship("def-127", "blocked", blocked_msg="Which branch?", rex_since=since)) == "Which branch? · waited 3m"
+      assert tail(ship("def-127", "idle", rex_open=False)) == "session closed"
+      assert tail(ship("def-127", "idle")) == "idle"                            # no parts: the ship's status word
+
+  def test_queue_words_win_once_work_has_landed_and_for_unlinked_items():
+      a = ship("def-127", "running", rex_state="working", rex_msg="Writing x")
+      merged = item("def-127", title="Login loop", agent="def-127", state="merged")
+      assert render_queue(model(items=[merged]), [a], 80, NOW).plain == " 1 def-127 Login loop def-127 merged"
+      waiting = item("b", title="B", state="waiting", after=["a"])
+      assert render_queue(model(items=[waiting]), [a], 80, NOW).plain == " 1 b B - waiting → waits for a"
+      ghost = item("c", title="C", agent="nobody", state="next")              # linked, but no such ship row
+      assert render_queue(model(items=[ghost]), [a], 80, NOW).plain == " 1 c C nobody next"
+
+  def test_rows_truncate_tags_first_then_the_tail_then_the_title():
+      it = item("def-127", title="Login loop", agent="def-127", state="open",
+                meta={"project": {"Kind": "Defect"}, "pr": {"number": 42, "state": "open", "review": "approved", "checks": "passing"}})
+      a = ship("def-127", "running", rex_state="working", rex_msg="Writing a very long file name indeed")
+      wide = render_queue(model(items=[it]), [a], 100, NOW).plain
+      assert " 1 def-127 Login loop Defect #42" in wide and wide.endswith("Writing a very long file name indeed")
+      narrow = render_queue(model(items=[it]), [a], 40, NOW).plain
+      assert "Defect" not in narrow and "def-127 Login loop" in narrow and narrow.endswith("…")
+      assert all(cell_len(line) <= 40 for line in narrow.split("\n"))
 
   def test_at_most_eight_rows_three_suggestions_and_hidden_items_skipped():
       # 12 items, one hidden, 5 suggestions: 8 item rows then "+3 more", 3 dim "?" rows, no hidden id.
 
   def test_inferred_and_fallback_rows_are_marked():
-      text = render_queue(fallback(("api", "ui")), 0, 60).plain
+      agents = [flagship("idle"), ship("api", "running"), ship("ui", "idle", state_from="none", rex_open=None)]
+      text = render_queue(fallback(agents), agents, 60, NOW).plain
       assert text.split("\n") == [" ~ api (inferred)", " ~ ui (inferred)"]
   ```
 
-  `tests/test_app.py`:
+  `tests/test_app.py` (a stub watcher whose `poll()` returns a prepared `Snapshot`, as Phase 1's
+  `test_header_marks_stale_and_missing_rex` does):
 
   ```python
   def test_queue_block_sits_between_tree_and_harbor_on_a_controller(tmp_path):
-      # a stub watcher whose poll() returns a Snapshot with controller=True and queue=model(items=[item("a")]):
-      # "#queue" shows " 1 a ", the widget order is header, tree, queue, harbor, and the header is unchanged.
+      # Snapshot(controller=True, queue=model(items=[item("a")])): "#queue" shows " 1 a ", the widget order is
+      # header, tree, queue, harbor, and the header is the string Phase 1 gives it.
 
   def test_no_queue_block_on_an_agent_panel_or_without_a_queue_reader(tmp_path):
       # controller=False: "#queue" is not displayed. The existing tests in this file pass unchanged.
 
   def test_harbor_hides_before_the_queue_block_does(tmp_path):
       # size (60, 14) with 8 queue rows: "#harbor".display is False, "#queue" still shows its rows.
+
+  def test_header_carries_the_rex_mark_then_the_coal_cue(tmp_path):
+      # Snapshot(controller=True, rex_age=40, rex_expected=True, queue=model(items=[item("a")])) with one
+      # available ship root, at size (100, 20): the header ends " · rex stale 40s · coal: low".
+      # At size (60, 20) the same snapshot's header has the Rex mark and no coal cue.
   ```
 
   Write the commented tests out in the style of the ones around them.
 - [ ] **Step 2: Run** `.venv/bin/pytest -q tests/test_queuestatus.py tests/test_queueview.py tests/test_app.py`.
   Expected: FAIL.
 - [ ] **Step 3: Implement.**
-  - `idle_agents`: ship roots (`parent_id is None`, `ship != ""`, not `controller`) with
-    `status == "idle"` whose `worktree` is the `name` of an agent with `open` true in `q["agents"]`.
+  - `available`: count the roots for which Phase 1's expression is true, copied as written.
   - Nudge condition: `q["config"]["nudge"]`, `idle >= 1`, and `unstarted(q) <= q["config"]["low"]`.
     The first-run line shows whenever `exists` is false, there is no source and nudges are on.
-  - Row: ` <order> <id> <title>[ <tags>] <agent> <state>[ → <hint>]`. Tags are the first configured
-    project field's value, then `#<n>` with one mark for checks and one for review. Suggestion rows are
-    dim: ` ? <sid> <text>`. Inferred rows are dim with `~` for the order.
+  - Row: ` <order> <id> <title>[ <tags>] <agent or "-"> <tail>`. Tags are the first configured project
+    field's value, then `#<n>` with one mark for checks and one for review.
+  - The tail, first match wins:
+    1. The item is linked, `ship_for` finds its ship, and the item's state is one of `open`, `working`,
+       `blocked`, `idle`, `closed`: `"→ " + " · ".join(tree.detail_parts(ship, now))`, or `"→ " +
+       ship.status` when there are no parts. Call `detail_parts`; do not rebuild its segments.
+    2. Otherwise the queue's own state word, then ` → waits for <id>` or ` → stacks on <id>` when the
+       item has one.
+  - Truncation, in order: drop the tags, cut the tail with `…`, cut the title with `…`.
+  - Suggestion rows are dim: ` ? <sid> <text>`. Inferred rows are dim with `~` for the order.
+  - `fit_header`: `base`, then each non-empty mark in list order while the whole still fits `width`
+    cells; the first mark that does not fit ends it (later marks are dropped too, so the order never
+    changes). A `base` wider than `width` is cut with `…`.
   - `app.py`: a `Static("", id="queue")` between tree and harbor with `height: auto`. It is displayed
     only when `snap.controller` and the fleet has a queue reader. The model is `snap.queue`, or
-    `fallback(snap.worktrees)` when that is None. Harbor rows become
-    `height - 1 - tree rows - queue rows` (`app.py:142-143`). The header gets `header_cue` appended
-    (`app.py:134`).
-  - `cli.py`: `Fleet(..., rex=RexStatus(), queue=QueueStatus())`.
+    `fallback(agents)` when that is None. Harbor rows become `height - 1 - tree rows - queue rows`.
+    The header line becomes `fit_header(base, [rex_mark, coal_cue(q, idle), source_cue(q)], width)`,
+    where `base` is Phase 1's header up to the ships and done counts, `rex_mark` is Phase 1's suffix
+    moved into the list unchanged, and `width` is the header's inner width (the widget has one cell of
+    padding each side, `app.py:27` at 482f2eb). Phase 1's `test_header_marks_stale_and_missing_rex`
+    must pass unchanged.
+  - `fleet.py`: on a controller, `snap.queue = self.queue.queue(self._main)`.
+  - `cli.py`: add `queue=QueueStatus()` to the `Fleet` call Phase 1 left (it already passes `rex` and
+    `in_rex`).
   - If Task 1 ended with `DETACH = "none"`: `QueueStatus.fetch` adds `--refresh` at most once per 60 s
     and uses a 20 s timeout for that call.
-- [ ] **Step 4: Run** `.venv/bin/pytest -q tests/test_queuestatus.py tests/test_queueview.py tests/test_app.py tests/test_fleet.py tests/test_rexstatus.py tests/test_cli.py`.
-  Expected: PASS.
+- [ ] **Step 4: Run** `.venv/bin/pytest -q`. Expected: PASS, with every Phase 1 test unchanged.
 - [ ] **Step 5: Add the seam test** to `tests/test_queue_state.py`, on the pattern of
-  `tests/test_ships.py:153-175`: `QueueStatus(exe=str(SESSION), env=world.env, background=False)` reads a
-  real queue through the launcher on the private server, and `Fleet(world.repo, cfg, queue=...)` puts it
-  on the snapshot. A second case sets a source with a cache 61 s old and a fake `gh`: the same read
-  returns in under 3 s and the cache's `fetched_at` moves within 10 s, so the real launcher,
-  `run_bounded` and the detached refresh meet once. Run it. Expected: PASS.
+  `test_agent_panel_reads_blocked_through_the_real_launcher` in `tests/test_ships.py`:
+  `QueueStatus(exe=str(SESSION), env=world.env, background=False)` reads a real queue through the
+  launcher on the private server, and `Fleet(world.repo, cfg, rex=RexStatus(...), queue=...)` puts it on
+  the snapshot beside a ship root whose `rex_open is True`. With that agent's item linked,
+  `ship_for(item, snap.agents)` is that root. A second case sets a source with a cache 61 s old and a
+  fake `gh`: the same read returns in under 3 s and the cache's `fetched_at` moves within 10 s, so the
+  real launcher, `run_bounded` and the detached refresh meet once. Run it. Expected: PASS.
 - [ ] **Step 6: Commit** with message `agent-panel: the Queue block, nudges and the coal cue`.
 
 ### Task 13: The coal pile in the harbor
@@ -1393,7 +1518,9 @@ The gate for Tasks 9 to 11. Scratch scripts only; nothing under `agent_panel/` c
 - Test: `tests/test_harbor.py`
 
 **Interfaces:**
-- Consumes: `queueview.unstarted` (Task 12).
+- Consumes: `queueview.unstarted` (Task 12). Phase 1's placeholder roots (ships with no transcript)
+  already draw boats (panel-rex plan Task 4, `test_a_ship_without_transcript_draws_a_boat`); the pile
+  must not cover those either.
 - Produces: `render_harbor(..., captain: bool = True, coal: int | None = None) -> Text` and
   `harbor.coal_pile(n: int) -> list[str]` (rows of the sprite, bottom row last; `[]` for 0).
 
