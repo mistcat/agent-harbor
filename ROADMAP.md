@@ -2,11 +2,18 @@
 
 ## Next
 
-Nothing queued.
+- Panel and Rex integration: see `ai-ops/specs/2026-12-06-panel-rex-integration-design.md` (approved 2026-12-06; plan: `ai-ops/plans/2026-12-06-panel-rex-integration.md`).
+- Fleet queue: see `ai-ops/specs/2026-12-04-fleet-queue-design.md` (approved 2026-12-06; plan drafted on `agent/queue`, built on the panel and Rex work's Phase 1).
 
 ## Later
 
-Nothing queued.
+- A transcript-format canary: when Claude Code changes its transcript fields, the panel says "transcript format not recognised" instead of showing a frozen fleet. Add fixture tests from real transcripts, one set per Claude Code version.
+- Move the inbox follower onto the panel's Rex event stream (after the stream has run for a while), so one detector decides "blocked".
+- Re-check, on the current Claude Code, that Claude never re-sends its blocked status: the episode rule rests on one 60 s observation.
+- A shared fleet snapshot, so each of N+1 panels stops reading every ship's transcripts. Not urgent at today's fleet sizes.
+- Palette actions: "Jump to Agent" and "Peek" lists with state and message (`rex.ui.pick` subtitles).
+- More panel metadata: burn rate and session age, mode and advisor per ship, task name from the terminal title, restore health, subagent type in the tree.
+- agent-panel reaps finished sound players promptly (they linger as zombies until that sound plays again; harmless now that the launchers don't use pgrep).
 
 ## Known minor issues
 
@@ -20,7 +27,7 @@ None open.
 - README rewrite (2026-12-07). A quick start, a diagram of how the pieces fit, a day-to-day table, a feature list and
   a worked example of a GitHub Project as the roadmap the controller reads. The reference moved to `docs/`.
 - A second repo with its own setup moved onto the shared `agent-session` (v0.6): hooks and the opt-in, briefs,
-  `--server`, `--model`/`--advisor`, controller resume, a hardened `done` and `MERGE_TARGET=origin`.
+  `--server`, `--model`/`--advisor`, controller resume, a hardened `done` and `MERGE_TARGET=origin`. Follow-ups: the launchers walk processes with the system `ps` (Homebrew's procps `pgrep -P` matches every process while a zombie exists), `LAUNCH_WRAPPER` expands `~/`, and the Stop hook command names `~/.local/bin` in full.
 - Rex-native rewrite (2026-12-03). `agent-session` and `rexclaude` are Lua scripts run by `rex do`, written behind outcome tests that ran first against the old shell, on a private Rex server only. Agents keep their identity across a Rex restart (saved session IDs, the inbox path in the worktree's git dir). `inbox --follow` reports agents whose Claude is blocked (Rex program status, OSC 7501), agent-panel shows blocked ships and plays the fleet sounds, and an opt-in palette action, "Agents: Jump to Blocked Agent…" (`examples/rex/harbor-actions.lua`), lists blocked sessions and asks the app to switch to the one chosen. The palette pick and the switch haven't been checked in the real app yet: the private server has no app (`examples/rex/README.md`, "Check once").
 - The 2026-11-13 review's minor issues (fixed 2026-11-17). The pier pile fans its cards three columns apart from a common edge, so each covered card shows a closed `\_/` hull whatever its size, and the top card shows its whole hull. Two subagents that claim each other as parent show up: one goes under main, unlinked, and the other hangs from it. `--session` with a missing transcript names the session instead of the generic waiting text. A boat that grows at the right edge moves left just enough instead of re-slotting at x=0. A transcript replaced by another file, even a larger one, is re-read from the start (checked by inode). The header goes through the unchanged-update cache. `config_dir()`/`project_dir()` are gone (`FileStats.last_entry_at` is used now, for a finished subagent's time). The README mentions ctrl+q and that cache reads are collected but not shown. The clips are still the v0.3 ones (the README says so); the phone clips moor two boats, a workaround for the old pile, and three would read fine if they are remade.
 - The controller hears when an agent stops (2026-11-17). It runs its one `inbox --follow` under the Monitor tool, which wakes it on each report (a plain background command never wakes it, because `--follow` never exits). `inbox --peek` and `inbox --count` let a watcher look without eating reports. The Stop hook falls back to the transcript's last assistant text and writes no report when there is no message. `controller` records its Rex session ID (`controller-rex-id` beside the inbox), so a renamed controller is still found. Typing into the controller's pane with `rex send` was not built: its Enter would answer a permission prompt or submit whatever the user was typing.
