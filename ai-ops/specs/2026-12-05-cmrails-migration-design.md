@@ -114,9 +114,11 @@ uneventful: cmrails keeps its names, its habits and everything its agents rely o
   `~/.local/state/agent-session/campaignmonitor-rails/` (controller id, conversation id, `blocked/`).
 - **Bare labels are global in Rex.** `new` already refuses a name whose label exists (`wt:107-109`).
   Lookup is by saved ID first, and `new` always saves one, so the label fallback in `agent_sid`
-  (`rexids.lua:138-143`) only applies to worktrees with no saved ID. `done` destroys only a session it
-  found that way. Builder: keep that true, and test that `done` on a worktree with no saved ID whose
-  bare label belongs to another repo's session is refused, not destroyed. My call, stated in "Calls".
+  (`rexids.lua:138-143`) only applies to worktrees with no saved ID. Ruled at the final review
+  (Ruling 19): `done` closes a session it found only by label when `PREFIX` isn't empty, since those
+  labels are this repo's. With an empty `PREFIX` it never does. It warns
+  `no saved Rex ID for <name>; not closing session '<label>' (close it by hand if it is this agent's)`
+  and carries on with the teardown. Tested: another session holding the bare label stays open.
 
 ### 2. The opt-in (Nate's decision 4)
 
@@ -183,7 +185,8 @@ file. It runs:
    - Setup runs with `AGENT_SESSION_MODE=brief`.
    - The brief preamble is a fixed shared text ported from A:218-237, made generic. It covers:
      - the detached, read-only checkout;
-     - write only under `<root>/<BRIEF_DIR>/<name>/`;
+     - write only the files its task names under `<root>/<BRIEF_DIR>/` (built that way: no
+       `<name>/` subfolder; Task 12's fix);
      - revert experiments so `git status --porcelain` is empty;
      - no commit, push, PR or GitHub comment;
      - report as the last message, and never type into another pane.
@@ -219,12 +222,16 @@ file. It runs:
    aborts a later one:
    - **Path guard first.** The path must be exactly `<realpath worktrees>/<valid name>`, not a
      symlink, not the root, and listed by `git worktree list` as a linked worktree of this repo.
-   - **Made-by-agent-session marker.** The worktree must hold either a saved Rex ID (`.env` or git
-     dir) or the inbox path `new` saves in its git dir (`agent-session-inbox`, which every shared-tool
-     `new` writes). That keeps hand-made `release-*` worktrees (AP:141) out of `ls`, `__ships` and
-     `done`. cmrails' old worktrees carry `AGENT_SESSION_REX_ID` in `.env`, so they qualify, and so does
-     a shared-tool worktree whose ID was lost. `ls`/`__ships` apply the same
-     marker. The Python panel keeps listing every worktree, which is cosmetic and left as is.
+   - **Made-by-agent-session marker.** The worktree's own git dir must hold a non-empty
+     `agent-session-inbox` or `agent-session-rex-id`. `new` writes the inbox file right after
+     `git worktree add`, and a failed write rolls `new` back, so a `new` that dies later (even with
+     no rollback) leaves a worktree `done --force` can finish. A `.env` ID doesn't count: a `.env`
+     can be copied from an agent's worktree, and the git dir can't (Fable's marker review). That
+     keeps hand-made `release-*` worktrees (AP:141) out of `ls`, `__ships` and `done`. cmrails'
+     old-tool worktrees, which carry their ID only in `.env`, don't qualify; §8 step 0 makes sure
+     none is left. A shared-tool worktree whose ID was lost still qualifies. `ls`/`__ships` apply the
+     same marker. The refusal names the way out:
+     `<name> wasn't made by agent-session; not touching it (remove it with: git worktree remove <path>)`. The Python panel keeps listing every worktree, which is cosmetic and left as is.
    - Then the existing refusals: uncommitted changes, and the merge check from §5.
    - Close the session, then run teardown.
    - **Stop processes.** TERM (never KILL) every process whose cwd is inside the worktree, never
@@ -321,8 +328,11 @@ Changed for cmrails on purpose:
 Order matters. Pushing, merging and installing are Nate's call each time. cmrails changes land as
 **two GitHub PRs** (Nate, 2026-12-05), as all its changes do.
 
-0. **Ship gate, checked first:** no agents in flight, and the current release has deployed (RM:7).
-   Changing the teardown or inbox path mid-release is risk for no gain.
+0. **Ship gate, checked first:** no agents in flight, no old-tool worktrees left (open or closed),
+   and the current release has deployed (RM:7). Changing the teardown or inbox path mid-release is
+   risk for no gain. Re-check the worktrees just before PR 2 merges: the old tool stays live until
+   then. A survivor is adopted, then removed with the shared `done`:
+   `printf '%s\n' "$HOME/Code/campaignmonitor-rails/tmp/agent-inbox" > "$(git -C <wt> rev-parse --absolute-git-dir)/agent-session-inbox"`.
 1. **agent-harbor first.** The agent-harbor PR merges. Nate runs `install.sh` from the main checkout
    (never from a worktree).
 2. **Housekeeping in cmrails** (no commit):

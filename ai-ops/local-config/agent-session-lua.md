@@ -56,11 +56,14 @@ before, except for these (a repo with no hooks, no wrapper and no new keys still
    `worktree remove --force` up to 3 tries, then always `prune`, a guarded `rm -r -f` of a leftover folder, and prune
    again; the branch step always runs; and `WARNING: <path> is still on disk; delete it by hand` with exit 1 when the
    folder survives. `done` also refuses a **detached HEAD that has commits not on `origin/<base>`** unless `--force`.
-3. **`ls`, `__ships` and `done` skip or refuse worktrees without the marker.** The marker is a saved Rex ID (`.env` or
-   the git dir) or a saved inbox path in the worktree's git dir (`agent-session-inbox`, which every `new` writes).
+3. **`ls`, `__ships` and `done` skip or refuse worktrees without the marker.** The marker is a file in the worktree's
+   own git dir: the inbox path (`agent-session-inbox`, which `new` writes right after `git worktree add`) or a saved
+   Rex ID (`agent-session-rex-id`). A `.env` ID doesn't count, since a `.env` can be copied from an agent's worktree.
    Hand-made worktrees (a `release-*` one) have neither, so `ls` and `__ships` don't list them and `done` says
-   `<name> wasn't made by agent-session; not touching it`. A worktree `new` made whose Rex ID was lost still counts
-   through the inbox path. The Python panel still lists every worktree; that is left as is. Hand-made worktrees such as
+   `<name> wasn't made by agent-session; not touching it (remove it with: git worktree remove <path>)`. A worktree
+   `new` made whose Rex ID was lost, or whose `new` died during setup, still counts through the inbox path. With an
+   empty `PREFIX`, `done` on such a worktree closes no session found by its bare label; it warns and tears down the
+   rest. The Python panel still lists every worktree; that is left as is. Hand-made worktrees such as
    agent-harbor's own `cmrails-migration` drop out of `ls` and are cleaned up by hand.
 4. **`controller` resumes instead of saying "already open" when its Claude has exited.** Open now means a live Claude
    (the Agent tab has a Claude block). It resumes only into a session still labelled as the controller; a renamed session

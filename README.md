@@ -275,12 +275,14 @@ checkout. Turn it off with `AGENT_SESSION_PANEL=0` or `PANEL=0` in `.agent-sessi
 isn't on PATH it is skipped with a note, and a panel problem never fails the command. `agent-session panel`
 opens one by hand beside the controller, or beside agent session `<name>`.
 `controller` records its Rex session's ID beside the inbox (`controller-rex-id`), so `controller` and `panel`
-still find the controller after something renames its session; they fall back to the `<prefix>controller` label.
+still find the controller after something renames its session; they fall back to the `CONTROLLER_LABEL` label (default
+`<prefix>controller`).
 Agent sessions work the same way, since Rex renames sessions: `new` saves the agent's Rex session ID as
 `AGENT_SESSION_REX_ID` in the worktree's `.env` (creating it when there was none to copy), or, in a repo that
 doesn't git-ignore `.env`, in the worktree's own git dir (`agent-session-rex-id`), so the tree stays clean. `done`,
 `ls`, `peek` and `panel <name>` look the session up by that ID; a saved session that has closed counts as closed,
-whatever now holds its label. Only a worktree with no saved ID falls back to the `<prefix><name>` label.
+whatever now holds its label. Only a worktree with no saved ID falls back to the `<prefix><name>` label. With an empty
+`PREFIX` that label is global in Rex, so `done` closes no session found by it: it names the session and leaves it open.
 
 Agents report back through a Claude Code Stop hook. `agent-stop-hook` does nothing unless `agent-session`
 started the Claude, so wire it once in your user-level Claude settings:
@@ -402,7 +404,7 @@ Config keys. A value with no default listed behaves as if the key were absent.
 
 | Key | Meaning | Default |
 | --- | --- | --- |
-| `PREFIX` | Prefix of every session label (`<prefix><name>`). Lowercase letters, digits, dashes, starting with a letter or digit, at most 21 characters. May be empty (`PREFIX=`) for bare labels. The state directory (`<state dir>` below) is the prefix without its trailing dash, or the repo directory's name when the prefix is empty | `<repo dir>-` |
+| `PREFIX` | Prefix of every session label (`<prefix><name>`). Lowercase letters, digits, dashes, starting with a letter or digit, at most 21 characters. May be empty (`PREFIX=`) for bare labels. The state directory (`<state dir>` above) is the prefix without its trailing dash, or the repo directory's name when the prefix is empty | `<repo dir>-` |
 | `CONTROLLER_LABEL` | The controller session's label. Same rules as an agent name: lowercase letters, digits and dashes, starting with a letter or digit | `<prefix>controller` |
 | `COPY_FILES` | Space-separated git-ignored files copied into each new worktree. Relative paths, no `..`. An entry that is a directory (or ends in `/`) is copied whole, modes kept | `.env` |
 | `INBOX` | Inbox directory. Relative means relative to the main checkout, no `..`; absolute is allowed. `AGENT_SESSION_INBOX` still wins | `${XDG_STATE_HOME:-~/.local/state}/agent-session/<state dir>/inbox`, e.g. `agent-session/repo/inbox` for `PREFIX=repo-` |
@@ -484,9 +486,12 @@ leaves no half-made worktree behind.
 
 ### Which worktrees count
 
-`new` saves the agent's Rex session ID (in `.env` or the git dir) and the inbox path (in the git dir). A worktree
-holding either one counts as made by `agent-session`. `ls` and `done` leave other worktrees alone (a hand-made `release-*` one, say), and
-`done` on one says `<name> wasn't made by agent-session; not touching it`. `done` also refuses a name whose path isn't
+Right after `git worktree add`, `new` saves the inbox path in the worktree's own git dir (`agent-session-inbox`), so
+even a `new` killed during setup leaves a worktree `done --force` can finish. A worktree whose git dir holds that file or
+a saved Rex ID (`agent-session-rex-id`) counts as made by `agent-session`. A `.env` doesn't count, because it can be
+copied from an agent's worktree; nothing a user copies reaches the git dir. `ls` and `done` leave other worktrees alone (a hand-made `release-*` one,
+say), and `done` on one says `<name> wasn't made by agent-session; not touching it (remove it with: git worktree remove
+<path>)`. `done` also refuses a name whose path isn't
 exactly `<worktrees>/<name>`, is a symlink, or isn't a linked worktree of this repo.
 
 ### What `done` does

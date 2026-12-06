@@ -212,7 +212,7 @@ function M.show_in_app(id)
 end
 
 -- The controller's Rex session: the ID `controller` recorded, while that session is open (it
--- survives a rename), else the one labelled <prefix>controller.
+-- survives a rename), else the one labelled CONTROLLER_LABEL (default <prefix>controller).
 function M.controller_sid(cfg, list)
   list = list or M.sessions()
   local id = util.read(cfg.controller_id_file)

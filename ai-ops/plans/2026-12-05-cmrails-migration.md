@@ -750,8 +750,12 @@ deployed by Nate.
 
 ### Task 14: Switch check 1 (Nate attends; real Rex, real Claude)
 
-- [ ] **Step 0: Ship gate.** No agents in flight (`git -C ~/Code/campaignmonitor-rails worktree list`
-  shows only main). Nate confirms the current release has deployed.
+- [ ] **Step 0: Ship gate.** No agents in flight, and no old-tool worktrees left, open or closed
+  (`git -C ~/Code/campaignmonitor-rails worktree list` shows only main). Nate confirms the current release has deployed. The old tool saved its Rex ID only in
+  `.env`, which the shared tool's marker no longer reads, so an old-tool worktree would be hidden from
+  `ls` and refused by `done`. Re-check this just before PR 2 merges (Task 15 Step 4). If one survives
+  the flip, adopt it, then use the shared `done`:
+  `printf '%s\n' "$HOME/Code/campaignmonitor-rails/tmp/agent-inbox" > "$(git -C <wt> rev-parse --absolute-git-dir)/agent-session-inbox"`.
 - [ ] **Step 1: Housekeeping, in the main checkout:**
   - `rm tmp/agent-session-controller-rex-id tmp/agent-session-controller-claude-id`;
   - `git config --local agent-session.runHooks true`;
@@ -769,12 +773,22 @@ deployed by Nate.
   - the DB is dropped: `psql -l | grep zz_switch` is empty;
   - `bin/dev` is stopped: no listener on the port;
   - the worktree is gone and the branch is kept.
+- [ ] **Step 4b: Drop with a test run still going** (final review M3). Open `new zz-busy`, start
+  `bin/test fast` in its Tests tab, and run `done zz-busy --force` while it runs. Teardown runs before
+  `done` stops the worktree's processes, so Postgres may refuse the drop. Record whether
+  `psql -l | grep zz_busy` is empty afterwards. If the DB is left, drop it by hand and note it in
+  agent-harbor's `ai-ops/local-config/agent-session-lua.md` under "Known limits" (the fix is to stop
+  processes before teardown).
 - [ ] **Step 5:** A signalled `new zz-sig`: Ctrl-C during setup. Check that rollback ran, including the
   DB drop.
 - [ ] **Step 6: Under the wrapper.** This is the spec's second "verify before relying on it" item.
   While zz-switch is open:
   - Check that agent-panel shows its Rex status, and that a question asked by that Claude shows as
     blocked. The `Claude` block is found under `mise exec`.
+  - Restored wrapped Claude (final review M9): whether Rex's `claude` rule restores, and reports
+    program status for, a Claude started as `mise exec -- /usr/bin/env ... claude` depends on whether
+    `mise exec` execs or forks. Record what Rex shows for that block (running, blocked flags) next to
+    the restart finding below.
   - Optional, Nate's call, because it restarts his real Rex server: restart Rex and record whether
     the agent comes back, which Ruby its Bash tool gets, and whether its Stop hook still reports.
   - Record the findings in agent-harbor's `ai-ops/local-config/agent-session-lua.md`, under "Known
@@ -804,7 +818,8 @@ deployed by Nate.
   - Run `agent-session new zz-flip --branch <pr2 branch> --prompt "Say hello and stop."`. The report
     must land in `tmp/agent-inbox`; that proves the user-level hook (no project hook in that tree).
   - Then `done zz-flip --force`. The PR branch is kept, because `--branch` never deletes it.
-- [ ] **Step 4: Gate.** Nate merges PR 2, and the main checkout pulls. `rexclaude` in cmrails opens
+- [ ] **Step 4: Gate.** Re-check Task 14 Step 0 first: no old-tool worktrees, open or closed (adopt
+  any survivor as Step 0 says). Nate merges PR 2, and the main checkout pulls. `rexclaude` in cmrails opens
   `captains-chair` through the shared tool, with the controller prompt naming
   `ai-ops/local-config/agent-sessions.md`.
 - [ ] **Step 5:** Update agent-harbor `ROADMAP.md`: move the item to Done. Commit on a branch for Nate.

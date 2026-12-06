@@ -25,7 +25,8 @@
 # detached HEAD with commits not on origin/<base>, unless --force.
 #
 # `new --brief` opens a read-only analysis session on a detached checkout of origin/<base>
-# (needs a prompt; not with --branch or --server). The agent writes only under <BRIEF_DIR>/<name>/.
+# (needs a prompt; not with --branch or --server). The agent writes only the files its task names
+# under <BRIEF_DIR>/.
 # `new --server` opens a Server tab running .agent-session/server. --model and --advisor set that
 # agent's models (controller takes them too, and --fresh).
 #
@@ -40,8 +41,8 @@
 # are, so a watcher can look without eating reports meant for the controller.
 #
 # `peek` prints the last lines of an agent's Agent tab. `controller` opens (or switches to) a
-# Rex session named "<prefix>controller" in the main checkout, running a Claude that
-# coordinates the agents by the practice doc. If that session's Claude has exited, `controller`
+# Rex session labelled CONTROLLER_LABEL (default "<prefix>controller") in the main checkout,
+# running a Claude that coordinates the agents by the practice doc. If that session's Claude has exited, `controller`
 # resumes the saved conversation in it (--fresh starts a new one). It records that session's ID next to the inbox
 # (controller-rex-id), so `controller` and `panel` still find it after a rename, and a copy in the
 # main checkout's git dir (agent-session-rex-id), so it can be found by path. The controller runs on
@@ -52,7 +53,8 @@
 # it as AGENT_SESSION_REX_ID in the worktree's .env (creating it if there was none to copy), or, in
 # a repo that doesn't ignore .env, in the worktree's own git dir (agent-session-rex-id), so the tree
 # stays clean. `done`, `ls`, `peek` and `panel` use the saved ID: a saved session that has closed is
-# closed, whatever now holds its label. Worktrees with no saved ID fall back to the label.
+# closed, whatever now holds its label. Worktrees with no saved ID fall back to the label, except
+# that `done` with an empty PREFIX (bare labels, global in Rex) closes no session found that way.
 #
 # `new` and `controller` also open `agent-panel` in a split beside the Agent tab's Claude
 # (35% wide, not focused, following the checkout it was started for). AGENT_SESSION_PANEL=0 or
