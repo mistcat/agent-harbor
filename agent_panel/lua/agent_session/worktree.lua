@@ -119,8 +119,9 @@ local function open_session(cfg, made, name, wt, branch, prompt, claude, values,
 end
 
 -- Before the session opens: make the empty values file, then run setup (if there is one) and read
--- back what it saved. The journal gets, before setup starts, the values file and the full teardown
--- command (one `teardown_arg` line per word), then `setup`: a signal from there on has the launcher
+-- back what it saved. The journal gets, before setup starts, the values file and the teardown
+-- command in its two parts around the values slot (hooks.command_parts: one `teardown_pre` line per
+-- word of the wrapper and /usr/bin/env, one `teardown_post` per word after), then `setup`: a signal from there on has the launcher
 -- stop setup's processes and run teardown before it removes the worktree. A failed setup leaves
 -- with its exit status, into the rollback (which runs teardown). Returns the values, or nil when
 -- there is no setup.
@@ -136,11 +137,14 @@ local function run_setup(cfg, made, name, wt, branch, server, brief)
   if not cfg.hooks.setup then return nil end
   util.journal("values", ctx.values_file)
   if cfg.hooks.teardown then
-    local words = hooks.command(cfg, "teardown", ctx)
-    for _, w in ipairs(words) do
-      if w:find("\n", 1, true) then util.die("can't run .agent-session hooks with a newline in: " .. w) end
+    local pre, post = hooks.command_parts(cfg, "teardown", ctx)
+    for _, part in ipairs({ pre, post }) do
+      for _, w in ipairs(part) do
+        if w:find("\n", 1, true) then util.die("can't run .agent-session hooks with a newline in: " .. w) end
+      end
     end
-    for _, w in ipairs(words) do util.journal("teardown_arg", w) end
+    for _, w in ipairs(pre) do util.journal("teardown_pre", w) end
+    for _, w in ipairs(post) do util.journal("teardown_post", w) end
   end
   util.journal("setup")
   made.setup = ctx

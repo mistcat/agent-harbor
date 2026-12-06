@@ -216,6 +216,28 @@ def test_signal_during_setup_runs_teardown(world):
     assert_gone(world)
 
 
+def test_replayed_teardown_puts_values_after_the_wrapper(world):
+    """The launcher's replay builds teardown in hooks.command's order, wrapper first and the saved values
+    after it, so a value setup saved beats one the wrapper exports (as on `done`)."""
+    d = world.tmp / "portwrapbin"
+    d.mkdir()
+    wrapper = d / "portwrap"
+    wrapper.write_text('#!/bin/sh\nexport PORT_X=wrapper\n[ "$1" = -- ] && shift\nexec "$@"\n')
+    wrapper.chmod(0o755)
+    world.env["PATH"] = f"{d}:{world.env['PATH']}"
+    (world.repo / ".agent-session").mkdir(exist_ok=True)
+    (world.repo / ".agent-session" / "config").write_text("LAUNCH_WRAPPER=portwrap --\n")
+    hook(world, "teardown", "exit 0\n")
+    rc, out, err, left = interrupt_setup(
+        world, f"trap '' INT\necho PORT_X=3101 >> \"$AGENT_SESSION_VALUES\"\ntouch \"STARTED\"\n{SLEEPER}\nexit 0\n",
+        SLEEPER)
+    assert rc == 130, err
+    (t,) = runs(world, "teardown")
+    assert t["PORT_X"] == "3101"
+    assert t["AGENT_SESSION_NAME"] == "a1"
+    assert_gone(world)
+
+
 def test_signal_during_setup_kills_a_setup_that_ignores_term(world):
     marker = "sleep 30.456"
     hook(world, "teardown", "exit 0\n")

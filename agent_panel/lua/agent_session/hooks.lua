@@ -23,15 +23,25 @@ function M.env(cfg, ctx)
   }
 end
 
+-- The command that runs hook `which`, in the two parts around its values slot: pre is
+-- {[wrapper...], /usr/bin/env}, post is {env..., <hook>}. `new` journals them as they are, and the
+-- launcher's replay puts the saved values between them, as M.command does.
+function M.command_parts(cfg, which, ctx)
+  local post = M.env(cfg, ctx)
+  post[#post + 1] = cfg.hooks[which]
+  return util.wrap(cfg, { "/usr/bin/env" }), post
+end
+
 -- The command that runs hook `which`: {[wrapper...], /usr/bin/env, [values...], env..., <hook>}.
--- values ("K=V" words) come first, so the AGENT_SESSION_* variables win over a value of the same
--- name, as they do in the launcher's replay (which puts the values in front of this command).
+-- values ("K=V" words) come after the wrapper, so a value beats one the wrapper exports, and before
+-- the AGENT_SESSION_* variables, so those win over a value of the same name.
 function M.command(cfg, which, ctx, values)
-  local argv = { "/usr/bin/env" }
+  local pre, post = M.command_parts(cfg, which, ctx)
+  local argv = {}
+  for _, w in ipairs(pre) do argv[#argv + 1] = w end
   for _, kv in ipairs(values or {}) do argv[#argv + 1] = kv end
-  for _, kv in ipairs(M.env(cfg, ctx)) do argv[#argv + 1] = kv end
-  argv[#argv + 1] = cfg.hooks[which]
-  return util.wrap(cfg, argv)
+  for _, w in ipairs(post) do argv[#argv + 1] = w end
+  return argv
 end
 
 -- The values file of a worktree: in its own git dir, so it goes with `worktree remove`.

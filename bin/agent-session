@@ -188,8 +188,9 @@ fi
 # So a setup still running is stopped first: TERM to its process group (hooks.lua runs it in one of
 # its own) and to every process found under it or under the pid Rex started, then up to 2 s to go.
 #
-# Setup's journal lines: "values <file>", one "teardown_arg <word>" per word of the teardown command
-# (wrapper, /usr/bin/env, the hook env, the hook), "setup" just before it starts, "setup_pid <pid>"
+# Setup's journal lines: "values <file>", the teardown command in two parts around its values slot
+# (one "teardown_pre <word>" per word of the wrapper and /usr/bin/env, one "teardown_post <word>" per
+# word of the hook env and the hook), "setup" just before it starts, "setup_pid <pid>"
 # (the shell Rex started) and "setup_pgid <pgid>" (the hook's group) once it runs, and
 # "setup_exited" once it has ended.
 
@@ -226,21 +227,24 @@ stop_setup() { # stop_setup <pgid or ""> <pid>...
   return 0
 }
 
-# Teardown as the Lua runs it: cwd the worktree, the saved KEY=VALUE values in front of the
-# journalled command, stdin /dev/null, its output on our stderr. A failure only warns. The replay
-# ignores INT, TERM and HUP (it must finish), but teardown gets them back: an ignored signal would
-# survive the exec and leave the hook unstoppable.
-run_teardown() { # run_teardown <wt> <values file> <command...>
-  local wt="$1" values="$2" line status
-  local -a vals=()
-  shift 2
+# Teardown as the Lua runs it (hooks.command): cwd the worktree, the saved KEY=VALUE values between
+# the journalled parts (after the wrapper and /usr/bin/env, before the hook env), stdin /dev/null,
+# its output on our stderr. A failure only warns. The replay ignores INT, TERM and HUP (it must
+# finish), but teardown gets them back: an ignored signal would survive the exec and leave the hook
+# unstoppable.
+run_teardown() { # run_teardown <wt> <values file> <number of pre words> <pre words...> <post words...>
+  local wt="$1" values="$2" npre="$3" line status
+  local -a vals=() pre=() post=()
+  shift 3
+  [[ "$npre" -eq 0 ]] || pre=("${@:1:$npre}")
+  [[ $# -le "$npre" ]] || post=("${@:$((npre + 1))}")
   if [[ -n "$values" && -f "$values" ]]; then
     while IFS= read -r line || [[ -n "$line" ]]; do
       [[ "$line" =~ ^[A-Z][A-Z0-9_]*= ]] && vals+=("$line")
     done <"$values"
   fi
   echo "== Running .agent-session/teardown" >&2
-  (trap - INT TERM HUP; cd "$wt" && /usr/bin/env ${vals[@]+"${vals[@]}"} "$@") </dev/null >&2
+  (trap - INT TERM HUP; cd "$wt" && "${pre[@]}" ${vals[@]+"${vals[@]}"} ${post[@]+"${post[@]}"}) </dev/null >&2
   status=$?
   [[ $status -eq 0 ]] || echo "agent-session: warning: .agent-session/teardown failed (exit $status)" >&2
 }
@@ -248,7 +252,7 @@ run_teardown() { # run_teardown <wt> <values file> <command...>
 replay_journal() {
   local line root="" wt="" label="" branch="" sid="" said="" setup="" setup_pid="" setup_pgid="" setup_exited=""
   local values="" i
-  local -a teardown=()
+  local -a teardown_pre=() teardown_post=()
   while IFS= read -r line || [[ -n "$line" ]]; do
     case "$line" in
       "root "*) root="${line#root }" ;;
@@ -262,7 +266,8 @@ replay_journal() {
       "setup_pgid "*) setup_pgid="${line#setup_pgid }" ;;
       setup_exited) setup_exited=1 ;;
       "values "*) values="${line#values }" ;;
-      "teardown_arg "*) teardown+=("${line#teardown_arg }") ;;
+      "teardown_pre "*) teardown_pre+=("${line#teardown_pre }") ;;
+      "teardown_post "*) teardown_post+=("${line#teardown_post }") ;;
     esac
   done <"$journal"
   [[ -n "$root" && -n "$wt" ]] || return 0
@@ -278,8 +283,9 @@ replay_journal() {
     if [[ -z "$setup_exited" && -n "$setup_pid$setup_pgid" ]]; then
       stop_setup "$setup_pgid" $setup_pid $setup_pgid
     fi
-    if [[ ${#teardown[@]} -gt 0 && -d "$wt" ]]; then
-      run_teardown "$wt" "$values" "${teardown[@]}"
+    if [[ ${#teardown_pre[@]} -gt 0 && -d "$wt" ]]; then
+      run_teardown "$wt" "$values" "${#teardown_pre[@]}" "${teardown_pre[@]}" \
+        ${teardown_post[@]+"${teardown_post[@]}"}
     fi
   fi
   for i in 1 2 3 4 5; do
