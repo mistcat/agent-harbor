@@ -506,13 +506,23 @@ function M.done(args, cfg, usage)
     else
       -- A detached HEAD (a brief's checkout) has no branch to keep its commits once the worktree goes.
       -- Checked against the merge target: the local base, or origin/<base> (fetched above). A ref
-      -- that doesn't exist (a repo with no origin) is a clean refusal, never git's own fatal.
+      -- that doesn't exist (a repo with no origin) is a clean refusal, never git's own fatal. In
+      -- local mode a commit on origin/<base> (when there is one) isn't lost either: a brief starts
+      -- there, and the local base can lag it.
+      local function exists(ref)
+        return util.run({ "git", "-C", wt, "rev-parse", "--verify", "--quiet", ref },
+                        { stdout = false, stderr = false }).ok
+      end
       local ref = origin_mode and ("origin/" .. cfg.base) or cfg.base
-      if not util.run({ "git", "-C", wt, "rev-parse", "--verify", "--quiet", ref },
-                      { stdout = false, stderr = false }).ok then
+      if not exists(ref) then
         util.die(wt .. " is detached and " .. ref .. " doesn't exist to check it against (use --force to abandon)")
       end
-      local lost = util.strip_newlines(util.must_output({ "git", "-C", wt, "log", "--oneline", ref .. "..HEAD" }))
+      local log = { "git", "-C", wt, "log", "--oneline", ref .. "..HEAD" }
+      if not origin_mode and exists("origin/" .. cfg.base) then
+        log[#log + 1] = "--not"
+        log[#log + 1] = "origin/" .. cfg.base
+      end
+      local lost = util.strip_newlines(util.must_output(log))
       if lost ~= "" then
         util.die(wt .. " has commits on a detached HEAD that would be lost (use --force to abandon):\n" .. lost)
       end

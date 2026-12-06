@@ -181,6 +181,17 @@ def test_done_local_only_repo_checks_detached_head_against_local_base(world):
     assert not world.wt("a2").exists()
 
 
+def test_done_untouched_brief_passes_when_local_base_lags_origin(world):
+    """A brief is detached at origin/<base>. With the local base behind origin, the commits it has beyond the
+    local base are on origin/<base>, so nothing would be lost and `done` (MERGE_TARGET=local) passes."""
+    from tests.test_outcomes import push_from_elsewhere
+    push_from_elsewhere(world, "trunk")
+    new(world, "b1", "--brief", "--prompt", "x")
+    r = world.session("done", "b1")
+    assert r.returncode == 0, r.stderr
+    assert not world.wt("b1").exists()
+
+
 def test_done_detached_without_a_base_ref_refuses_cleanly(world):
     """The ref to check against doesn't exist (no origin, no local master): a clean refusal, never git's fatal."""
     new(world, "a1")
