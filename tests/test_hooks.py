@@ -226,6 +226,44 @@ def test_signal_during_setup_kills_a_setup_that_ignores_term(world):
     assert_gone(world)
 
 
+def test_new_killed_during_setup_leaves_a_worktree_done_force_removes(world):
+    """A `new` killed outright during setup (SIGKILL, a crash: no journal replay) leaves a half-made worktree.
+    It is marked from the moment it exists, so `done --force` finishes the job, teardown included."""
+    started = world.tmp / "setup-started"
+    marker = "sleep 30.789"
+    hook(world, "setup", f'touch "{started}"\n{marker}\nexit 0\n')
+    hook(world, "teardown", "exit 0\n")
+    opt_in(world)
+    p = subprocess.Popen([str(SESSION), "new", "a1"], cwd=world.repo, env=world.env, start_new_session=True,
+                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        deadline = time.monotonic() + 30
+        while not started.exists() and p.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert started.exists(), p.communicate(timeout=10)
+        # The launcher and `rex do`, then setup's own process group: nothing is left to undo anything.
+        setup_pgids = {os.getpgid(pid) for pid in sleepers(marker)}
+        os.killpg(p.pid, signal.SIGKILL)
+        for g in setup_pgids:
+            os.killpg(g, signal.SIGKILL)
+        p.communicate(timeout=30)
+    finally:
+        if p.poll() is None:
+            os.killpg(p.pid, signal.SIGKILL)
+        kill_sleepers(marker)
+    time.sleep(1)
+    assert world.wt("a1").exists()
+    assert git(world.repo, "branch", "--list", "agent/a1")
+    assert world.sid_of("proj-a1") is None
+    assert runs(world, "teardown") == []
+    r = world.session("done", "a1", "--force")
+    assert r.returncode == 0, r.stderr
+    (t,) = runs(world, "teardown")
+    assert t["AGENT_SESSION_NAME"] == "a1"
+    assert t["cwd"] == real(world.wt("a1"))
+    assert_gone(world)
+
+
 def test_done_runs_teardown_with_saved_values(world):
     hook(world, "setup", 'echo PORT_X=3101 >> "$AGENT_SESSION_VALUES"\n')
     hook(world, "teardown", "exit 0\n")

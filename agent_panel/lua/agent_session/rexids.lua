@@ -134,14 +134,17 @@ function M.save_inbox(worktree, inbox)
   return true
 end
 
--- Whether `new` made this worktree: it saved a Rex ID (.env or git dir), or the inbox path in the
--- worktree's own git dir (every `new` writes it). A worktree made by hand (a release-* one) has
--- neither, and `ls`, `__ships` and `done` leave it alone.
+-- Whether `new` made this worktree: a non-empty agent-session-inbox (every `new` writes it, right
+-- after `git worktree add`) or agent-session-rex-id in the worktree's own git dir. Git-dir files
+-- only: a .env can be copied from an agent's worktree, the private git dir can't. A worktree made
+-- by hand (a release-* one) has neither, and `ls`, `__ships` and `done` leave it alone.
 function M.made_by_us(worktree)
-  if M.saved(worktree) ~= nil then return true end
-  local f = git_dir_file(worktree, "agent-session-inbox")
-  local text = f and util.read(f)
-  return text ~= nil and text:match("%S") ~= nil
+  for _, name in ipairs({ "agent-session-inbox", "agent-session-rex-id" }) do
+    local f = git_dir_file(worktree, name)
+    local text = f and util.read(f)
+    if text ~= nil and text:match("%S") ~= nil then return true end
+  end
+  return false
 end
 
 -- The agent's open Rex session, by saved ID (else by label), or nil.

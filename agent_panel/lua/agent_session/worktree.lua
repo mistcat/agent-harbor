@@ -35,9 +35,16 @@ local function rollback(cfg, made, err)
     io.stderr:flush()
     pcall(hooks.teardown, cfg, made.setup, { to_stderr = true })
   end
-  local r = util.run({ "git", "-C", cfg.root, "worktree", "remove", "--force", made.wt })
-  io.stdout:write(r.stdout)
-  io.stderr:write(r.stderr)
+  -- Three tries, as `done` gives it: something can still be writing into the folder.
+  for try = 1, 3 do
+    local r = util.run({ "git", "-C", cfg.root, "worktree", "remove", "--force", made.wt })
+    if r.ok or not util.test("-e", made.wt) or try == 3 then
+      io.stdout:write(r.stdout)
+      io.stderr:write(r.stderr)
+      break
+    end
+    util.run({ "sleep", "1" })
+  end
   if made.branch then
     util.run({ "git", "-C", cfg.root, "branch", "-D", made.branch }, { stdout = false, stderr = false })
   end
@@ -83,12 +90,6 @@ local function open_session(cfg, made, name, wt, branch, prompt, claude, values,
   local ok, aerr = rexids.attach(sid)
   if not ok then util.die("couldn't attach to Rex session " .. sid .. ": " .. tostring(aerr)) end
   rexids.save(wt, sid)
-  -- Only a restored agent needs it (the launch env carries the inbox), so a failed write warns.
-  local iok, ierr = rexids.save_inbox(wt, cfg.inbox)
-  if not iok then
-    util.warn("warning: couldn't save the inbox path in " .. wt .. "'s git dir"
-              .. (ierr and (": " .. ierr) or "") .. "; if Rex restores this agent, it won't report")
-  end
   local shell = util.getenv("SHELL")
   if not shell then util.die("SHELL is not set") end
   -- Tests and Server get setup's values too (none: the command is just the shell, as before).
@@ -242,6 +243,12 @@ function M.new(args, cfg, usage)
 
   local sid, values
   local ok, err = pcall(function()
+    -- The made-by-agent-session marker, first: a `new` that dies from here on (even with no rollback)
+    -- leaves a worktree `done --force` can finish. A restored agent's Stop hook reads it too.
+    local iok, ierr = rexids.save_inbox(wt, cfg.inbox)
+    if not iok then
+      util.die("can't save the inbox path in " .. wt .. "'s git dir" .. (ierr and (": " .. ierr) or ""))
+    end
     util.say("== Copying git-ignored files")
     for _, f in ipairs(cfg.copy_files) do
       local rel = f:gsub("/+$", "")
@@ -452,7 +459,10 @@ function M.done(args, cfg, usage)
   local wt = cfg.worktrees .. "/" .. name
   if not util.test("-d", wt) then util.die("no worktree at " .. wt) end
   local real = M.assert_inside(cfg, name)
-  if not rexids.made_by_us(wt) then util.die(name .. " wasn't made by agent-session; not touching it") end
+  if not rexids.made_by_us(wt) then
+    util.die(name .. " wasn't made by agent-session; not touching it (remove it with: git worktree remove "
+             .. wt .. ")")
+  end
   -- Commands run from the main checkout from here on: the caller may be inside the worktree, and
   -- nothing can start in a folder that has been deleted.
   util.args.cwd = cfg.root
@@ -495,7 +505,15 @@ function M.done(args, cfg, usage)
     end
   end
 
-  local sid = rexids.agent_sid(cfg, name)
+  -- With no saved ID only the label is left. Under a prefix it is this repo's; a bare label
+  -- (PREFIX=) is global, so the session holding it may be another repo's: say so, close nothing.
+  local sid
+  if rexids.saved(wt) ~= nil or cfg.prefix ~= "" then
+    sid = rexids.agent_sid(cfg, name)
+  elseif rexids.by_label(name) then
+    util.warn("no saved Rex ID for " .. name .. "; not closing session '" .. name
+              .. "' (close it by hand if it is this agent's)")
+  end
   if sid then
     util.say("== Closing Rex session " .. sid)
     local ok, err = rexids.destroy(sid)
@@ -505,6 +523,7 @@ function M.done(args, cfg, usage)
     end
   end
 
+  hooks.warn_unusable(cfg)
   if cfg.hooks.teardown then
     if cfg.run_hooks then
       util.say("== Running .agent-session/teardown")

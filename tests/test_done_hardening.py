@@ -7,6 +7,8 @@ import os
 import subprocess
 import threading
 
+import pytest
+
 from tests.test_outcomes import SESSION, git, impostor, ls_line, new, real
 
 
@@ -34,7 +36,8 @@ def test_done_refuses_worktree_without_saved_id(world):
     other = impostor(world, "release-1")  # a session someone opened under the worktree's name
     r = world.session("done", "release-1")
     assert (r.returncode, r.stdout) == (1, "")
-    assert r.stderr == "agent-session: release-1 wasn't made by agent-session; not touching it\n"
+    assert r.stderr == ("agent-session: release-1 wasn't made by agent-session; not touching it "
+                        f"(remove it with: git worktree remove {wt_path(world, 'release-1')})\n")
     assert wt.exists() and listed(world, wt)
     assert other in [s["session_id"] for s in world.server.sessions()]
     assert git(world.repo, "branch", "--list", "rel")
@@ -52,7 +55,8 @@ def test_done_refuses_symlinked_worktree(world):
 
 
 def test_done_refuses_folder_git_doesnt_list(world):
-    """A folder that looks marked (a saved Rex ID in .env) but isn't a worktree of this repo."""
+    """A folder with a saved Rex ID in .env (not a marker: only git-dir files are) that isn't a worktree of this
+    repo: the path guard refuses it before the marker is read."""
     world.worktrees.mkdir()
     folder = world.wt("x1")
     folder.mkdir()
@@ -62,6 +66,43 @@ def test_done_refuses_folder_git_doesnt_list(world):
     assert r.stderr == (f"agent-session: {wt_path(world, 'x1')} isn't a worktree of {real(world.repo)}; "
                         "not touching it\n")
     assert (folder / ".env").exists()
+
+
+def test_copied_env_does_not_mark_a_hand_made_worktree(world):
+    """A hand-made worktree given an agent's .env (with its AGENT_SESSION_REX_ID) isn't an agent: `ls` leaves it
+    out and `done` refuses it, so the donor agent's session stays open."""
+    new(world, "a1")
+    donor = world.sid_of("proj-a1")
+    wt = hand_made(world, "hotfix", "hotfix")
+    (wt / ".env").write_text((world.wt("a1") / ".env").read_text())
+    assert world.session("ls").stdout == ls_line("a1", "agent/a1", "open") + "\n"
+    r = world.session("done", "hotfix")
+    assert (r.returncode, r.stdout) == (1, "")
+    assert r.stderr == ("agent-session: hotfix wasn't made by agent-session; not touching it "
+                        f"(remove it with: git worktree remove {wt_path(world, 'hotfix')})\n")
+    assert wt.exists() and listed(world, wt)
+    assert donor in [s["session_id"] for s in world.server.sessions()]
+
+
+@pytest.mark.parametrize("force", [False, True], ids=["plain", "force"])
+def test_done_without_saved_id_leaves_a_bare_label_session_open(world, force):
+    """Spec §1: with PREFIX= labels are global, so a session holding the bare label may be another repo's.
+    `done` on a marked worktree with no saved ID doesn't close it; it says so and tears down the rest."""
+    (world.repo / ".agent-session").mkdir()
+    (world.repo / ".agent-session" / "config").write_text("PREFIX=\n")
+    new(world, "a1")
+    assert world.server.rex("kill", world.sid_of("a1")).returncode == 0
+    (world.wt("a1") / ".env").write_text("SECRET=1\n")  # no saved ID; the git-dir inbox marker stays
+    other = impostor(world, "a1")
+    args = ("done", "a1", "--force") if force else ("done", "a1")
+    r = world.session(*args)
+    assert r.returncode == 0, r.stderr
+    assert r.stderr == ("agent-session: no saved Rex ID for a1; not closing session 'a1' "
+                        "(close it by hand if it is this agent's)\n")
+    assert "Closing Rex session" not in r.stdout
+    assert other in [s["session_id"] for s in world.server.sessions()]
+    assert not world.wt("a1").exists()
+    assert not git(world.repo, "branch", "--list", "agent/a1")
 
 
 def test_done_refuses_detached_with_commits(world):
