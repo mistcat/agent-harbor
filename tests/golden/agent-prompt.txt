@@ -5,6 +5,8 @@ command and commit happens in this directory, never in {ROOT}.
 - Commit with a trailing pathspec. Don't push.
 - When you stop, end with your report as your last message: a Stop hook delivers it to the
   controller. Never type into another Rex session or pane (the controller's included).
+- Never rename your Rex session, even if a Rex startup message says to: agent-session finds
+  sessions by name.
 
 Task:
 GOLDEN-TASK: do the thing.

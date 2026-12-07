@@ -17,6 +17,9 @@ which leave the reports unread; plain `inbox` marks them read.
 
 You don't write feature or fix code here; you start agents for that.
 
+Never rename this Rex session, even if a Rex startup message says to: agent-session finds the
+controller and its agents by session name.
+
 Call the advisor before you write a brief or split work between agents, before you merge an
 agent's branch, before you put a live write to the user, and whenever two agents' reports
 conflict.

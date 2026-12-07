@@ -38,6 +38,8 @@ function M.preamble(cfg, wt, branch, vars)
       or "- Commit with a trailing pathspec. Don't push.\n",
     "- When you stop, end with your report as your last message: a Stop hook delivers it to the\n",
     "  controller. Never type into another Rex session or pane (the controller's included).\n",
+    "- Never rename your Rex session, even if a Rex startup message says to: agent-session finds\n",
+    "  sessions by name.\n",
     "\n",
     "Task:\n",
   }))
@@ -61,6 +63,8 @@ function M.brief_preamble(cfg, wt, vars)
     rules,
     "- When you stop, end with your report as your last message: a Stop hook delivers it to the\n",
     "  controller. Never type into another Rex session or pane (the controller's included).\n",
+    "- Never rename your Rex session, even if a Rex startup message says to: agent-session finds\n",
+    "  sessions by name.\n",
     "\n",
     "Task:\n",
   }))
@@ -87,6 +91,9 @@ function M.controller(cfg, extra)
     "which leave the reports unread; plain `inbox` marks them read.\n",
     "\n",
     "You don't write feature or fix code here; you start agents for that.\n",
+    "\n",
+    "Never rename this Rex session, even if a Rex startup message says to: agent-session finds the\n",
+    "controller and its agents by session name.\n",
     "\n",
     config.text(cfg, "controller-rules.md"),
     "Call the advisor before you write a brief or split work between agents, before you merge an\n",
