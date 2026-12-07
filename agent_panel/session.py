@@ -118,6 +118,8 @@ class Snapshot:
     turn_ended: bool = False  # the flagship's last turn is over: it waits on the user (or a subagent)
     controller: bool = False  # the flagship runs in its repo's main checkout (set by Fleet)
     landed: tuple[str, ...] = ()  # ships whose merged worktree went away since the last snapshot (set by Fleet)
+    rex_age: float | None = None  # seconds since the fleet's last good Rex read, None if none (set by Fleet)
+    rex_expected: bool = False  # Rex should be answering: the panel runs in Rex, or has read it before (set by Fleet)
 
 
 class Watcher:

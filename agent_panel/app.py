@@ -11,7 +11,8 @@ from agent_panel.model import Agent
 from agent_panel.fleet import Fleet
 from agent_panel.session import Snapshot, Watcher
 from agent_panel.sound import Attention, Boomer, FleetCalls
-from agent_panel.tree import render_tree
+from agent_panel.rexstatus import REX_LATE_S, STALE_S
+from agent_panel.tree import fmt_age, render_tree
 
 POLL_S = 0.5
 MIN_HARBOR_ROWS = 8
@@ -22,6 +23,15 @@ def fps_for(agents: list[Agent]) -> float:
     return 10 if any(a.status == "running" for a in agents) else 2
 
 
+
+def rex_mark(snap: Snapshot) -> str:
+    """The header's Rex health: stale once the last good read is late, "no rex" when one is expected and missing."""
+    age = snap.rex_age
+    if age is not None and REX_LATE_S < age <= STALE_S:
+        return f" · rex stale {fmt_age(age)}"
+    if snap.rex_expected and (age is None or age > STALE_S):
+        return " · no rex"
+    return ""
 
 class AgentPanelApp(App):
     CSS = """
@@ -133,9 +143,10 @@ class AgentPanelApp(App):
         fleet = f" · {ships} ships" if ships > 1 else ""
         done = f" · {retired} done" if retired else ""
         sid = f" · {snap.session_id[:8]}" if snap.session_id else ""  # none yet: a ship Rex lists before its transcript
-        self._show(header, Text(f"agent-panel{sid} · {self.waiting_dir.name}{fleet}{done}"))
+        self._show(header, Text(f"agent-panel{sid} · {self.waiting_dir.name}{fleet}{done}{rex_mark(snap)}"))
         width = tree.size.width or self.size.width
-        rendered = render_tree(agents, width, self.frame, snap.advisor_model)
+        rendered = render_tree(agents, width, self.frame, snap.advisor_model, now=time.time(),
+                               max_lines=int(self.size.height * TREE_MAX_FRAC))
         self._show(tree, rendered)
         self.paint_harbor(agents, rendered.plain.count("\n") + 1)
 

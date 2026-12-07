@@ -1,4 +1,5 @@
 import argparse
+import os
 import sys
 from pathlib import Path
 
@@ -39,8 +40,9 @@ def main(argv: list[str] | None = None) -> int:
     # The flagship follows --cwd and tolerates a project dir that doesn't exist yet; the repo's other
     # git worktrees each add a ship with its own flotilla.
     # Rex says which ships are blocked (agent-session __ships, never autostarting Rex); without it, transcripts only.
+    # Rex sets REX_BLOCK in every pane, so inside Rex a missing read shows as "no rex" in the header.
     watcher = Fleet(cwd, args.config_dir, pinned=args.session, also_repos=[p.resolve() for p in args.also_repo],
-                    rex=RexStatus())
+                    rex=RexStatus(), in_rex="REX_BLOCK" in os.environ)
     sounds = players(not args.no_sound)
     AgentPanelApp(watcher, cwd, sounds["cannon"], captain=not args.no_captain, keep_done=args.keep_done,
                  attention=sounds["deep"], ahoy=sounds["ahoy"], pinned=args.session).run()

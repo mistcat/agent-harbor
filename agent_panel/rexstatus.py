@@ -25,6 +25,7 @@ BACKOFF_S = 10.0  # after a failed read (no Rex server, say), wait this long bef
 # How long the last good read stands in for failed ones. Six backoffs: a Rex restart or a few slow reads ride it
 # out, while a Rex that has really gone stops flagging ships blocked within a minute.
 STALE_S = 60.0
+REX_LATE_S = 15.0  # a last good read older than this shows as stale in the panel's header
 
 
 def run_bounded(argv, *, timeout, **kw) -> subprocess.CompletedProcess:

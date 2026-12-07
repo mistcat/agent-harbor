@@ -98,3 +98,86 @@ def test_blocked_row_shows_the_flag_and_the_kind():
         assert all(len(l) <= w for l in lines(ags, width=w))
     assert lines(ags, width=25)[0].rstrip().endswith(BLOCKED_FLAG)  # the kind goes last
     assert BLOCKED_FLAG not in "\n".join(lines([ag("main", None, 0, "main", status="idle")]))
+
+
+# ---- The second line under a ship's root (Task 5) ----
+
+NOW = 1_800_000_000.0
+
+
+def iso(epoch):
+    from datetime import datetime, timezone
+    return datetime.fromtimestamp(epoch, timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def tree(agents, width=60, now=NOW, max_lines=None):
+    return render_tree(agents, width, 0, None, now=now, max_lines=max_lines).plain.split("\n")
+
+
+def test_fmt_age():
+    from agent_panel.tree import fmt_age
+    assert fmt_age(45) == "45s"
+    assert fmt_age(185) == "3m"
+    assert fmt_age(7300) == "2h"
+    assert fmt_age(4 * 86400 + 5) == "4d"
+    assert fmt_age(59.9) == "59s" and fmt_age(-3) == "0s"
+
+
+def test_working_ship_shows_its_activity():
+    ls = tree([ag("main", None, 0, "main", rex_state="working", rex_msg="Writing …/probe.txt")])
+    assert ls[1] == "   ↳ Writing …/probe.txt"
+
+
+def test_blocked_ship_shows_the_question_and_the_wait():
+    a = ag("main", None, 0, "main", status="blocked", blocked_kind="question", blocked_msg="Which branch?",
+           rex_state="blocked", rex_msg="Which branch?", rex_since=iso(NOW - 185))
+    assert tree([a])[1] == "   ↳ Which branch? · waited 3m"
+
+
+def test_blocked_ship_without_a_message_or_a_time():
+    a = ag("main", None, 0, "main", status="blocked", rex_state="blocked", rex_since=iso(NOW - 185))
+    assert tree([a])[1] == "   ↳ waited 3m"
+    b = ag("main", None, 0, "main", status="blocked", blocked_msg="Q?", rex_state="blocked", rex_since="soon")
+    assert tree([b])[1] == "   ↳ Q?"
+
+
+def test_closed_ship_says_so():
+    a = ag("x/main", None, 0, "x", ship="x", status="idle", rex_open=False)
+    assert tree([ag("main", None, 0, "main"), a])[2] == "   ↳ session closed"
+
+
+def test_subagents_and_roots_with_nothing_to_say_get_no_second_line():
+    agents = [ag("main", None, 0, "main", rex_open=True, rex_state="idle"),
+              ag("a1", "main", 1, rex_state="working", rex_msg="not a root"),
+              ag("x/main", None, 0, "x", ship="x", rex_state="working")]  # working, but no message
+    assert len(tree(agents)) == 3 and not any("↳" in l for l in tree(agents))
+
+
+def test_detail_lines_drop_when_narrow_or_short():
+    agents = [ag("main", None, 0, "main", rex_state="working", rex_msg="busy"), ag("a1", "main", 1),
+              ag("x/main", None, 0, "x", ship="x", rex_open=False)]
+    assert len(tree(agents)) == 5
+    assert len(tree(agents, width=39)) == 3
+    short = tree(agents, max_lines=4)
+    assert len(short) == 3 and not any("↳" in l for l in short)
+    assert len(tree(agents, max_lines=5)) == 5
+    assert len(render_tree(agents, 60, 0, None).plain.split("\n")) == 3  # no `now`: no detail lines
+
+
+def test_detail_line_is_cut_to_the_width():
+    from rich.cells import cell_len
+    ls = tree([ag("main", None, 0, "main", rex_state="working", rex_msg="x" * 200)], width=50)
+    assert all(cell_len(l) <= 50 for l in ls) and ls[1].endswith("…")
+
+
+def test_detail_line_is_dim():
+    t = render_tree([ag("main", None, 0, "main", rex_state="working", rex_msg="busy")], 60, 0, None, now=NOW)
+    start = t.plain.index("↳")
+    assert any(s.start <= start < s.end and "dim" in str(s.style) for s in t.spans)
+
+
+def test_detail_parts_in_priority_order():
+    from agent_panel.tree import detail_parts
+    a = ag("main", None, 0, "main", rex_open=False, status="blocked", blocked_msg="Q?", rex_state="blocked",
+           rex_since=iso(NOW - 45))
+    assert detail_parts(a, NOW) == ["session closed", "Q? · waited 45s"]

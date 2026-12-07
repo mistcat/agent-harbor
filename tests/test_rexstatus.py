@@ -410,3 +410,53 @@ def test_closed_flagship_without_transcript_still_waits(tmp_path):
     """__ships always lists the controller, closed too: that alone is no session to show."""
     fleet, _, _ = fleet_of(tmp_path, {}, transcripts=("alpha",), closed=("controller",))
     assert fleet.poll() is None
+
+
+# ---- The header's Rex mark (Task 5) ----
+
+def test_fleet_reports_how_old_its_rex_read_is(tmp_path):
+    clock = [100.0]
+    root, (alpha, beta) = repo_with_worktrees(tmp_path)
+    cfg = tmp_path / "cfg"
+    flotilla(cfg, root, "ctrl")
+    run = SeqRunner(ships_json(root, {"alpha": alpha, "beta": beta}, {}), None)
+    fleet = Fleet(root, cfg, rex=RexStatus(runner=run, exe=EXE, background=False, clock=lambda: clock[0]))
+    first = fleet.poll()
+    assert (first.rex_age, first.rex_expected) == (0.0, True)
+    clock[0] += 40
+    later = fleet.poll()  # this read fails: the last good one is 40 s old
+    assert (later.rex_age, later.rex_expected) == (40.0, True)
+
+
+def test_rex_is_expected_inside_rex_before_any_read(tmp_path):
+    root, _ = repo_with_worktrees(tmp_path)
+    cfg = tmp_path / "cfg"
+    flotilla(cfg, root, "ctrl")
+
+    def fleet(**kw):
+        return Fleet(root, cfg, rex=RexStatus(runner=FakeRunner(code=1), exe=EXE, background=False), **kw)
+
+    assert (fleet().poll().rex_age, fleet().poll().rex_expected) == (None, False)
+    assert fleet(in_rex=True).poll().rex_expected is True
+    no_rex = Fleet(root, cfg, in_rex=True).poll()
+    assert (no_rex.rex_age, no_rex.rex_expected) == (None, False)
+
+
+def test_cli_says_whether_the_panel_runs_inside_rex(monkeypatch):
+    from agent_panel import cli
+    seen = {}
+
+    class App:
+        def __init__(self, watcher, *a, **kw):
+            seen["in_rex"] = watcher.in_rex
+
+        def run(self):
+            pass
+
+    monkeypatch.setattr("agent_panel.app.AgentPanelApp", App)
+    monkeypatch.setenv("REX_BLOCK", "block:1")
+    cli.main(["--no-sound"])
+    assert seen["in_rex"] is True
+    monkeypatch.delenv("REX_BLOCK")
+    cli.main(["--no-sound"])
+    assert seen["in_rex"] is False

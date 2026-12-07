@@ -143,3 +143,26 @@ def test_header_without_a_session_id_leaves_that_segment_out():
             await pilot.pause(0.7)
             assert str(app.query_one("#header").content) == "agent-panel · demo"
     run(go())
+
+
+def test_header_marks_stale_and_missing_rex():
+    from agent_panel.session import Snapshot
+    from tests.test_tree import ag
+
+    def snap(age, expected):
+        return Snapshot("abcdef123456", [ag("main", None, 0, "main")], 0, None, rex_age=age, rex_expected=expected)
+
+    async def header(s):
+        app = AgentPanelApp(OneSnapshot(s), Path("/proj/demo"))
+        async with app.run_test(size=(60, 20)) as pilot:
+            await pilot.pause(0.7)
+            return str(app.query_one("#header").content)
+
+    base = "agent-panel · abcdef12 · demo"
+    assert run(header(snap(40.0, True))) == base + " · rex stale 40s"
+    assert run(header(snap(None, True))) == base + " · no rex"
+    assert run(header(snap(61.0, True))) == base + " · no rex"
+    assert run(header(snap(3.0, True))) == base
+    assert run(header(snap(15.0, True))) == base
+    assert run(header(snap(None, False))) == base
+    assert run(header(snap(40.0, False))) == base + " · rex stale 40s"

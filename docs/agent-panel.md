@@ -106,7 +106,7 @@ Boat size follows token burn (input + cache creation + output, counted once per 
 | 50k to 300k | sloop |
 | 300k and up | galleon |
 
-Row marks: `✓` done, a spinner for running, `·` idle, `⚑ <kind>` blocked (just `⚑` when the row is too narrow). A `?` after a label means the subagent could not be matched to a parent call and is shown under main; so is one of two subagents whose transcripts each name the other as parent.
+Row marks: `✓` done, a spinner for running, `·` idle, `⚑ <kind>` blocked (just `⚑` when the row is too narrow). A ship's row can have a dim second line under it, `↳`, saying what Rex knows of that ship: `session closed`, a blocked ship's question and how long it has waited (`Which branch? · waited 3m`), or what a working Claude reports it is doing (`Writing …/probe.txt`). Second lines go first when space is short: none below 40 columns, and none at all when they would push the tree past its share of the pane. Every ship `agent-session __ships` lists gets a row, also before its Claude has written a transcript; such a row shows `?` for the model and takes its status from Rex alone. The header ends in `rex stale 40s` when the last good Rex read is more than 15 seconds old, and in `no rex` when the panel runs inside Rex (or has read it before) and has no read from the last minute. A `?` after a label means the subagent could not be matched to a parent call and is shown under main; so is one of two subagents whose transcripts each name the other as parent.
 
 Quit with ctrl+q.
 

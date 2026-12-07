@@ -144,7 +144,7 @@ class Fleet:
                  list_worktrees: Callable[[Path], list[Path]] = git_worktrees, also_repos: list[Path] = (),
                  rex: RexStatus | None = None,
                  worktree_heads: Callable[[Path], dict | None] = git_worktree_heads,
-                 landed: Callable[[Path, str | None, str | None], bool] = git_landed):
+                 landed: Callable[[Path, str | None, str | None], bool] = git_landed, in_rex: bool = False):
         self.cwd = cwd.resolve()
         self.also_repos = list(also_repos)
         self.config_dir = config_dir
@@ -157,6 +157,7 @@ class Fleet:
         self._main: Path | None = None  # the flagship repo's main checkout (git lists it first)
         self._own: Path | None = None  # the worktree the flagship runs in
         self.rex = rex
+        self.in_rex = in_rex  # the panel runs in a Rex pane (the caller says so: Fleet never reads the environment)
         self._heads_of = worktree_heads
         self._landed_check = landed
         self._heads: dict[Path, tuple[str | None, str | None]] | None = None  # the controller's last listing
@@ -272,4 +273,7 @@ class Fleet:
                 if (listed := ship_at(read, path)) is not None:
                     agents[i] = _apply_rex(agents[i], listed)
         landed, self._landed = tuple(self._landed), []
-        return replace(snap, agents=agents, controller=self.controller, landed=landed)
+        age = self.rex.age(self._main) if self.rex is not None and self._main is not None else None
+        expected = self.rex is not None and (self.in_rex or age is not None)
+        return replace(snap, agents=agents, controller=self.controller, landed=landed, rex_age=age,
+                       rex_expected=expected)

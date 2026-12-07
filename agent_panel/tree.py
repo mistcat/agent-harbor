@@ -12,6 +12,8 @@ BAR_STEPS = (1_000, 10_000, 50_000, 200_000, 1_000_000)
 MIN_LABEL = 4
 BLOCKED_FLAG = "⚑" if cell_len("⚑") == 1 else "!"  # a signal flag: this ship's Claude waits on you (from Rex)
 BLOCKED_STYLE = "bold red"  # as the harbor's flag
+DETAIL_MIN_WIDTH = 40  # narrower than this, a ship's root gets no second line
+DETAIL_PREFIX = "   ↳ "
 
 
 def fmt_burn(n: int) -> str:
@@ -20,6 +22,50 @@ def fmt_burn(n: int) -> str:
     if n < 1_000_000:
         return f"{n / 1000:.0f}k"
     return f"{n / 1_000_000:.1f}M"
+
+
+def fmt_age(seconds: float) -> str:
+    """How long, floored to one unit: 45s, 3m, 2h, 4d."""
+    s = max(int(seconds), 0)
+    if s < 60:
+        return f"{s}s"
+    if s < 3600:
+        return f"{s // 60}m"
+    if s < 86400:
+        return f"{s // 3600}h"
+    return f"{s // 86400}d"
+
+
+def _epoch(ts: str | None) -> float | None:
+    try:
+        return datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp() if ts else None
+    except (ValueError, AttributeError, TypeError):
+        return None
+
+
+def detail_parts(a: Agent, now: float) -> list[str]:
+    """What a ship's second line says, most important first (Rex's view of the ship)."""
+    parts = []
+    if a.rex_open is False:
+        parts.append("session closed")
+    if a.status == "blocked":
+        since = _epoch(a.rex_since)
+        waited = None if since is None else f"waited {fmt_age(now - since)}"
+        text = " · ".join(x for x in (a.blocked_msg, waited) if x)
+        if text:
+            parts.append(text)
+    elif a.rex_state == "working" and a.rex_msg:
+        parts.append(a.rex_msg)
+    return parts
+
+
+def _detail_line(parts: list[str], width: int) -> Text:
+    line = DETAIL_PREFIX + " · ".join(parts)
+    if cell_len(line) > width:
+        while line and cell_len(line) > width - 1:
+            line = line[:-1]
+        line += "…"
+    return Text(line, style="dim")
 
 
 def bar(burn: int) -> str:
@@ -99,12 +145,15 @@ def _advisor_line(main: Agent, advisor_model: str | None) -> Text:
     return t
 
 
-def render_tree(agents: list[Agent], width: int, frame: int, advisor_model: str | None) -> Text:
+def render_tree(agents: list[Agent], width: int, frame: int, advisor_model: str | None, now: float | None = None,
+                max_lines: int | None = None) -> Text:
+    """The tree. Given `now`, each ship's root with something to say gets a dim second line, unless the width is
+    under DETAIL_MIN_WIDTH or the tree with them would run past `max_lines` (then they all go, first)."""
     width = max(width, 8)
-    out = Text(no_wrap=True)
     main = next((a for a in agents if a.flagship), None)
     # The advisor line closes the flagship's flotilla, before any other ship's rows.
     after = max((i for i, a in enumerate(agents) if not a.ship), default=-1)
+    lines: list[tuple[Text, bool]] = []  # (line, is a detail line)
     for i, a in enumerate(agents):
         sibling_after = False
         for b in agents[i + 1:]:
@@ -113,10 +162,18 @@ def render_tree(agents: list[Agent], width: int, frame: int, advisor_model: str 
             if b.depth == a.depth:
                 sibling_after = True
                 break
-        out.append_text(_row(a, not sibling_after, width, frame))
-        out.append("\n")
+        lines.append((_row(a, not sibling_after, width, frame), False))
+        if now is not None and a.parent_id is None and width >= DETAIL_MIN_WIDTH:
+            parts = detail_parts(a, now)
+            if parts:
+                lines.append((_detail_line(parts, width), True))
         if i == after and main and main.advisor_calls:
-            out.append_text(_advisor_line(main, advisor_model))
-            out.append("\n")
+            lines.append((_advisor_line(main, advisor_model), False))
+    if max_lines is not None and len(lines) > max_lines:
+        lines = [x for x in lines if not x[1]]
+    out = Text(no_wrap=True)
+    for line, _ in lines:
+        out.append_text(line)
+        out.append("\n")
     out.rstrip()  # no trailing blank line: widget height must equal the line count
     return out
