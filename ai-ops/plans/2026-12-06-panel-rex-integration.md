@@ -92,6 +92,11 @@ worktree), sections c, d and e. "c1" to "c8" and "d1" to "d12" below are that re
 
 ## Verified current state (file:line, opened 2026-12-06 at 121de48)
 
+Phase 0 and 1 cites re-opened 2026-12-07 at 4132e51. Two had moved: `util.lua`'s `util.json`, and the
+README's panel text, which now lives in `docs/agent-panel.md`. One claim no longer holds: the server in
+use and the `rex` on PATH are now 1.0.2-preview.1, API 37, the same binary `find_rex` picks, so the
+"both binaries" runs are one run.
+
 - `agent_panel/rexstatus.py:64-71`: `_parse` keeps `{path: status}` only. `:21-27`: `TIMEOUT_S` 2,
   `REFRESH_S` 2, `AGENT_REFRESH_S` 10, `BACKOFF_S` 10, `STALE_S` 60. `:113-128`: `statuses()` returns
   the last good read until it is older than `STALE_S`. `:134-137`: `age()`, called by nothing.
@@ -101,7 +106,7 @@ worktree), sections c, d and e. "c1" to "c8" and "d1" to "d12" below are that re
   only when `state == "blocked"`. `:59-67`: the base branch rule lives inside `git_landed`.
 - `agent_panel/model.py:5-28`: `Agent`. `status` is `Literal["running","done","idle","blocked"]`
   (`:14`). `harbor.py:352` and `sound.py:64,146-151` branch on it.
-- `agent_panel/tree.py:39-46`: `_mark` draws the kind only. `:59-72`: the truncation order.
+- `agent_panel/tree.py:39-46`: `_mark` draws the kind only. `:59-71`: the truncation order.
   `:102-122`: `render_tree(agents, width, frame, advisor_model)`.
 - `agent_panel/app.py:16`: `POLL_S` 0.5. `:134`: the header string. `:135-138`: the tree is rendered
   at the widget width and its line count sizes the harbor. `:18,142`: `TREE_MAX_FRAC` 0.6.
@@ -122,7 +127,7 @@ worktree), sections c, d and e. "c1" to "c8" and "d1" to "d12" below are that re
   new Claude block. `:140`: the strict liveness check. `:222`: the git-dir ID copy. `:276-298`:
   `solo`, which has no worktree.
 - `agent_panel/lua/agent_session/inspect.lua:42-51`: the `LS_VALUES` columns of `ls`.
-- `agent_panel/lua/agent_session/util.lua:338-356`: `util.json` prints an empty plain table as `[]`.
+- `agent_panel/lua/agent_session/util.lua:342-359`: `util.json` prints an empty plain table as `[]`.
 - `examples/rex/harbor-actions.lua:24-40`: a second copy of the Claude-block rule. `:74-99`: it scans
   every session, with no worktree path. `examples/rex/README.md:13-15`: users load it with `dofile`.
 - `bin/agent-stop-hook:38-48`: the controller branch saves `session_id` only, to the file named by
@@ -179,9 +184,9 @@ worktree), sections c, d and e. "c1" to "c8" and "d1" to "d12" below are that re
    command's status. Task 11 shows "tests running" and "tests shell exited (N)" instead.
 8. d12 "comes with Goal 3", but its data exists now (`rexstatus.py:134-137`). Task 5 builds the
    header mark on polling, and Task 15 feeds it from the stream.
-9. Three of the review's README citations are off. The read-only promise is at `README.md:121-129`
-   (not `:138`), "Ships from `--also-repo` show transcript status only" at `:112` (not `:124`), and
-   the 30-minute bound at `:215` (not `:227`).
+9. Three of the review's README citations are off. The panel text has since moved from `README.md`
+   to `docs/agent-panel.md`: the read-only promise is at `docs/agent-panel.md:113-121`, "Ships from
+   `--also-repo` show transcript status only" at `:10`, and the 30-minute bound at `:95`.
 
 ## OPEN QUESTIONS
 
@@ -343,7 +348,7 @@ Controller and Nate only. Use a scratch repo, never a client repo.
 **Files:**
 - Modify: `agent_panel/rexstatus.py:64-71,113-128`, `agent_panel/model.py:5-28`,
   `agent_panel/fleet.py:89-95,156-215`, `agent_panel/app.py:134`, `agent_panel/sound.py:111-162`,
-  `README.md:119`
+  `docs/agent-panel.md:17`
 - Test: `tests/test_rexstatus.py`, `tests/test_fleet.py`, `tests/test_harbor.py`,
   `tests/test_fleet_sounds.py`
 
@@ -372,7 +377,7 @@ Controller and Nate only. Use a scratch repo, never a client repo.
 - `test_a_ship_first_seen_blocked_or_ended_stays_quiet` and
   `test_a_status_seen_first_is_still_the_baseline` (`tests/test_fleet_sounds.py:91-99`): keep. Both
   feed the ship in the first snapshot, which is the "blocked when the panel starts" case.
-- `README.md:119`, "A ship seen for the first time never sounds.": change to say that a ship
+- `docs/agent-panel.md:17`, "A ship seen for the first time never sounds.": change to say that a ship
   already blocked, or with its turn already ended, when the panel starts is silent, and one that
   joins later in either state sounds once (deep cannon for blocked, cannon for a check-in).
 - `sound.py:116-118` (the class docstring's baseline sentence): change to match, for both calls.
@@ -425,7 +430,7 @@ Controller and Nate only. Use a scratch repo, never a client repo.
     and `"blocked"` as today. Placeholders are built as the Interfaces block says.
   - `app.py:134`: when `snap.session_id` is empty, the header leaves that segment out
     (`agent-panel · <dir>…`).
-  - `sound.py`: the baseline rule above. `README.md:119`: the new sentence; run `prose-preflight`.
+  - `sound.py`: the baseline rule above. `docs/agent-panel.md:17`: the new sentence; run `prose-preflight`.
 - [ ] **Step 4:** Run `.venv/bin/pytest -q`. Expected: PASS.
 - [ ] **Step 5: Commit** `"Panel: every ship Rex lists has a row, with or without a transcript"`.
 
@@ -433,7 +438,7 @@ Controller and Nate only. Use a scratch repo, never a client repo.
 
 **Files:**
 - Modify: `agent_panel/tree.py:102-122`, `agent_panel/app.py:130-138`,
-  `agent_panel/session.py:112-120`, `agent_panel/fleet.py`, `agent_panel/cli.py:42-43`, `README.md:229`
+  `agent_panel/session.py:112-120`, `agent_panel/fleet.py`, `agent_panel/cli.py:42-43`, `docs/agent-panel.md:109`
 - Test: `tests/test_tree.py`, `tests/test_app.py`, `tests/test_fleet.py`
 
 **Interfaces:**
@@ -484,8 +489,8 @@ compares whole snapshots, so `in_rex` must default to `False`. `test_fleet_rende
 - [ ] **Step 3:** Run them. Expected: FAIL.
 - [ ] **Step 4: Implement** as the Interfaces block says. `app.paint` passes `now=time.time()` and
   `max_lines=int(self.size.height * TREE_MAX_FRAC)`. Add the second line and the header mark to
-  the README's row-marks paragraph.
-- [ ] **Step 5:** Run `.venv/bin/pytest -q`. Expected: PASS. Run `prose-preflight README.md`.
+  the row-marks paragraph (`docs/agent-panel.md:109`).
+- [ ] **Step 5:** Run `.venv/bin/pytest -q`. Expected: PASS. Run `prose-preflight docs/agent-panel.md`.
 - [ ] **Step 6: Commit** `"Panel: a second line per ship (activity, question, time waited) and a Rex health mark"`.
 
 ### Task 6: `__ships` returns the whole status record (c6, first half)
@@ -546,7 +551,7 @@ Build only on Task 3's first gate branch.
 
 **Files:**
 - Modify: `agent_panel/rexstatus.py`, `agent_panel/fleet.py` (`_apply_rex`), `agent_panel/tree.py:39-46`,
-  `README.md:112,215,229`
+  `docs/agent-panel.md:10,95,109`
 - Test: `tests/test_rexstatus.py`, `tests/test_tree.py`
 
 **Interfaces:**
@@ -587,9 +592,9 @@ with the tests below; its two assertions flip. `test_rex_unavailable_keeps_trans
   - `test_unknown_state_is_ignored`: state `"paused"`: transcript status.
   - `test_error_gets_its_own_mark`: the row ends with `"✗"` and the second line is `"   ↳ error: boom"`.
 - [ ] **Step 2:** Run them. Expected: FAIL.
-- [ ] **Step 3: Implement.** Update `fleet.py`'s module docstring (`:4-5`), and in the README the
-  "Only Rex's `blocked` changes a status" sentence (`:112`), the "Running and idle" paragraph
-  (`:215`) and the row marks (`:229`). Run `prose-preflight README.md`.
+- [ ] **Step 3: Implement.** Update `fleet.py`'s module docstring (`:4-5`), and in `docs/agent-panel.md` the
+  "Only Rex's `blocked` changes a status" sentence (`:10`), the "Running and idle" paragraph
+  (`:95`) and the row marks (`:109`). Run `prose-preflight docs/agent-panel.md`.
 - [ ] **Step 4:** Run `.venv/bin/pytest -q`. Expected: PASS. `tests/test_fleet_sounds.py` and
   `tests/test_sound.py` must pass unchanged: sounds still key on `status`, `turn_ended` and
   `blocked_at`.
@@ -598,7 +603,7 @@ with the tests below; its two assertions flip. `test_rex_unavailable_keeps_trans
 ### Task 8: `--also-repo` ships get Rex status (c7)
 
 **Files:**
-- Modify: `agent_panel/fleet.py:167-171,209-213`, `README.md:112` (drop "Ships from `--also-repo`
+- Modify: `agent_panel/fleet.py:167-171,209-213`, `docs/agent-panel.md:10` (drop "Ships from `--also-repo`
   show transcript status only")
 - Test: `tests/test_rexstatus.py`
 
