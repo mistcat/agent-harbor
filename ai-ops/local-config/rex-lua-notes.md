@@ -473,3 +473,58 @@ created, destroyed, renamed and child-exited events weren't triggered while it r
 
 **Claude Code's own guard.** A standalone `sleep 90` in a Bash call was blocked by Claude Code, which suggests a
 Monitor or a background run. A long foreground wait needs a different command (a script that sleeps).
+
+## Event stream spike (2026-12-07, panel and Rex plan Task 2)
+
+Private server only (`rex server run` as `tests/rexserver.py` starts it), never the server in use. One binary:
+`rex 1.0.2-preview.1`, API 37. The `rex` on PATH and the one `find_rex` picks are the same version now, so the
+plan's second column is the same run. The harness was a throwaway script in the scratchpad: a stream child
+(`rex -S <sock> --autostart=false do --all spike_watch.lua`, read through a pipe), then separate `rex` calls to
+create a session whose Claude block prints `state=working`, then `state=blocked:kind=question`, waits, and exits 3,
+then rename it, then kill it. A second session made before the stream started was renamed too.
+
+`spike_watch.lua` writes through `io.open("/dev/stdout", "w")` with `rex.json.encode` (it exists in 1.0.2), one
+line per event, and a `tick` line from `rex.every(1, …)`. It never calls `session.attach`.
+
+**Events, without any attach:**
+
+| Event | Arrived | `ctx` | Fields on `ev` |
+| --- | --- | --- | --- |
+| `terminal.program_status_changed` | yes, once per report | `session_id`, `block_id` | `id` (`""` for the root), `reason` (`report`), `record`: `state`, `kind` (blocked only), `msg`, `app`, `effective_app`, `updated_at`, `owner` |
+| `terminal.program_status_removed` | yes, when the program exited | `session_id`, `block_id` | `ids` (`[""]`), `reason` (`child_exited`) |
+| `terminal.child_exited` | yes | `session_id`, `block_id` | `exit_code` 3, `error` `"exit status 3"` |
+| `session_created` | yes | none | `session` (`{session_id, label}`) |
+| `session_destroyed` | yes, on `rex kill` | none | `session_id` |
+| `session_label_changed` | yes, also for the session made before the stream | `session_id` | `label` |
+
+- `record.owner` is there: `{name, pid}` of the foreground process when the report arrived. Here it was `bash`,
+  the block's own script, so `owner.name` is not the program that reports (a fake Claude run by Python would show
+  `python3.x`). `app` and `effective_app` were both `claude-code`.
+- Every `ev` also carries `type`, `source` and a `payload` copy of its fields. Server events have no
+  `ctx.session_id`.
+- `rex.every` fires while handlers are registered: about one `tick` a second.
+- The stream child is listed by `session.list_clients` on every session, the ones made before it started too.
+  Its connection shows as an ordinary `cli` client.
+
+**Reads after `session.attach_all`, from a fresh `rex do -e`:**
+
+- With no attach, `session.view` fails: `stream is not attached to session … (status=409 code=conflict)`.
+  `session.set_label` fails the same way.
+- `rex.call("session.attach_all", { event_scope = "session" })` returns `{ sessions = … }`. After it,
+  `session.view` and the block's `program_status` both work with no `session.attach`.
+- `session.list_clients` then lists only the stream child. The `attach_all` connection is not listed, during
+  the call or after it.
+
+**Stopping:**
+
+- Reader closes the pipe: the next `tick` write fails, the handler calls `rex.stop(0)`, and the child exits 0
+  within 1.2 to 1.7 s.
+- SIGTERM: exit 130 at once, `Error: interrupted` on stderr (as section 3).
+
+**Gate (plan Task 2 Step 7), on this binary:**
+
+- Events arrive without attach: Phase 4 as written (no `attach_all` in `watch.lua`).
+- Reads after `attach_all` work and leave no client listed: Task 6 builds its Step 5.
+- `rex.every` works: Task 14 keeps the heartbeat, and Task 15 keeps its silence rule.
+- Not checked here, since it needs the server in use: whether the same holds on an older server. Task 3 checks
+  the stream there.
