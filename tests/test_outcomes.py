@@ -338,6 +338,24 @@ def test_agent_without_saved_id_falls_back_to_the_label(world):
     assert world.sid_of("proj-a1") is None
 
 
+@pytest.mark.parametrize("line,tabs", [("", ["Agent", "Tests"]), ("TESTS_TAB=1\n", ["Agent", "Tests"]),
+                                       ("TESTS_TAB=0\n", ["Agent"])],
+                         ids=["default", "on", "off"])
+def test_tests_tab_follows_config(world, line, tabs):
+    write_config(world, "config", line)
+    new(world, "a1")
+    sid = world.sid_of("proj-a1")
+    assert [w["label"] for w in world.server.windows(sid)] == tabs
+
+
+def test_new_without_tests_tab_needs_no_shell(world):
+    # SHELL is only for the Tests tab: with TESTS_TAB=0, an unset SHELL doesn't stop `new`.
+    write_config(world, "config", "TESTS_TAB=0\n")
+    r = with_env(world, {"SHELL": ""}, SESSION, "new", "a1")
+    assert r.returncode == 0, r.stderr
+    assert [w["label"] for w in world.server.windows(world.sid_of("proj-a1"))] == ["Agent"]
+
+
 def test_config_prefix_labels_session_and_names_inbox(world):
     cfg = world.repo / ".agent-session"
     cfg.mkdir()
@@ -373,6 +391,9 @@ BAD_CONFIG = [
     ('CONTROLLER_MODEL=a"b', "agent-session: config: CONTROLLER_MODEL may only use a-z 0-9 . [ ] -: 'a\"b'"),
     ('ADVISOR_MODEL=x","y', "agent-session: config: ADVISOR_MODEL may only use a-z 0-9 . [ ] -: 'x\",\"y'"),
     ("PANEL=yes", "agent-session: config: PANEL must be 0 or 1: 'yes'"),
+    ("TESTS_TAB=2", "agent-session: config: TESTS_TAB must be 0 or 1: '2'"),
+    ("TESTS_TAB=yes", "agent-session: config: TESTS_TAB must be 0 or 1: 'yes'"),
+    ("TESTS_TAB=", "agent-session: config: TESTS_TAB must be 0 or 1: ''"),
     ("COPY_FILES=.env ../x", "agent-session: config: COPY_FILES entries must be relative paths without '..': '../x'"),
     ("COPY_FILES=/etc/passwd", "agent-session: config: COPY_FILES entries must be relative paths without '..': '/etc/passwd'"),
     ("COPY_FILES=a/../b", "agent-session: config: COPY_FILES entries must be relative paths without '..': 'a/../b'"),

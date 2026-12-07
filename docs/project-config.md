@@ -26,6 +26,7 @@ Config keys. A value with no default listed behaves as if the key were absent.
 | `CONTROLLER_MODEL`, `ADVISOR_MODEL` | Models for the controller and its advisor (`AGENT_SESSION_CONTROLLER_MODEL` / `AGENT_SESSION_ADVISOR_MODEL` and the `--model` / `--advisor` flags override) | `sonnet`, `fable` |
 | `PANEL` | `0` or `1`: open `agent-panel` beside Claude | `1` |
 | `PANEL_ARGS` | Extra words for `agent-panel` (a leading `~/` is expanded) | none |
+| `TESTS_TAB` | `0` or `1`: open a Tests tab with every agent, a shell in that agent's worktree. It is most useful with worktrees, since it opens there with setup's values in its environment, so nobody has to find the directory and open a terminal there. Set `TESTS_TAB=0` to skip it. `--server` opens its Server tab either way | `1` |
 | `PUSH` | `never`: the preamble says "Don't push." `task`: "Don't push or open a PR unless the task says to." | `never` |
 | `MERGE_TARGET` | `local` or `origin`: what `done` checks merges against (see below) | `local` |
 | `BRIEF_DIR` | Where a brief writes its report: a relative path in the main checkout, no `..` | `docs/briefs` |

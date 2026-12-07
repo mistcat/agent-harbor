@@ -67,6 +67,9 @@ function M.parse(cfg, path)
       elseif key == "PANEL" then
         if val ~= "0" and val ~= "1" then util.die("config: PANEL must be 0 or 1: '" .. val .. "'") end
         cfg.panel = val
+      elseif key == "TESTS_TAB" then
+        if val ~= "0" and val ~= "1" then util.die("config: TESTS_TAB must be 0 or 1: '" .. val .. "'") end
+        cfg.tests_tab = val
       elseif key == "CONTROLLER_LABEL" then
         if not (val:match("^[a-z0-9][a-z0-9%-]*$") and #val <= 41) then
           util.die("config: CONTROLLER_LABEL must match ^[a-z0-9][a-z0-9-]{0,40}$: '" .. val .. "'")
@@ -140,6 +143,7 @@ function M.load(root)
     controller_model = "sonnet",
     advisor_model = "fable",
     panel = "1",
+    tests_tab = "1",
     launch_wrapper = {},
     merge_target = "local",
     brief_dir = "docs/briefs",

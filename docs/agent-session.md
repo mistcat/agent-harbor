@@ -36,6 +36,11 @@ environment and the config, and any other word starting with `-` is a usage erro
 checkout. Turn it off with `AGENT_SESSION_PANEL=0` or `PANEL=0` in `.agent-session/config`; if `agent-panel`
 isn't on PATH it is skipped with a note, and a panel problem never fails the command. `agent-session panel`
 opens one by hand beside the controller, or beside agent session `<name>`.
+
+`new` also opens a Tests tab, a shell beside the Agent tab. It is most useful with worktrees, since it opens in that
+agent's worktree with setup's values in its environment, so nobody has to find the directory and open a terminal
+there. Set `TESTS_TAB=0` in `.agent-session/config` to skip it. `--server` opens its Server tab either way.
+
 `controller` records its Rex session's ID beside the inbox (`controller-rex-id`), so `controller` and `panel`
 still find the controller after something renames its session; they fall back to the `CONTROLLER_LABEL` label (default
 `<prefix>controller`), except with an empty `PREFIX`, where only the recorded ID counts.

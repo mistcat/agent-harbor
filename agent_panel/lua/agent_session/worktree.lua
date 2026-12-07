@@ -52,7 +52,7 @@ local function rollback(cfg, made, err)
 end
 
 -- The worktree's Rex session: Agent window (Claude, with the panel split beside it unless
--- PANEL=0) and a Tests window running the caller's $SHELL, kept open, not focused.
+-- PANEL=0) and, unless TESTS_TAB=0, a Tests window running the caller's $SHELL, kept open, not focused.
 local function open_session(cfg, made, name, wt, branch, prompt, claude, values, server, brief, model, advisor)
   local label = cfg.prefix .. name
   util.say("== Opening Rex session '" .. label .. "'")
@@ -92,21 +92,23 @@ local function open_session(cfg, made, name, wt, branch, prompt, claude, values,
   local ok, aerr = rexids.attach(sid)
   if not ok then util.die("couldn't attach to Rex session " .. sid .. ": " .. tostring(aerr)) end
   rexids.save(wt, sid)
-  local shell = util.getenv("SHELL")
-  if not shell then util.die("SHELL is not set") end
-  -- Tests and Server get setup's values too (none: the command is just the shell, as before).
-  local shell_cmd = { shell }
-  if values and #values.vars > 0 then
-    shell_cmd = { "/usr/bin/env" }
-    for _, w in ipairs(hooks.value_words(values)) do shell_cmd[#shell_cmd + 1] = w end
-    shell_cmd[#shell_cmd + 1] = shell
+  if cfg.tests_tab == "1" then
+    local shell = util.getenv("SHELL")
+    if not shell then util.die("SHELL is not set") end
+    -- Tests and Server get setup's values too (none: the command is just the shell, as before).
+    local shell_cmd = { shell }
+    if values and #values.vars > 0 then
+      shell_cmd = { "/usr/bin/env" }
+      for _, w in ipairs(hooks.value_words(values)) do shell_cmd[#shell_cmd + 1] = w end
+      shell_cmd[#shell_cmd + 1] = shell
+    end
+    local w, werr = rex.call("session.new_window", {
+      session_id = sid, window_label = "Tests", focus = false,
+      layout = { block = { flavor = panel.FLAVOR, options = { command = util.wrap(cfg, shell_cmd), cwd = wt,
+                                                         exit = { on_completion = false } } } },
+    })
+    if not w then util.die("couldn't open the Tests tab: " .. tostring(werr)) end
   end
-  local w, werr = rex.call("session.new_window", {
-    session_id = sid, window_label = "Tests", focus = false,
-    layout = { block = { flavor = panel.FLAVOR, options = { command = util.wrap(cfg, shell_cmd), cwd = wt,
-                                                       exit = { on_completion = false } } } },
-  })
-  if not w then util.die("couldn't open the Tests tab: " .. tostring(werr)) end
   if server then
     local cmd = hooks.command(cfg, "server", server, values and hooks.value_words(values) or nil)
     local sw, swerr = rex.call("session.new_window", {

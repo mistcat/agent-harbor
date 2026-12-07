@@ -503,9 +503,12 @@ def wait_runs(world, name, count=1, timeout=5):
         time.sleep(0.1)
 
 
-def test_server_tab_runs_server_hook(world):
+@pytest.mark.parametrize("line,tabs", [("", ["Agent", "Tests", "Server"]), ("TESTS_TAB=0\n", ["Agent", "Server"])],
+                         ids=["default", "no-tests-tab"])
+def test_server_tab_runs_server_hook(world, line, tabs):
     hook(world, "setup", 'echo PORT_X=3101 >> "$AGENT_SESSION_VALUES"\n')
     hook(world, "server", "exit 0\n")
+    (world.repo / ".agent-session" / "config").write_text(line)
     opt_in(world)
     new(world, "a1", "--server")
     (r,) = wait_runs(world, "server")
@@ -514,9 +517,9 @@ def test_server_tab_runs_server_hook(world):
     assert r["AGENT_SESSION_NAME"] == "a1"
     assert r["PORT_X"] == "3101"
     sid = world.sid_of("proj-a1")
-    assert [w["label"] for w in world.server.windows(sid)] == ["Agent", "Tests", "Server"]
+    assert [w["label"] for w in world.server.windows(sid)] == tabs
     time.sleep(1)  # the hook has exited; its tab stays open
-    assert len(world.server.windows(sid)) == 3
+    assert len(world.server.windows(sid)) == len(tabs)
 
 
 def test_server_without_hook_is_usage_error(world):

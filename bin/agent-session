@@ -15,6 +15,10 @@
 # needs (COPY_FILES, default .env), and opens a Rex session with Agent (claude) and Tests
 # (shell) tabs. <base> is origin's default branch (origin/HEAD), or master if that isn't set.
 #
+# The Tests tab is most useful with worktrees, since it opens in that agent's worktree with setup's
+# values in its environment, so nobody has to find the directory and open a terminal there. Set
+# TESTS_TAB=0 in .agent-session/config to skip it.
+#
 # Worktrees isolate the code, not anything the code talks to: a copied .env can hold live
 # keys. Put the rules for that in .agent-session/agent-rules.md and they go into every
 # agent's preamble.
@@ -27,8 +31,8 @@
 # `new --brief` opens a read-only analysis session on a detached checkout of origin/<base>
 # (needs a prompt; not with --branch or --server). The agent writes only the files its task names
 # under <BRIEF_DIR>/.
-# `new --server` opens a Server tab running .agent-session/server. --model and --advisor set that
-# agent's models (controller takes them too, and --fresh).
+# `new --server` opens a Server tab running .agent-session/server (with or without the Tests tab).
+# --model and --advisor set that agent's models (controller takes them too, and --fresh).
 #
 # The agent's Claude gets AGENT_SESSION_NAME and AGENT_SESSION_INBOX, so the Stop hook
 # (agent-stop-hook) drops a report in the inbox each time the agent stops. The inbox is
@@ -66,8 +70,9 @@
 # Optional per-project config in <repo>/.agent-session/:
 #   config               KEY=value lines (never sourced): PREFIX, CONTROLLER_LABEL, COPY_FILES
 #                        (space-separated; folders allowed), INBOX, PRACTICE_DOC, CONTROLLER_MODEL,
-#                        ADVISOR_MODEL, PANEL (0 or 1), PANEL_ARGS, PUSH (never|task),
-#                        MERGE_TARGET (local|origin), BRIEF_DIR, LAUNCH_WRAPPER, LS_VALUES
+#                        ADVISOR_MODEL, PANEL (0 or 1), PANEL_ARGS, TESTS_TAB (0 or 1, default 1),
+#                        PUSH (never|task), MERGE_TARGET (local|origin), BRIEF_DIR, LAUNCH_WRAPPER,
+#                        LS_VALUES
 #   agent-rules.md       extra rules inserted into every agent's preamble ({{KEY}} = a setup value)
 #   brief-rules.md       the same for `new --brief`
 #   controller-rules.md  extra rules appended to the controller's prompt
