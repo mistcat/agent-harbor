@@ -2,9 +2,8 @@
 
 Run several Claude Code agents on one repo at once, and watch them work.
 
-agent-harbor runs inside [Rex](https://www.superlogical.com/rex/docs/installation), a terminal app by
-[Superlogical](https://www.superlogical.com/) that is currently in public testing
-([announcement](https://www.superlogical.com/updates/public-testing-beginning)). It gives you:
+agent-harbor runs inside [Rex](https://www.superlogical.com/rex), a terminal app for macOS by
+[Superlogical](https://www.superlogical.com/). It gives you:
 
 - **`rexclaude`**: one command that opens a *controller* Claude in your repo, with a live panel beside it.
 - **`agent-session`**: what the controller uses to start agents, each in its own git worktree and Rex session,
