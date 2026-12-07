@@ -222,12 +222,6 @@ the Daniel voice and ffmpeg; `say` output can differ between macOS versions, so 
 The images in `media/` are drawn from made-up fleets by `scripts/make_harbor_gifs.py`, `scripts/make_panel_still.py`
 and `scripts/make_board_mock.py` (macOS fonts, ffmpeg, and Pillow in the venv).
 
-## Not yet checked in the real app
-
-- Whether Rex resumes an agent's Claude after a server restart (`ai-ops/local-config/rex-lua-notes.md`, "Not
-  verified").
-- The palette action's pick and app switch ([examples/rex/README.md](examples/rex/README.md), "Check once").
-
 ## License
 
 MIT. See `LICENSE`.
