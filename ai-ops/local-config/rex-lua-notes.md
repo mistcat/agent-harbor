@@ -440,3 +440,36 @@ The plan's open questions, answered by presence in the live listing (behavior is
 stream spike and the live sitting): `session.attach_all` exists, `com.superlogical.terminal.process` and
 `com.superlogical.terminal.ports` exist, and the program-status record carries `owner` alongside `app`,
 `effective_app`, `kind`, `msg`, `progress`, `state`, `title` and `updated_at`.
+
+## Live check, 2026-12-07 (Task 3 of the panel and Rex plan)
+
+Run on the real server with a real Claude (Opus 5.5 with the Fable advisor) in a throwaway worktree of a scratch
+repo, made by `agent-session new` and removed with `done --force`. Rex was only read: `block call program_status`
+every 5 seconds, and the event stream for about a minute. Only this one session's events and field names were kept.
+
+**Claude's status record.** `block call program_status` returns `{"records": [...]}`.
+- The root record has no `id`. Its fields are `state`, `app`, `effective_app`, `owner` and `updated_at`, plus `msg`
+  at times. `app` and `effective_app` are `claude-code`. `owner` is `{pid, name}` with the name `claude`.
+- A subagent or a Monitor adds one more record with an `id`, a `title` (for a subagent, the task description) and its
+  own `state`. It disappears when that work ends.
+- **`state` is `working` while Claude is busy and `done` when the turn is over.** It is never `idle` here.
+
+**What held.** `working` stayed up with no change event through a foreground subagent (23 s) and one foreground tool
+call of 100 s. With the turn ended and a Monitor still running, the root stayed `working` (the Monitor's record
+present). It went to `done` about 6 seconds after the Monitor ended and Claude had answered. So Rex's `working` can
+drive a ship's running state, and `done` means the turn is over.
+
+**No trust prompt** appeared: the folder was already trusted. A first run in an untrusted folder wasn't checked.
+
+**The Stop hook.** It fired at each turn end, including once while Claude was waiting on a background subagent. It
+sees `REX_BLOCK`, `REX_BIN_DIR` and `REX_SERVER`. Its stdin JSON keys are `background_tasks`, `cwd`, `effort`,
+`hook_event_name`, `last_assistant_message`, `permission_mode`, `prompt_id`, `scratchpad_dir`, `session_crons`,
+`session_id`, `stop_hook_active` and `transcript_path`.
+
+**The event stream.** `rex do --all <script>` with handlers for six event names delivered
+`terminal.program_status_changed` and `terminal.program_status_removed` for this session, with no `session.attach`.
+A changed event's `record` had `app`, `effective_app`, `owner`, `state`, `updated_at` and, when set, `msg`. Session
+created, destroyed, renamed and child-exited events weren't triggered while it ran, so they weren't seen.
+
+**Claude Code's own guard.** A standalone `sleep 90` in a Bash call was blocked by Claude Code, which suggests a
+Monitor or a background run. A long foreground wait needs a different command (a script that sleeps).
