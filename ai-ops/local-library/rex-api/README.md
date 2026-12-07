@@ -1,6 +1,9 @@
 # Rex server API, from the live server
 
-Captured 2026-12-03 from Rex 0.1.0-preview.25 (`rex version`), the version this rewrite is built against.
+Refreshed 2026-12-07 from the server in use: Rex 1.0.2-preview.1, API revision 37 (`rex version`). The first capture,
+2026-12-03 from 0.1.0-preview.25 (API 24), is what the rewrite was built against. Nine methods were added since
+(`server.pairing.*`, `com.superlogical.fs`, `session.transfer_window`, `client.undo_close`, `focus_history.reverse`)
+and none were removed.
 
 - `api-list.json`: `rex api list --json`: every method with `input_schema`, `output_schema`, and, where the
   server has them, `request_example`, `response_example`, `validation_notes`. Also `block_types` (creators,

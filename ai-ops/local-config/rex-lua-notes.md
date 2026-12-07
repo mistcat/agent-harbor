@@ -422,3 +422,21 @@ waited that long before rolling back; had it returned, it would have TERMed ever
 `pkill -TERM -P` had the same exposure. Both now read one `command -p ps -A -o pid= -o ppid=` snapshot
 (the system ps, which reports a zombie's real parent) and walk it in awk with a visited set. `/usr/bin/pgrep` is
 fine; the zombies were the panel's finished `afplay` children, reaped only when that sound next plays.
+
+## Versions in play (2026-12-07)
+
+Read from the running server with read-only calls (`rex version`, `rex --autostart=false api call server.version`,
+`rex --autostart=false api list`). The server in use and the `rex` on PATH are **1.0.2-preview.1**, API revision 37
+(built 2026-12-04). The Mac app was 1.0.1 on the Preview update channel, with auto-update turned off for the live
+checks. The private test servers use the same binary (`tests/rexserver.py:24-34`). The panel and Rex plan's
+statement that the server is `0.1.0-preview.21` (API 18) is out of date: there is no older binary to test against,
+and no server update is needed first.
+
+`ai-ops/local-library/rex-api/` now holds the 2026-12-07 listing. Against the 2026-12-03 one (preview.25, API 24)
+nine methods were added and none removed: `server.pairing.{open,confirm,close,reject,remove}`, `com.superlogical.fs`,
+`session.transfer_window`, `client.undo_close` and `focus_history.reverse`.
+
+The plan's open questions, answered by presence in the live listing (behavior is still to be checked by the event
+stream spike and the live sitting): `session.attach_all` exists, `com.superlogical.terminal.process` and
+`com.superlogical.terminal.ports` exist, and the program-status record carries `owner` alongside `app`,
+`effective_app`, `kind`, `msg`, `progress`, `state`, `title` and `updated_at`.
