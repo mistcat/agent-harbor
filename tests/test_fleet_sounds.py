@@ -16,8 +16,9 @@ from tests.test_session import make_session
 from tests.test_tree import ag
 
 
-def fleet_snap(controller=True, turn_ended=False, landed=(), **ships):
-    """A flagship plus one root per ship; each ship's value is (status, turn_ended[, blocked_at[, blocked_msg]])."""
+def fleet_snap(controller=True, turn_ended=False, landed=(), rex_age=0.0, **ships):
+    """A flagship plus one root per ship; each ship's value is (status, turn_ended[, blocked_at[, blocked_msg]]).
+    rex_age: as Fleet sets it, None before the panel's first Rex read."""
     agents = [ag("main", None, 0, status="idle")]
     for key, spec in ships.items():
         status, ended, *rest = spec
@@ -25,7 +26,8 @@ def fleet_snap(controller=True, turn_ended=False, landed=(), **ships):
                          blocked_kind="question" if status == "blocked" else None,
                          blocked_at=(rest[0] if rest else "t1") if status == "blocked" else None,
                          blocked_msg=rest[1] if len(rest) > 1 and status == "blocked" else None))
-    return Snapshot("ctrl", agents, 0, None, turn_ended, controller=controller, landed=tuple(landed))
+    return Snapshot("ctrl", agents, 0, None, turn_ended, controller=controller, landed=tuple(landed),
+                    rex_age=rex_age, rex_expected=rex_age is not None)
 
 
 def calls(fc, *snaps):
@@ -126,6 +128,33 @@ def test_a_ship_that_drops_out_and_returns_is_not_new():
     fc = FleetCalls()
     got = calls(fc, fleet_snap(a=("blocked", True, "t1")), fleet_snap(), fleet_snap(a=("blocked", True, "t1")))
     assert got == [set(), set(), set()]
+
+
+def test_a_ship_blocked_at_startup_stays_silent_when_rex_answers_late():
+    """The first snapshot comes before the background Rex read lands: the first one with a read is the baseline."""
+    fc = FleetCalls()
+    got = calls(fc, fleet_snap(rex_age=None, a=("running", False)), fleet_snap(a=("blocked", False, "t1")),
+                fleet_snap(a=("blocked", False, "t1")))
+    assert got == [set(), set(), set()]
+
+
+def test_a_bare_ship_first_listed_by_the_first_read_stays_silent():
+    fc = FleetCalls()
+    got = calls(fc, fleet_snap(rex_age=None), fleet_snap(a=("blocked", True, "t1")), fleet_snap(a=("blocked", True, "t1")))
+    assert got == [set(), set(), set()]
+
+
+def test_after_the_first_read_a_new_episode_rings():
+    fc = FleetCalls()
+    got = calls(fc, fleet_snap(rex_age=None, a=("running", False)), fleet_snap(a=("running", False)),
+                fleet_snap(a=("blocked", False, "t1")))
+    assert got == [set(), set(), {"blocked"}]
+
+
+def test_without_rex_a_known_ship_still_checks_in():
+    fc = FleetCalls()
+    got = calls(fc, fleet_snap(rex_age=None, a=("running", False)), fleet_snap(rex_age=None, a=("idle", True)))
+    assert got == [set(), {"checkin"}]
 
 
 def test_the_baseline_starts_again_after_a_reset():

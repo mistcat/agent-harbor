@@ -242,13 +242,14 @@ def test_a_failed_read_mid_episode_neither_drops_the_flag_nor_rings_again(tmp_pa
     for p, sid in ((root, "ctrl"), (alpha, "sa"), (beta, "sb")):
         flotilla(cfg, p, sid)
     wts = {"alpha": alpha, "beta": beta}
+    calm = ships_json(root, wts, {})
     first = ships_json(root, wts, {"alpha": blocked(at="2026-12-03T10:00:00Z")})
     clock = [100.0]
-    rex = RexStatus(runner=SeqRunner(None, first, None, first), exe=EXE, background=False, clock=lambda: clock[0])
+    rex = RexStatus(runner=SeqRunner(calm, first, None, first), exe=EXE, background=False, clock=lambda: clock[0])
     fleet = Fleet(root, cfg, rex=rex)
     calls = FleetCalls()
-    calls.update(fleet.poll())  # Rex not readable yet: the baseline
-    clock[0] += BACKOFF_S
+    calls.update(fleet.poll())  # the first snapshot with a Rex read: the baseline
+    clock[0] += REFRESH_S
     rang = []
     for step in range(3):  # good, failed, good
         snap = fleet.poll()
@@ -611,3 +612,21 @@ def test_child_records_do_not_drive_state(tmp_path):
     data["ships"][1]["records"] = [{"id": None, **claude("done")}, {"id": "m1", **claude("working", title="Run x")}]
     snap = Fleet(root, cfg, rex=RexStatus(runner=FakeRunner(json.dumps(data)), exe=EXE, background=False)).poll()
     assert roots(snap)["alpha"].status == "idle"
+
+
+def test_a_ship_blocked_when_the_panel_starts_stays_silent_through_a_late_read(tmp_path):
+    """Startup as in the real panel: the first poll has no Rex read yet, the next one finds alpha blocked and beta
+    (no transcript) blocked at its trust prompt. Both were blocked before the panel started: no deep cannon."""
+    root, (alpha, beta) = repo_with_worktrees(tmp_path)
+    cfg = tmp_path / "cfg"
+    for p, sid in ((root, "ctrl"), (alpha, "sa")):
+        flotilla(cfg, p, sid)
+    out = ships_json(root, {"alpha": alpha, "beta": beta}, {"alpha": blocked(), "beta": blocked("permission")})
+    clock = [100.0]
+    rex = RexStatus(runner=SeqRunner(None, out), exe=EXE, background=False, clock=lambda: clock[0])
+    fleet, fc = Fleet(root, cfg, rex=rex), FleetCalls()
+    assert fc.update(fleet.poll()) == set()
+    clock[0] += BACKOFF_S
+    snap = fleet.poll()
+    assert roots(snap)["alpha"].status == "blocked" and roots(snap)["beta"].status == "blocked"
+    assert fc.update(snap) == set()
