@@ -74,7 +74,7 @@
 #   setup, teardown, server   hooks (executable files), run from the main checkout only after
 #                        `git config --local agent-session.runHooks true`. Setup must not prompt;
 #                        teardown must be idempotent; setup writes each value to
-#                        $AGENT_SESSION_VALUES before creating what it names. See README.md.
+#                        $AGENT_SESSION_VALUES before creating what it names. See docs/project-config.md.
 #
 # This file is only the launcher: the commands are Lua (agent_panel/lua/agent-session.lua, package
 # data) run by `rex do`, except `inbox`, which runs in bash (bin/agent-session-inbox) so a signal never

@@ -23,7 +23,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     for a in argv if argv is not None else sys.argv[1:]:
         if a == "--attention-sound" or a.startswith("--attention-sound="):
             p.error("--attention-sound was removed: the controller's panel now plays a fixed set of sounds "
-                    "(see the README); use --no-sound to silence them all")
+                    "(see docs/agent-panel.md); use --no-sound to silence them all")
         if a == "--":
             break
     return p.parse_args(argv)
