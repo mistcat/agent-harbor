@@ -1,0 +1,228 @@
+# agent-session
+
+Run parallel Claude agents on one repo from any git repo. Each agent gets its own worktree
+(`../<repo>-worktrees/<name>`, branch `agent/<name>` off origin's default branch) and Rex session; a
+controller session coordinates them.
+
+Every subcommand runs as Lua through `rex do`, so Rex must be running. Only `inbox` is still bash. For where the
+Lua differs from the old bash version, see `ai-ops/local-config/agent-session-lua.md`.
+
+```bash
+agent-session new <name> [--branch B | --brief] [--server] [--prompt TEXT | --prompt-file FILE] [--model M] [--advisor M]
+agent-session done <name> [--force]
+agent-session ls
+agent-session peek <name> [lines]
+agent-session inbox [--wait [--timeout SECONDS] | --follow [--interval SECONDS] | --peek | --count]
+agent-session controller [--fresh] [--model M] [--advisor M] [prompt...]
+agent-session panel [name]
+```
+
+## Briefs, models and the panel
+
+`new --brief` makes a read-only analysis session instead of a coding one. It needs `--prompt` or `--prompt-file`
+and can't be combined with `--branch` or `--server`. The worktree is a detached checkout of `origin/<base>` (fetched
+first), with no branch. Its preamble tells the agent to write only the files its task names, under
+`<repo>/<BRIEF_DIR>/` (default `docs/briefs`), to revert any experiments so `git status --porcelain` is empty, and not to commit, push, open a PR or
+comment on GitHub. Put project rules for briefs in `.agent-session/brief-rules.md`. A brief's report leaves the main
+checkout's tree dirty until the controller commits or moves it. `done` on a brief skips the merge check and the
+branch step, but refuses a detached HEAD that has commits that would be lost unless you pass `--force` (see [What `done` does](#what-done-does)).
+
+`new --model M` and `--advisor M` start that agent's Claude on that model, with that advisor (`--settings
+{"advisorModel":"..."}`); each applies only when given. `--server` needs a `.agent-session/server` script (see
+[Hooks](project-config.md#hooks)); without one it prints usage. `controller` takes `--model` and `--advisor` too, which override the
+environment and the config, and any other word starting with `-` is a usage error rather than prompt text.
+
+`new` and `controller` also open `agent-panel` in a split beside the Agent tab's Claude, following that
+checkout. Turn it off with `AGENT_SESSION_PANEL=0` or `PANEL=0` in `.agent-session/config`; if `agent-panel`
+isn't on PATH it is skipped with a note, and a panel problem never fails the command. `agent-session panel`
+opens one by hand beside the controller, or beside agent session `<name>`.
+`controller` records its Rex session's ID beside the inbox (`controller-rex-id`), so `controller` and `panel`
+still find the controller after something renames its session; they fall back to the `CONTROLLER_LABEL` label (default
+`<prefix>controller`), except with an empty `PREFIX`, where only the recorded ID counts.
+Agent sessions work the same way, since Rex renames sessions: `new` saves the agent's Rex session ID as
+`AGENT_SESSION_REX_ID` in the worktree's `.env` (creating it when there was none to copy), or, in a repo that
+doesn't git-ignore `.env`, in the worktree's own git dir (`agent-session-rex-id`), so the tree stays clean. `done`,
+`ls`, `peek` and `panel <name>` look the session up by that ID; a saved session that has closed counts as closed,
+whatever now holds its label. Only a worktree with no saved ID falls back to the `<prefix><name>` label, and only when
+`PREFIX` isn't empty. A bare label is global in Rex, so it may be another repo's session: with `PREFIX=` and no saved ID,
+`ls` shows the agent as closed, `peek` and `panel` find no session, and `done` closes nothing. When a session does hold the
+bare name, `done` warns `no saved Rex ID for <name>; not closing session '<name>' (close it by hand if it is this
+agent's)` and tears down the rest.
+
+## Reporting back: the Stop hook
+
+Agents report back through a Claude Code Stop hook. `agent-stop-hook` does nothing unless `agent-session`
+started the Claude, so wire it once in your user-level Claude settings:
+
+```json
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=\"$HOME/.local/bin/agent-stop-hook\"; [ -x \"$f\" ] || f=\"$(command -v agent-stop-hook)\"; [ -n \"$f\" ] && \"$f\" || true",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+The command names `~/.local/bin` in full because Rex starts pane commands in your login environment, which
+doesn't read `~/.zshrc`: if only `~/.zshrc` adds `~/.local/bin` to PATH, the agent's Claude can't find the hook
+by name and every report is silently lost. (Adding `~/.local/bin` in `~/.zprofile` also fixes it, and lets
+panes find `mise` and the other tools there.)
+
+Agents restored by Rex keep reporting. After a Rex server restart, Rex's resume rule for Claude should bring
+an agent's Claude back in the same conversation (`claude --resume <id>`). That depends on Rex trusting the
+way `new` launches Claude (through `env`), which hasn't been checked with a real Claude yet; the one-time
+check is in `ai-ops/local-config/rex-lua-notes.md` ("Not verified"). When it does resume, it comes back in a fresh login environment: the `AGENT_SESSION_NAME` and
+`AGENT_SESSION_INBOX` that `new` launched it with are gone. So `new` also saves the resolved inbox path in the
+worktree's git dir (`agent-session-inbox`), and when the env vars are missing the hook takes the name from the
+worktree (`<repo>-worktrees/<name>`) and the inbox from that file. It does this only in a worktree `new` made:
+one holding a saved Rex ID and a saved inbox. Env vars, when set, still win.
+So any Claude you start by hand inside such a worktree (e.g. in its Tests tab) also reports to the inbox as that agent.
+
+One thing a restore can't keep is the Claude profile. A resumed Claude gets the `CLAUDE_CONFIG_DIR` your
+login shell sets (e.g. in `~/.zshrc`), not the one the agent was started with; Rex's resume rule for Claude
+has no way to carry it. An agent started under another profile comes back under the login shell's, and its
+Stop hook only fires if that profile's settings wire `agent-stop-hook`. Wire the hook in every Claude profile
+you run agents under.
+
+A project whose `.claude/settings.json` or `.claude/settings.local.json` runs its own copy of the hook from
+its `hooks` keeps it: the user-level hook stands down there, so each stop reports once. Only commands under
+`hooks` count, and only ones that run a different file: a bare `agent-stop-hook`, `~/.local/bin/agent-stop-hook`
+and any path that resolves to the installed hook are the user-level install, not a copy, and a `permissions`
+entry or any other mention never counts. So a `bin/agent-stop-hook` that the project's settings don't run,
+such as the one in each of this repo's worktrees, changes nothing. Two layouts still report twice per stop:
+project settings that run the installed hook (by `~/.local/bin` or by its real path) on top of the user-level
+wiring, and a project copy that is only a symlink to the installed hook. Both wire the same hook twice; drop
+one of the two wirings.
+
+## The inbox
+
+`<state>` below means `${XDG_STATE_HOME:-~/.local/state}/agent-session/<state dir>`, where `<state dir>` is the prefix without its trailing dash (the repo directory's name for an empty prefix).
+
+Reports land in `${XDG_STATE_HOME:-~/.local/state}/agent-session/<state dir>/inbox` (override with
+`AGENT_SESSION_INBOX`); `agent-session inbox` prints and archives them, oldest first, moving each to
+`inbox/read/`. To watch them arrive, run `agent-session inbox --follow` once, in the background, for the
+whole session: it prints each report as it lands (checking every `--interval` seconds, default 2), prints
+nothing while the inbox is empty, and runs until SIGINT or SIGTERM. `agent-session inbox --wait` is the
+one-shot form: it blocks until there is a report, prints that batch and exits (exit 2 after `--timeout`
+seconds, default 3600). `--follow` and `--wait` can't be combined. `agent-session inbox --peek` prints the
+unread reports without archiving them and `--count` prints how many there are; use these for anything that
+only checks the inbox, so it never eats a report meant for the controller.
+
+`--follow` also reports agents that are waiting on someone. Whenever an agent's Claude turns `blocked` in Rex
+(a question or a permission prompt), the follower writes a report into the inbox whose body is
+`blocked (<kind>): <the question or prompt text>`. It reports once per time Claude reports it's
+blocked (Rex's `updated_at`): the same record read again isn't reported twice, a new one is, even with the same
+question, and a restarted follower doesn't repeat one it already reported (it records the `updated_at` in
+`<state>/blocked/<name>`, and removes it when it sees the agent not blocked). The controller's own Claude is
+never reported.
+These are ordinary report files, so plain `inbox`, `--peek` and `--count` see them too, though only a
+running `--follow` writes them. While Rex is down the follower skips this check and never starts Rex.
+
+The controller is told to run its one `inbox --follow` under Claude Code's Monitor tool, which wakes it on
+each report. A plain background command wakes Claude only when it exits, and `--follow` never exits. A
+monitor expires after 30 minutes at most, so the controller starts it again each time it expires.
+
+A report holds the agent's last message, from the hook input or, failing that, the last assistant text in
+its transcript (so a stop that ends on a tool call repeats the last thing the agent said). A stop with no
+message at all writes no report.
+
+Read the output with something that keeps reading until the command ends, such as a terminal or
+Claude Code's Monitor tool, not `| head`. A report counts as read once it is written to the output: if the
+reader has already gone, that write fails, the report goes back to the inbox and the command exits 1. But
+reports already accepted by a pipe's buffer when the reader quits are archived unseen.
+
+## Controller resume
+
+Run `agent-session controller` again after the controller's Claude has exited and it resumes
+the saved conversation instead of reporting "already open". The controller's Claude runs with
+`AGENT_SESSION_ROLE=controller`, and `agent-stop-hook` then writes the current conversation id (it follows a `/clear`)
+to `<state>/controller-claude-id` at the end of each turn. "Open" means a live Claude: the session exists and its Agent
+tab has a block labelled `Claude`. A pane you split into the Agent tab yourself doesn't count. The cases:
+
+- Session open with a live Claude: switch to it. Extra words or flags you gave are ignored, with a warning.
+- Session open but its Claude has exited, and it still carries the controller's label: Claude resumes in it
+  (`claude --resume <id> [prompt...]`, beside the panel in the Agent tab, or in a new Agent tab if that is gone) and it
+  prints `Controller wasn't running; resumed conversation <id>.`
+- The recorded session has been renamed (reused for other work): with a live Claude it is switched to as before; with
+  none, it is left alone and a new controller session opens.
+- No session at all: a fresh controller starts, with a new conversation. It does not resume the old conversation
+  into a new session.
+- `--fresh` starts a new conversation when the controller's Claude isn't running. With a live Claude it only switches, and `--fresh` is listed as ignored. With no saved conversation id, a new one starts anyway.
+  Either way, a new conversation in a session that was already open prints
+  `Controller wasn't running; started a new conversation <id>.` A brand-new session prints
+  `Controller ready in Rex session <id> (tabs: Agent, Shell).`
+
+A session that can't be read dies rather than start a second Claude.
+
+## Controller models and practice
+
+The controller runs on Sonnet with a Fable advisor. Override with `AGENT_SESSION_CONTROLLER_MODEL` and
+`AGENT_SESSION_ADVISOR_MODEL`, or set `CONTROLLER_MODEL` / `ADVISOR_MODEL` in the project config. Its standing
+practice is [agent_panel/assets/controller-practice.md](../agent_panel/assets/controller-practice.md).
+
+Per-project settings, hooks and the opt-in are in [project-config.md](project-config.md).
+
+## Which worktrees count
+
+Right after `git worktree add`, `new` saves the inbox path in the worktree's own git dir (`agent-session-inbox`), so
+even a `new` killed during setup leaves a worktree `done --force` can finish. A worktree whose git dir holds that file or
+a saved Rex ID (`agent-session-rex-id`) counts as made by `agent-session`. A `.env` doesn't count, because it can be
+copied from an agent's worktree; nothing a user copies reaches the git dir. `ls` and `done` leave other worktrees alone (a hand-made `release-*` one,
+say), and `done` on one says `<name> wasn't made by agent-session; not touching it (remove it with: git worktree remove
+<path>)`. `done` also refuses a name whose path isn't
+exactly `<worktrees>/<name>`, is a symlink, or isn't a linked worktree of this repo.
+
+## What `done` does
+
+In order, each step surviving the failure of the one before: the checks (uncommitted changes, unmerged or unpushed
+commits, a detached HEAD with commits that would be lost; `--force` skips them); closes the Rex session; sends TERM
+(never KILL) to every process whose working directory is inside the worktree, then names any survivor after about 2
+seconds; runs teardown (after the processes, so a test run still going can't recreate what teardown drops); `git worktree remove --force` (up to 3 tries, 1 second apart); `git worktree prune`; a
+guarded `rm -r -f` of a leftover folder git no longer lists; prune again; the branch step (deleted only if merged). If
+the folder is still on disk it prints `WARNING: <path> is still on disk; delete it by hand` and exits 1.
+
+A teardown that fails, or can't even be built (say the `LAUNCH_WRAPPER` program is gone from PATH), is only a warning:
+`warning: .agent-session/teardown failed: ...`. The removal goes on.
+
+A detached HEAD is checked against the merge target. With `MERGE_TARGET=local` that is the local `<base>`; commits
+already on `origin/<base>` (when it exists) count as kept too, since a brief starts there and the local base can lag it.
+With `MERGE_TARGET=origin` it is `origin/<base>`. When the ref to check against doesn't exist (a repo with no origin and
+no local `<base>`), `done` refuses: `<path> is detached and <ref> doesn't exist to check it against (use --force to
+abandon)`.
+
+## rexclaude
+
+```bash
+rexclaude [prompt...]         # in a git repo: open (or switch to) the agent-session controller
+rexclaude --solo [prompt...]  # a normal session "<dir>-solo" in the current directory
+```
+
+`rexclaude` is a small launcher: the work runs as Lua through `rex do`, so Rex is required for both forms.
+
+Both run Claude on `AGENT_SESSION_CONTROLLER_MODEL` (default sonnet) with the advisor on
+`AGENT_SESSION_ADVISOR_MODEL` (default fable), under the same `CLAUDE_CONFIG_DIR`, and open `agent-panel` beside
+it (`AGENT_SESSION_PANEL=0` skips that). In controller mode the prompt words are appended to the controller's
+prompt. Outside a git repo the default is `--solo`, with a note. A solo session that is already open is switched
+to instead of duplicated.
+
+**Using a repo's own `agent-session`.** If a repo ships its own `bin/agent-session` (say, one that also sets up a
+database per agent), opt that repo in once, in your own checkout:
+
+```bash
+git config agent-session.useProjectScript true   # writes to the repo's local .git/config
+```
+
+From then on, plain `rexclaude [prompt...]` in that repo prints `rexclaude: using this repo's bin/agent-session`
+and runs `<repo>/bin/agent-session controller [prompt...]` instead of the shared script (it errors if that file
+isn't an executable regular file). `--solo` is unaffected. The opt-in is read only from local git config on
+purpose: `.git/config` is never part of a clone, so a repo you clone can't opt itself in and get its script
+run when you type `rexclaude`.
