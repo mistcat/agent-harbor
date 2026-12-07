@@ -181,10 +181,12 @@ printf '%s' "$json" >"$tmp" || die "can't write $tmp"
 }
 
 if [[ "${1:-}" == inbox ]]; then
-  inbox="$("${REX[@]}" do "$LUA" --args "@$tmp")" || exit
+  # Two lines from the Lua: the inbox path, then COLLAPSE_AGENTS (the last line).
+  out="$("${REX[@]}" do "$LUA" --args "@$tmp")" || exit
+  inbox="${out%$'\n'*}"
   rm -f "$tmp" "$tmp.err" "$journal"
   trap - EXIT INT TERM HUP
-  exec "$HERE/agent-session-inbox" "$inbox" "${@:2}"
+  AGENT_SESSION_COLLAPSE_AGENTS="${out##*$'\n'}" exec "$HERE/agent-session-inbox" "$inbox" "${@:2}"
 fi
 
 # Undo what an interrupted `new` made, from the journal the Lua wrote (util.journal): `rex do`

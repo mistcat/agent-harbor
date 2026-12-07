@@ -21,6 +21,16 @@
 # for that pass, silently. Plain `inbox`, --wait, --peek and --count don't poll Rex: they only read the
 # inbox, and see these reports as files like any other. (Every form still needs Rex once, before this
 # script starts: bin/agent-session checks the server and resolves the config and inbox path in Lua.)
+#
+# With COLLAPSE_AGENTS=1 (the default; bin/agent-session passes it as AGENT_SESSION_COLLAPSE_AGENTS),
+# `--follow` also unfurls a blocked agent in the Rex app's sidebar, where `new` collapsed it: when an
+# agent turns up blocked, `agent-session __app expand <session id>` (`rex -C <app> do session.expand
+# session_id=<id>` on each connected app), once, however many passes it stays blocked. When a pass
+# sees it not blocked, `__app collapse` folds it away again. It only collapses sessions it expanded
+# itself, which it remembers in memory: after a restart it collapses none it expanded before.
+# The controller is never touched. Each call runs in the background with stdio on /dev/null, is cut
+# off after 10 seconds (each rex call in it after 2), and never changes what the follower prints or
+# when. It needs the Rex app with Remote Control on; without it the calls do nothing.
 set -euo pipefail
 
 die() { echo "agent-session: $*" >&2; exit 1; }
@@ -98,6 +108,19 @@ LAUNCHER="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/agent-session"
 stop=0        # set by follow_inbox's trap
 ships_pid=""  # the __ships call in flight, if any
 SHIPS_TICKS=100 # how long one __ships call may take, in tenths of a second (follow_inbox sets it)
+COLLAPSE="${AGENT_SESSION_COLLAPSE_AGENTS:-0}" # COLLAPSE_AGENTS, from bin/agent-session
+expanded=$'\n' # "<name>\t<session id>" lines: the agents this follower unfurled, in this run only
+
+app_action() { # app_action expand|collapse <session id>: in the background, bounded, silent (see the header)
+  ( AGENT_SESSION_NO_AUTOSTART=1 "$LAUNCHER" __app "$1" "$2" &
+    pid=$! n=0
+    while kill -0 "$pid" 2>/dev/null; do
+      if ((n >= 100)); then kill "$pid"; break; fi
+      sleep 0.1
+      n=$((n + 1))
+    done
+  ) </dev/null >/dev/null 2>&1 &
+}
 
 write_blocked_report() { # write_blocked_report <ships json> <name>: the report file, tmp + no-clobber link (as the Stop hook)
   local file tmp when
@@ -158,20 +181,25 @@ get_ships() { # get_ships: REPLY = `agent-session __ships --json`, or fail (erro
 }
 
 report_blocked() { # one pass: an inbox report for each agent newly blocked in Rex (see the header)
-  local ships state listing name updated dedupe seen f blocked_now=$'\n'
+  local ships state listing name updated sid dedupe seen f line rest blocked_now=$'\n'
   get_ships || return 0
   ships="$REPLY"
   state="$(jq -r '.state // empty' <<<"$ships" 2>/dev/null)" || return 0
   [[ "$state" == /* ]] || return 0
-  # One line per blocked agent: name and updated_at (the episode's identity).
+  # One line per blocked agent: name, updated_at (the episode's identity) and session ID.
   # A parse failure skips the pass, so it never reads as "nobody blocked" and clears the markers.
   listing="$(jq -r '.ships[] | select(.role == "agent" and .open == true and .status.state? == "blocked")
-                    | [.name, (.status.updated_at // "" | tostring)] | @tsv' <<<"$ships" 2>/dev/null)" || return 0
-  while IFS=$'\t' read -r name updated; do
+                    | [.name, (.status.updated_at // "" | tostring), (.session_id // "")] | @tsv' <<<"$ships" 2>/dev/null)" || return 0
+  while IFS=$'\t' read -r name updated sid; do
     [[ -n "$name" ]] || continue
     blocked_now+="$name"$'\n'
     # new's names only (as the Stop hook checks), and only records Rex dated (it always does).
     [[ "$name" =~ ^[a-z0-9][a-z0-9-]*$ && ${#name} -le 41 && -n "$updated" ]] || continue
+    # Unfurl it once per episode, however many passes it stays blocked.
+    if [[ "$COLLAPSE" == 1 && -n "$sid" && "$expanded" != *$'\n'"$name"$'\t'* ]]; then
+      app_action expand "$sid"
+      expanded+="$name"$'\t'"$sid"$'\n'
+    fi
     dedupe="$state/blocked/$name"
     seen=""
     if [[ -f "$dedupe" ]]; then IFS= read -r seen <"$dedupe" || true; fi
@@ -180,6 +208,14 @@ report_blocked() { # one pass: an inbox report for each agent newly blocked in R
     write_blocked_report "$ships" "$name" 2>/dev/null || continue
     printf '%s\n' "$updated" >"$dedupe.tmp" 2>/dev/null && mv "$dedupe.tmp" "$dedupe" 2>/dev/null || true
   done <<<"$listing"
+  # Fold away again each agent this follower unfurled that isn't blocked any more.
+  rest=$'\n'
+  while IFS= read -r line; do
+    [[ -n "$line" ]] || continue
+    name="${line%%$'\t'*}"
+    if [[ "$blocked_now" == *$'\n'"$name"$'\n'* ]]; then rest+="$line"$'\n'; else app_action collapse "${line#*$'\t'}"; fi
+  done <<<"$expanded"
+  expanded="$rest"
   # An agent not blocked this pass (working, idle, closed or gone) has ended its episode: forget it, so
   # the same question asked again is a new one.
   for f in "$state/blocked"/*; do

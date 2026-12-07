@@ -47,6 +47,13 @@ sidebar. This needs the Rex app connected with Remote Control turned on in its s
 it silently. Every connected app gets it. The controller's session is never collapsed. Set `COLLAPSE_AGENTS=0` in
 `.agent-session/config` to leave sessions expanded.
 
+The sidebar hides a collapsed session's activity dot, so a blocked agent unfurls itself. While `inbox --follow` runs,
+an agent whose Claude is blocked (a question, a permission prompt, a login) gets its session expanded once, and
+collapsed again when it is no longer blocked. The follower only collapses sessions it expanded itself. It keeps that
+list in memory, so after a restart it leaves alone any session it expanded before. It never touches the
+controller's session. This also needs the Rex app connected with Remote Control on, and `COLLAPSE_AGENTS=0` turns
+it off too.
+
 `controller` records its Rex session's ID beside the inbox (`controller-rex-id`), so `controller` and `panel`
 still find the controller after something renames its session; they fall back to the `CONTROLLER_LABEL` label (default
 `<prefix>controller`), except with an empty `PREFIX`, where only the recorded ID counts.

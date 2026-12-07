@@ -59,15 +59,26 @@ function COMMANDS.peek(args, root)
   return load("agent_session.inspect").peek(args, config.load(root), usage)
 end
 
+-- For bin/agent-session, which execs bin/agent-session-inbox with them: the inbox path, then (on the
+-- last line) COLLAPSE_AGENTS, which the follower reads to unfurl a blocked agent.
 function COMMANDS.inbox(args, root)
   local cfg = config.load(root)
-  io.stdout:write(cfg.inbox, "\n")
+  io.stdout:write(cfg.inbox, "\n", cfg.collapse_agents, "\n")
   return 0
 end
 
 -- Hidden (not in usage): phase 3's read-only snapshot, see agent_session/ships.lua.
 COMMANDS.__ships = function(args, root)
   return load("agent_session.ships").ships(args, config.load(root), usage)
+end
+
+-- Hidden (not in usage): `__app expand|collapse <session id>`, the inbox follower's client action on
+-- every connected Rex app. Best effort and silent (agent_session/appclient.lua); always exits 0.
+COMMANDS.__app = function(args, root)
+  local action, sid = args.argv[2], args.argv[3]
+  if (action ~= "expand" and action ~= "collapse") or not sid or sid == "" or args.argv[4] ~= nil then usage() end
+  load("agent_session.appclient").session_action("session." .. action, sid)
+  return 0
 end
 
 util.main(function(args)
