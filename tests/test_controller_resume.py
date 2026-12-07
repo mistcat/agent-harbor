@@ -114,7 +114,10 @@ def test_controller_fresh_flag_ignored_when_open(world):
     r = controller(world, "--fresh")
     assert r.stdout == f"Controller already open in Rex session {sid}; switched to it.\n"
     assert r.stderr == "warning: controller is already open; ignored: --fresh\n"
-    assert len(world.fakes.recorded("claude")) == 1
+    # The first Claude records itself a moment after it starts: wait for it, then give a second one (which
+    # --fresh must not start) as long to show up.
+    assert len(world.fakes.wait_recorded("claude", 1)) == 1
+    assert len(world.fakes.wait_recorded("claude", 2, timeout=1.5)) == 1
 
 
 def test_controller_refuses_invalid_saved_conversation_id(world):
