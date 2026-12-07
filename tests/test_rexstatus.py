@@ -1,5 +1,6 @@
 """Panel status from Rex (spec decision 5): `agent-session __ships --json`, read through a fake runner so no
-test ever reaches a Rex server. Only Rex `blocked` changes a ship's status; anything else stays transcript-driven."""
+test ever reaches a Rex server. Rex `blocked` always shows; a fresh record from Claude also decides running and idle,
+and a ship with no transcript takes its status from Rex alone. Otherwise the transcript decides."""
 import json
 import subprocess
 import time
