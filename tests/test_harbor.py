@@ -960,3 +960,13 @@ def test_a_blocked_ship_keeps_its_flag_while_a_subagent_of_its_runs():
         text = render_harbor(ags, boats, 80, 20, 0).plain
         assert f"{FLAG}question" in text, flagship
         assert f"{FLAG}question" in render_harbor(ags, boats, 80, 20, 0, captain=False).plain
+
+
+def test_a_ship_without_transcript_draws_a_boat():
+    """A ship Rex lists before it has a transcript is a bare root (Task 4): no model, no burn."""
+    agents = [ag("main", None, 0, "main"),
+              ag("beta/main", None, 0, "beta", model="?", burn=0, effort=None, status="blocked", ship="beta",
+                 blocked_kind="question", has_transcript=False, state_from="rex")]
+    boats, _ = layout(agents, 60, 12, {})
+    assert "beta/main" in boats
+    render_harbor(agents, boats, 60, 12, 0)

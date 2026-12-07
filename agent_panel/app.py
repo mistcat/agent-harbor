@@ -22,6 +22,7 @@ def fps_for(agents: list[Agent]) -> float:
     return 10 if any(a.status == "running" for a in agents) else 2
 
 
+
 class AgentPanelApp(App):
     CSS = """
     #header { height: 1; background: $boost; color: $text; padding: 0 1; }
@@ -131,7 +132,8 @@ class AgentPanelApp(App):
         ships = len({a.ship for a in agents})
         fleet = f" · {ships} ships" if ships > 1 else ""
         done = f" · {retired} done" if retired else ""
-        self._show(header, Text(f"agent-panel · {snap.session_id[:8]} · {self.waiting_dir.name}{fleet}{done}"))
+        sid = f" · {snap.session_id[:8]}" if snap.session_id else ""  # none yet: a ship Rex lists before its transcript
+        self._show(header, Text(f"agent-panel{sid} · {self.waiting_dir.name}{fleet}{done}"))
         width = tree.size.width or self.size.width
         rendered = render_tree(agents, width, self.frame, snap.advisor_model)
         self._show(tree, rendered)

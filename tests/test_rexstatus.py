@@ -265,3 +265,148 @@ def test_a_failed_read_mid_episode_neither_drops_the_flag_nor_rings_again(tmp_pa
             calls.blocked_rang()
         clock[0] += BACKOFF_S
     assert rang == [0]  # one deep cannon for the one episode
+
+
+# ---- Every ship __ships lists has a row (Task 4) ----
+
+def ships_with(root: Path, worktrees: dict[str, Path], statuses: dict[str, dict | None],
+               closed: tuple[str, ...] = ()) -> str:
+    """ships_json, with the ships named in `closed` closed (no session, block or status)."""
+    data = json.loads(ships_json(root, worktrees, statuses))
+    for s in data["ships"]:
+        if s["name"] in closed:
+            s.update(session_id=None, open=False, claude_block=None, status=None)
+    return json.dumps(data)
+
+
+def fleet_of(tmp_path, statuses, transcripts=("root", "alpha"), closed=(), listed=("alpha", "beta"), runner=None,
+             cwd="root", **kw):
+    """A repo with worktrees alpha and beta; only the checkouts named in `transcripts` have a session."""
+    root, (alpha, beta) = repo_with_worktrees(tmp_path)
+    cfg = tmp_path / "cfg"
+    paths = {"root": root, "alpha": alpha, "beta": beta}
+    for name in transcripts:
+        flotilla(cfg, paths[name], "s-" + name)
+    run = runner or FakeRunner(ships_with(root, {n: paths[n] for n in listed}, statuses, closed))
+    rex = RexStatus(runner=run, exe=EXE, background=False)
+    return Fleet(paths[cwd], cfg, rex=rex, **kw), paths, cfg
+
+
+def working(msg="Writing …/probe.txt", at="2026-12-03T10:05:00Z"):
+    return {"state": "working", "msg": msg, "updated_at": at}
+
+
+def test_read_keeps_the_whole_ship(tmp_path):
+    root, (alpha, beta) = repo_with_worktrees(tmp_path)
+    rex = RexStatus(runner=FakeRunner(ships_json(root, {"alpha": alpha, "beta": beta}, {})), exe=EXE,
+                    background=False)
+    got = rex.read(root)
+    assert got["inbox"] == "/s/inbox"
+    ship = got["ships"][1]
+    assert (ship["name"], ship["open"], ship["claude_block"], ship["session_id"]) == ("alpha", True, "blk-alpha",
+                                                                                      "sid-alpha")
+
+
+def test_read_and_statuses_fail_alike(tmp_path):
+    for run in (FakeRunner(code=1), FakeRunner("not json"), FakeRunner('{"ships": 3}'), FakeRunner('{"ships": [3]}'),
+                FakeRunner(exc=OSError("gone"))):
+        assert RexStatus(runner=run, exe=EXE, background=False).read(tmp_path) is None
+
+
+def test_every_rex_field_reaches_the_root(tmp_path):
+    fleet, _, _ = fleet_of(tmp_path, {"alpha": working()})
+    a = roots(fleet.poll())["alpha"]
+    assert (a.rex_state, a.rex_msg, a.rex_since, a.rex_open) == ("working", "Writing …/probe.txt",
+                                                                 "2026-12-03T10:05:00Z", True)
+    assert a.status == "running" and a.state_from == "transcript" and a.has_transcript
+
+
+def test_ship_without_transcript_gets_a_row(tmp_path):
+    fleet, _, _ = fleet_of(tmp_path, {"beta": {"state": "idle", "updated_at": "t"}})
+    snap = fleet.poll()
+    assert [a.id for a in snap.agents if a.parent_id is None] == ["main", "alpha/main", "beta/main"]
+    b = roots(snap)["beta"]
+    assert (b.has_transcript, b.model, b.status, b.state_from) == (False, "?", "idle", "rex")
+    assert (b.depth, b.agent_type, b.burn, b.ship, b.worktree) == (0, "main", 0, "beta", "beta")
+
+
+def test_ship_without_transcript_or_record_is_unknown(tmp_path):
+    fleet, _, _ = fleet_of(tmp_path, {})
+    b = roots(fleet.poll())["beta"]
+    assert (b.status, b.state_from, b.rex_open) == ("idle", "none", True)
+
+
+def test_ship_without_transcript_working_is_running(tmp_path):
+    fleet, _, _ = fleet_of(tmp_path, {"beta": working()})
+    assert roots(fleet.poll())["beta"].status == "running"
+
+
+def test_ship_without_transcript_first_seen_blocked_has_row_and_flag(tmp_path):
+    from agent_panel.tree import BLOCKED_FLAG, render_tree
+    fleet, _, _ = fleet_of(tmp_path, {"beta": blocked("question", "Trust this folder?")})
+    snap = fleet.poll()
+    b = roots(snap)["beta"]
+    assert (b.status, b.blocked_kind, b.blocked_msg) == ("blocked", "question", "Trust this folder?")
+    row = next(line for line in render_tree(snap.agents, 60, 0, None).plain.split("\n") if "beta" in line)
+    assert BLOCKED_FLAG in row
+    assert FleetCalls().update(snap) == set()  # the panel's first snapshot is the baseline
+
+
+def test_closed_ship_without_transcript_gets_a_row(tmp_path):
+    fleet, _, _ = fleet_of(tmp_path, {}, closed=("beta",))
+    b = roots(fleet.poll())["beta"]
+    assert b.rex_open is False and not b.has_transcript and b.state_from == "none"
+
+
+def test_hand_made_worktree_keeps_its_row(tmp_path):
+    fleet, _, _ = fleet_of(tmp_path, {}, transcripts=("root", "alpha", "beta"), listed=("alpha",))
+    b = roots(fleet.poll())["beta"]
+    assert b.has_transcript and b.rex_open is None
+
+
+def test_hand_made_worktree_without_transcript_has_no_row(tmp_path):
+    fleet, _, _ = fleet_of(tmp_path, {}, listed=("alpha",))
+    assert "beta" not in roots(fleet.poll())
+
+
+def test_a_listed_path_outside_git_worktrees_gets_a_row(tmp_path):
+    root, _ = repo_with_worktrees(tmp_path, names=())
+    cfg = tmp_path / "cfg"
+    flotilla(cfg, root, "ctrl")
+    stray = tmp_path / "elsewhere" / "a1"
+    stray.mkdir(parents=True)
+    gone = tmp_path / "gone" / "a2"  # not a directory: no row
+    run = FakeRunner(ships_json(root, {"a1": stray, "a2": gone}, {"a1": blocked()}))
+    snap = Fleet(root, cfg, rex=RexStatus(runner=run, exe=EXE, background=False)).poll()
+    r = roots(snap)
+    assert r["a1"].status == "blocked" and not r["a1"].has_transcript and "a2" not in r
+
+
+def test_ids_do_not_shift_when_the_transcript_appears(tmp_path):
+    from agent_panel.fleet import RESCAN_S
+    fleet, paths, cfg = fleet_of(tmp_path, {})
+    now = time.time()
+    assert roots(fleet.poll(now))["beta"].id == "beta/main"
+    flotilla(cfg, paths["beta"], "s-beta")
+    later = roots(fleet.poll(now + RESCAN_S + 1))["beta"]
+    assert later.id == "beta/main" and later.has_transcript
+
+
+def test_flagship_without_transcript_shows_when_rex_lists_it(tmp_path):
+    fleet, _, _ = fleet_of(tmp_path, {"controller": blocked()}, transcripts=("alpha",))
+    snap = fleet.poll()
+    assert snap is not None and snap.session_id == ""
+    flag = [a for a in snap.agents if a.parent_id is None and not a.ship]
+    assert len(flag) == 1 and flag[0].id == "main" and not flag[0].has_transcript
+    assert flag[0].status == "blocked" and snap.agents[0] is flag[0]
+    assert "alpha" in roots(snap)
+    down, _, _ = fleet_of(tmp_path / "down", {}, transcripts=("alpha",), runner=FakeRunner(code=1))
+    assert down.poll() is None
+    pinned, _, _ = fleet_of(tmp_path / "pinned", {}, transcripts=("alpha",), pinned="nope")
+    assert pinned.poll() is None
+
+
+def test_closed_flagship_without_transcript_still_waits(tmp_path):
+    """__ships always lists the controller, closed too: that alone is no session to show."""
+    fleet, _, _ = fleet_of(tmp_path, {}, transcripts=("alpha",), closed=("controller",))
+    assert fleet.poll() is None

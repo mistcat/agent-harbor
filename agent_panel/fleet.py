@@ -1,8 +1,10 @@
 """The fleet: the followed session plus the newest session in each of the repo's other git worktrees, and in
 each worktree of any --also-repo. Read-only.
 
-With a RexStatus, a ship whose Rex program status is `blocked` shows as blocked (spec decision 5); every other
-status stays transcript-driven. A controller's fleet (the flagship in the main checkout) also notices an agent's
+With a RexStatus, every ship `agent-session __ships` lists has a row, with or without a transcript, and each ship's
+root carries what Rex says of it (open, state, message, since). A ship whose Rex program status is `blocked` shows
+as blocked (spec decision 5); a ship with no transcript takes its status from Rex alone; every other status stays
+transcript-driven. A controller's fleet (the flagship in the main checkout) also notices an agent's
 worktree leaving `git worktree list` with its work merged into base: that ship has landed."""
 import os
 import subprocess
@@ -11,6 +13,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
+from agent_panel.model import Agent
 from agent_panel.rexstatus import AGENT_REFRESH_S, REFRESH_S, RexStatus
 from agent_panel.session import Snapshot, Watcher, resolve_project
 
@@ -86,13 +89,41 @@ def _rename(snap: Snapshot, key: str, path: Path, controller: bool) -> list:
     return out
 
 
-def _mark_blocked(a, path: Path, statuses: dict[str, dict]):
-    """A ship's root, marked blocked when Rex says its Claude is; otherwise unchanged."""
-    for p, st in statuses.items():
-        if st.get("state") == "blocked" and _same(Path(p), path):
-            return replace(a, status="blocked", watching=False, blocked_kind=st.get("kind") or None,
-                           blocked_msg=st.get("msg") or None, blocked_at=st.get("updated_at"))
+def ship_at(read: dict | None, path: Path) -> dict | None:
+    """The ship in a `__ships` read whose path is `path` (the same file, however spelled), or None."""
+    for ship in (read or {}).get("ships") or []:
+        if isinstance(ship.get("path"), str) and _same(Path(ship["path"]), path):
+            return ship
+    return None
+
+
+def _record(ship: dict) -> dict | None:
+    st = ship.get("status")
+    return st if isinstance(st, dict) else None
+
+
+def _apply_rex(a: Agent, ship: dict) -> Agent:
+    """A ship's root with what Rex says of it: open, its Claude's state, message and since. Rex's `blocked` marks it
+    blocked; a root with no transcript takes its status from Rex alone (working runs, anything else is idle)."""
+    st = _record(ship) or {}
+    is_open = ship.get("open")
+    a = replace(a, rex_open=is_open if isinstance(is_open, bool) else None, rex_state=st.get("state") or None,
+                rex_msg=st.get("msg") or None, rex_since=st.get("updated_at") or None)
+    if st.get("state") == "blocked":
+        return replace(a, status="blocked", watching=False, blocked_kind=st.get("kind") or None,
+                       blocked_msg=st.get("msg") or None, blocked_at=st.get("updated_at"), state_from="rex")
+    if not a.has_transcript:
+        return replace(a, status="running" if st.get("state") == "working" else "idle",
+                       state_from="rex" if st else "none")
     return a
+
+
+def _bare_root(key: str, path: Path, controller: bool, ship: dict) -> Agent:
+    """The one row of a ship Rex lists before its Claude has written a transcript."""
+    a = Agent(id=f"{key}/main" if key else "main", parent_id=None, depth=0, label=key or "main", agent_type="main",
+              model="?", effort=None, status="idle", burn=0, cache_read=0, advisor_calls=0, last_advisor_at=None,
+              ship=key, worktree=path.name, controller=controller, has_transcript=False, state_from="none")
+    return _apply_rex(a, ship)
 
 
 def _same(a: Path, b: Path) -> bool:
@@ -130,6 +161,8 @@ class Fleet:
         self._landed_check = landed
         self._heads: dict[Path, tuple[str | None, str | None]] | None = None  # the controller's last listing
         self._landed: list[str] = []  # landed ships not yet reported in a snapshot
+        self._git: list[Path] = []  # the flagship repo's worktrees, from the last rescan
+        self._listed: list[Path] = []  # agent paths __ships lists that git doesn't (they are ships too)
 
     @property
     def controller(self) -> bool:
@@ -162,8 +195,9 @@ class Fleet:
         mine = [self.cwd, *self.cwd.parents]
         own = max((p for p in paths if any(_same(p, c) for c in mine)), key=lambda p: len(p.parts), default=None)
         self._main, self._own = (paths[0] if paths else None), own
+        self._git = list(paths)
         before = dict(self.keys)
-        names = {p: p.name for p in paths if p != own and p.is_dir()}
+        names = {p: p.name for p in [*paths, *self._listed] if p != own and p.is_dir()}
         for repo in self.also_repos:
             main, *worktrees = self._list(repo) or [None]  # git lists the main checkout first
             for p in worktrees:
@@ -183,33 +217,59 @@ class Fleet:
         self.ships = {p: self.ships.get(p) or Watcher(lambda p=p: self._projs[p]) for p in paths}
         self._watch_landings(before, heads)
 
+    def _strays(self, read: dict | None) -> list[Path]:
+        """Agent paths in a `__ships` read that are directories and match none of git's worktrees."""
+        if read is None:
+            return self._listed  # no news: keep what the last good read said
+        out = []
+        for ship in read["ships"]:
+            if ship.get("role") == "agent" and isinstance(ship.get("path"), str):
+                p = Path(ship["path"])
+                if p.is_dir() and not any(_same(p, g) for g in self._git):
+                    out.append(p)
+        return out
+
     def poll(self, now: float | None = None) -> Snapshot | None:
         now = time.time() if now is None else now
         snap = self.flagship.poll(now)
-        if snap is None:
-            return None
         if self._scanned_at is None or now - self._scanned_at >= RESCAN_S:
             self._scanned_at = now
             self._rescan()
+        # Only a controller's panel needs Rex often (it plays the fleet sounds); an agent's shows flags only.
+        every = REFRESH_S if self.controller else AGENT_REFRESH_S
+        read = self.rex.read(self._main, every) if self.rex is not None and self._main is not None else None
+        strays = self._strays(read)
+        if strays != self._listed:
+            self._listed = strays
+            self._rescan()
+        own_path = self._own or self.cwd
+        if snap is None:
+            # No transcript yet. With --session that stays "no session ..."; else an open session Rex lists here
+            # (a Claude at its trust prompt, say) is shown as a bare flagship root.
+            mine = ship_at(read, own_path) if not self.flagship.pinned else None
+            if mine is None or mine.get("open") is not True:
+                return None
+            snap = Snapshot("", [_bare_root("", own_path, False, mine)], 0, None)
         agents = list(snap.agents)
         if self.ships and agents:  # with no other ship nothing is labelled, and the view stays a lone Watcher's
             own = self._own
             agents[0] = replace(agents[0], worktree=own.name if own else "",
                                 controller=own is not None and self._main is not None and _same(own, self._main))
-        paths = {0: self._own or self.cwd} if agents else {}
+        paths = {0: own_path} if agents and agents[0].has_transcript else {}
         for path, watcher in self.ships.items():
+            key, controller = self.keys[path], self._main is not None and _same(path, self._main)
             try:
                 ship = watcher.poll(now)
             except Exception:  # one unreadable ship must not sink the flagship's view
                 continue
             if ship is not None:
                 paths[len(agents)] = path
-                agents += _rename(ship, self.keys[path], path, self._main is not None and _same(path, self._main))
-        # Only a controller's panel needs Rex often (it plays the fleet sounds); an agent's shows flags only.
-        every = REFRESH_S if self.controller else AGENT_REFRESH_S
-        statuses = self.rex.statuses(self._main, every) if self.rex is not None and self._main is not None else None
-        if statuses:
+                agents += _rename(ship, key, path, controller)
+            elif (listed := ship_at(read, path)) is not None:
+                agents.append(_bare_root(key, path, controller, listed))
+        if read is not None:
             for i, path in paths.items():
-                agents[i] = _mark_blocked(agents[i], path, statuses)
+                if (listed := ship_at(read, path)) is not None:
+                    agents[i] = _apply_rex(agents[i], listed)
         landed, self._landed = tuple(self._landed), []
         return replace(snap, agents=agents, controller=self.controller, landed=landed)

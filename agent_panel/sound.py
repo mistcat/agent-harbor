@@ -113,8 +113,10 @@ class FleetCalls:
     blocked, the controller included: the deep cannon), "checkin" (another ship's turn ended: the cannon) and "landed" (an agent's
     merged worktree went away: "Ahoy, matey"). Pure: feed it snapshots.
 
-    A panel beside an agent (snap.controller False) gets nothing. A ship seen for the first time is a baseline,
-    so a panel opening on a fleet already blocked or idle stays quiet. A blocked episode is one time Claude
+    A panel beside an agent (snap.controller False) gets nothing. The panel's first snapshot is the baseline, so a
+    panel opening on a fleet already blocked or idle stays quiet. A ship that joins in a later snapshot already
+    blocked rings the deep cannon, and one that joins with its turn already ended checks in, once each. A ship that
+    drops out of a snapshot and returns (a failed worktree listing, a stale Rex read) hasn't joined. A blocked episode is one time Claude
     reported it's blocked: its Rex record's updated_at. The same updated_at read again is the same episode, a
     new updated_at (even with the same question) is a new one, and a snapshot showing the ship not blocked
     ends it. A failed Rex read doesn't end one either:
@@ -126,6 +128,8 @@ class FleetCalls:
         self._ended: dict[str, bool] = {}
         self._episode: dict[str, str | None] = {}  # each ship's last blocked episode: its updated_at
         self._unrung: set[str] = set()  # ships with a blocked episode the deep cannon hasn't announced yet
+        self._started = False  # the first snapshot (the baseline) has been seen
+        self._seen: set[str] = set()  # every ship key seen since then: one that drops out and returns hasn't joined
 
     def blocked_rang(self) -> None:
         self._unrung.clear()
@@ -135,17 +139,18 @@ class FleetCalls:
 
     def update(self, snap) -> set[str]:
         if not snap.controller:
-            self._ended, self._episode, self._unrung = {}, {}, set()
+            self._ended, self._episode, self._unrung, self._started, self._seen = {}, {}, set(), False, set()
             return set()
         out = {"landed"} if snap.landed else set()
         # Every ship's root, the flagship's (the controller's, key "") too: its blocked episodes ring like any
         # other ship's, while its turn end stays Attention's (no check-in for it).
         ships = {a.ship: a for a in snap.agents if a.parent_id is None}
         for key, a in ships.items():
-            if key in self._ended:
+            joined = self._started and key not in self._seen  # first seen after the baseline, in either state
+            if key in self._ended or joined:
                 if a.status == "blocked" and not self._same_episode(key, a):
                     self._unrung.add(key)
-                if key and a.turn_ended and not self._ended[key]:
+                if key and a.turn_ended and not self._ended.get(key, False):
                     out.add("checkin")
             self._ended[key] = a.turn_ended
             if a.status == "blocked":
@@ -157,6 +162,8 @@ class FleetCalls:
             for k in [k for k in seen if k not in ships]:
                 del seen[k]
         self._unrung &= set(ships)
+        self._seen |= set(ships)
+        self._started = True
         if self._unrung:
             out.add("blocked")
         return out

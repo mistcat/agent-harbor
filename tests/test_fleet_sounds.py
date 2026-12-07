@@ -99,6 +99,42 @@ def test_a_ship_first_seen_blocked_or_ended_stays_quiet():
     assert calls(fc, fleet_snap(a=("blocked", True)), fleet_snap(a=("blocked", True))) == [set(), set()]
 
 
+def test_a_ship_that_joins_already_blocked_rings_once():
+    fc = FleetCalls()
+    got = calls(fc, fleet_snap(), fleet_snap(a=("blocked", False, "t1")), fleet_snap(a=("blocked", False, "t1")))
+    assert got == [set(), {"blocked"}, set()]
+
+
+def test_a_ship_blocked_when_the_panel_starts_stays_silent():
+    fc = FleetCalls()
+    assert calls(fc, fleet_snap(a=("blocked", False, "t1")), fleet_snap(a=("blocked", False, "t1"))) == [set(), set()]
+
+
+def test_a_ship_that_joins_with_its_turn_ended_checks_in_once():
+    fc = FleetCalls()
+    got = calls(fc, fleet_snap(), fleet_snap(a=("idle", True)), fleet_snap(a=("idle", True)))
+    assert got == [set(), {"checkin"}, set()]
+
+
+def test_a_ship_that_joins_running_is_quiet():
+    fc = FleetCalls()
+    assert calls(fc, fleet_snap(), fleet_snap(a=("running", False))) == [set(), set()]
+
+
+def test_a_ship_that_drops_out_and_returns_is_not_new():
+    """A ship missing from one snapshot (a failed worktree listing, a stale Rex read) hasn't joined when it returns."""
+    fc = FleetCalls()
+    got = calls(fc, fleet_snap(a=("blocked", True, "t1")), fleet_snap(), fleet_snap(a=("blocked", True, "t1")))
+    assert got == [set(), set(), set()]
+
+
+def test_the_baseline_starts_again_after_a_reset():
+    """A panel whose flagship stops being the controller resets; its next controller snapshot is a baseline."""
+    fc = FleetCalls()
+    got = calls(fc, fleet_snap(), fleet_snap(controller=False), fleet_snap(a=("blocked", True, "t1")))
+    assert got == [set(), set(), set()]
+
+
 def test_controller_panel_deep_cannon_when_the_controller_itself_blocks():
     def me(status, ended=False, at="c1"):
         s = fleet_snap(turn_ended=ended, a=("running", False))

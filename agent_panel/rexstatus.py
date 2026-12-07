@@ -61,20 +61,28 @@ def find_agent_session() -> str | None:
     return None
 
 
-def _parse(stdout: str) -> dict[str, dict] | None:
-    """Each ship's path -> its root status record ({state, kind, msg, updated_at}), for ships that have one."""
+def _parse(stdout: str) -> dict | None:
+    """The whole `__ships` object, or None unless it holds a list of ships, each a dict."""
     try:
         data = json.loads(stdout)
-        ships = data["ships"]
-        return {str(s["path"]): s["status"] for s in ships if isinstance(s.get("status"), dict) and s.get("path")}
-    except (ValueError, TypeError, KeyError, AttributeError):
+    except ValueError:
         return None
+    ships = data.get("ships") if isinstance(data, dict) else None
+    if not isinstance(ships, list) or not all(isinstance(s, dict) for s in ships):
+        return None
+    return data
+
+
+def _statuses(data: dict) -> dict[str, dict]:
+    """Each ship's path -> its root status record ({state, kind, msg, updated_at}), for ships that have one."""
+    return {str(s["path"]): s["status"] for s in data["ships"] if isinstance(s.get("status"), dict) and s.get("path")}
 
 
 class RexStatus:
-    """`statuses(root)` -> {ship path: status record} for the repo whose main checkout is `root`: the last good
-    read, or None before there was one or once it is older than STALE_S (`age(root)` says how old it is). It returns the last result at once; a refresh, when due, runs in a background thread
-    (or inline with background=False, for tests)."""
+    """`read(root)` -> the whole `__ships` object for the repo whose main checkout is `root`: the last good read,
+    or None before there was one or once it is older than STALE_S (`age(root)` says how old it is).
+    `statuses(root)` -> {ship path: status record}, derived from it. Both return the last result at once; a
+    refresh, when due, runs in a background thread (or inline with background=False, for tests)."""
 
     def __init__(self, runner: Callable[..., subprocess.CompletedProcess] = run_bounded, exe: str | None = "",
                  background: bool = True, clock: Callable[[], float] = time.monotonic, env: dict | None = None):
@@ -83,13 +91,13 @@ class RexStatus:
         self.base_env = env  # None: the panel's own environment
         self.background = background
         self.clock = clock
-        self._results: dict[Path, dict[str, dict]] = {}  # each root's last good read
+        self._results: dict[Path, dict] = {}  # each root's last good read
         self._read_at: dict[Path, float] = {}  # and when it was made
         self._due: dict[Path, float] = {}
         self._busy: set[Path] = set()
         self._lock = threading.Lock()
 
-    def fetch(self, root: Path) -> dict[str, dict] | None:
+    def fetch(self, root: Path) -> dict | None:
         """One `__ships --json` call, now."""
         if not self.exe:
             return None
@@ -110,8 +118,8 @@ class RexStatus:
             self._due[root] = now + (every if result is not None else BACKOFF_S)
             self._busy.discard(root)
 
-    def statuses(self, root: Path, every: float = REFRESH_S) -> dict[str, dict] | None:
-        """The last result; a refresh starts when `every` seconds have passed since the last one."""
+    def read(self, root: Path, every: float = REFRESH_S) -> dict | None:
+        """The last good `__ships` object; a refresh starts when `every` seconds have passed since the last one."""
         if not self.exe:
             return None
         with self._lock:
@@ -126,6 +134,11 @@ class RexStatus:
         with self._lock:
             age = self._age(root)
             return self._results.get(root) if age is not None and age <= STALE_S else None
+
+    def statuses(self, root: Path, every: float = REFRESH_S) -> dict[str, dict] | None:
+        """{ship path: root status record} from `read`, under the same rules."""
+        data = self.read(root, every)
+        return None if data is None else _statuses(data)
 
     def _age(self, root: Path) -> float | None:
         at = self._read_at.get(root)

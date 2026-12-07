@@ -119,3 +119,27 @@ def test_app_header_updates_only_when_it_changes(tmp_path):
             await pilot.pause(1.2)
             assert calls == []
     run(go())
+
+
+class OneSnapshot:
+    """A watcher that always returns the same snapshot."""
+    def __init__(self, snap):
+        self.snap = snap
+
+    def poll(self, now=None):
+        return self.snap
+
+
+def test_header_without_a_session_id_leaves_that_segment_out():
+    """A flagship Rex lists before its Claude wrote a transcript has no session id yet (Task 4)."""
+    from agent_panel.session import Snapshot
+    from tests.test_tree import ag
+    snap = Snapshot("", [ag("main", None, 0, "main", model="?", status="blocked", has_transcript=False,
+                            blocked_kind="permission")], 0, None)
+
+    async def go():
+        app = AgentPanelApp(OneSnapshot(snap), Path("/proj/demo"))
+        async with app.run_test(size=(60, 20)) as pilot:
+            await pilot.pause(0.7)
+            assert str(app.query_one("#header").content) == "agent-panel · demo"
+    run(go())

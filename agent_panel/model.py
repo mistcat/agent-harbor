@@ -26,6 +26,14 @@ class Agent:
     blocked_kind: str | None = None  # with status "blocked": Rex's kind (permission, question, auth), if it gave one
     blocked_msg: str | None = None
     blocked_at: str | None = None  # the blocked record's updated_at: FleetCalls' episode id
+    # A ship's root, from `agent-session __ships`: whether its Rex session is open (None: no fresh read lists it),
+    # and its Claude's root status record (state, msg, updated_at), when it has one.
+    rex_open: bool | None = None
+    rex_state: str | None = None
+    rex_msg: str | None = None
+    rex_since: str | None = None
+    has_transcript: bool = True  # False: a ship Rex lists before its Claude wrote a transcript (a bare root)
+    state_from: Literal["rex", "transcript", "none"] = "transcript"  # where `status` came from ("none": no source)
 
     @property
     def flagship(self) -> bool:

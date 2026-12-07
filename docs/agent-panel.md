@@ -14,7 +14,7 @@ ship of its own, with its own flotilla.
   - **Checking in, the cannon:** another ship's session ends a turn (the same moment its Stop hook reports).
   - **Task complete, "Ahoy, matey":** an agent's worktree leaves `git worktree list` with its work merged into base (origin's default branch, else `master`), as `agent-session done` does after a merge. Tearing down unmerged work with `done --force` stays silent.
 
-  A ship seen for the first time never sounds. Each sound has its own minimum gap (cannon 2 s, deep cannon 30 s, ahoy 10 s), so a burst plays once. The deep cannon's gap delays a blocked call (it sounds once the gap passes, if a ship is still waiting) and the attention call alike; neither drops the other. `--no-sound` silences everything; `--attention-sound` is gone.
+  A ship already blocked, or with its turn already ended, when the panel starts stays silent. A ship that joins later in either state sounds once: the deep cannon when it is blocked, the cannon when its turn has ended. That includes a new agent stuck at Claude's trust prompt before it has a transcript. Each sound has its own minimum gap (cannon 2 s, deep cannon 30 s, ahoy 10 s), so a burst plays once. The deep cannon's gap delays a blocked call (it sounds once the gap passes, if a ship is still waiting) and the attention call alike; neither drops the other. `--no-sound` silences everything; `--attention-sound` is gone.
 
 ## See the harbor in action
 
