@@ -54,6 +54,8 @@ def detail_parts(a: Agent, now: float) -> list[str]:
         text = " · ".join(x for x in (a.blocked_msg, waited) if x)
         if text:
             parts.append(text)
+    elif a.rex_state == "error":
+        parts.append(f"error: {a.rex_msg}" if a.rex_msg else "error")
     elif a.rex_state == "working" and a.rex_msg:
         parts.append(a.rex_msg)
     return parts
@@ -85,6 +87,8 @@ def _prefix(a: Agent, last: bool, frame: int) -> str:
 def _mark(a: Agent, frame: int) -> str:
     if a.status == "blocked":
         return f"{BLOCKED_FLAG} {a.blocked_kind or 'blocked'}"
+    if a.parent_id is None and a.rex_state == "error":
+        return "✗"
     if a.status == "done":
         return "✓"
     if a.status == "running":

@@ -3,8 +3,8 @@ each worktree of any --also-repo. Read-only.
 
 With a RexStatus, every ship `agent-session __ships` lists has a row, with or without a transcript, and each ship's
 root carries what Rex says of it (open, state, message, since). A ship whose Rex program status is `blocked` shows
-as blocked (spec decision 5); a ship with no transcript takes its status from Rex alone; every other status stays
-transcript-driven. Ships from an --also-repo are matched in that repo's own read. A controller's fleet (the flagship in the main checkout) also notices an agent's
+as blocked (spec decision 5); a ship with no transcript takes its status from Rex alone. A fresh record from Claude
+(STATE_FRESH_S) decides running and idle for the others; without one, their status stays transcript-driven. Ships from an --also-repo are matched in that repo's own read. A controller's fleet (the flagship in the main checkout) also notices an agent's
 worktree leaving `git worktree list` with its work merged into base: that ship has landed."""
 import os
 import subprocess
@@ -14,7 +14,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from agent_panel.model import Agent
-from agent_panel.rexstatus import AGENT_REFRESH_S, REFRESH_S, RexStatus
+from agent_panel.rexstatus import AGENT_REFRESH_S, REFRESH_S, STATE_FRESH_S, RexStatus, claude_record
 from agent_panel.session import Snapshot, Watcher, resolve_project
 
 RESCAN_S = 5.0  # how often `git worktree list` is re-run
@@ -97,24 +97,26 @@ def ship_at(read: dict | None, path: Path) -> dict | None:
     return None
 
 
-def _record(ship: dict) -> dict | None:
-    st = ship.get("status")
-    return st if isinstance(st, dict) else None
-
-
-def _apply_rex(a: Agent, ship: dict) -> Agent:
-    """A ship's root with what Rex says of it: open, its Claude's state, message and since. Rex's `blocked` marks it
-    blocked; a root with no transcript takes its status from Rex alone (working runs, anything else is idle)."""
-    st = _record(ship) or {}
+def _apply_rex(a: Agent, ship: dict, fresh: bool = True) -> Agent:
+    """A ship's root with what Rex says of it: open, and its Claude's state, message and since (a record that isn't
+    Claude's, or has an unknown state, is ignored). Rex's `blocked` marks it blocked. A root with no transcript takes
+    its status from Rex alone (working runs, anything else is idle). With a `fresh` read (STATE_FRESH_S), Rex also
+    decides running and idle for a root with a transcript: working runs; idle, done and error stop it, unless the
+    transcript says it only keeps watch. An older read leaves that to the transcript."""
+    st = claude_record(ship) or {}
     is_open = ship.get("open")
-    a = replace(a, rex_open=is_open if isinstance(is_open, bool) else None, rex_state=st.get("state") or None,
+    state = st.get("state")
+    a = replace(a, rex_open=is_open if isinstance(is_open, bool) else None, rex_state=state or None,
                 rex_msg=st.get("msg") or None, rex_since=st.get("updated_at") or None)
-    if st.get("state") == "blocked":
+    if state == "blocked":
         return replace(a, status="blocked", watching=False, blocked_kind=st.get("kind") or None,
                        blocked_msg=st.get("msg") or None, blocked_at=st.get("updated_at"), state_from="rex")
     if not a.has_transcript:
-        return replace(a, status="running" if st.get("state") == "working" else "idle",
-                       state_from="rex" if st else "none")
+        return replace(a, status="running" if state == "working" else "idle", state_from="rex" if st else "none")
+    if st and fresh:
+        if state == "working":
+            return replace(a, status="running", watching=False, state_from="rex")
+        return replace(a, status="running" if a.watching else "idle", state_from="rex")
     return a
 
 
@@ -250,6 +252,11 @@ class Fleet:
 
         def read_for(path: Path) -> dict | None:
             return also.get(self._repo_of[path]) if path in self._repo_of else read
+
+        def fresh_for(path: Path) -> bool:
+            main = self._repo_of.get(path, self._main)
+            age = self.rex.age(main) if self.rex is not None and main is not None else None
+            return age is not None and age <= STATE_FRESH_S
         strays = self._strays(read)
         if strays != self._listed:
             self._listed = strays
@@ -281,7 +288,7 @@ class Fleet:
                 agents.append(_bare_root(key, path, controller, listed))
         for i, path in paths.items():
             if (listed := ship_at(read_for(path), path)) is not None:
-                agents[i] = _apply_rex(agents[i], listed)
+                agents[i] = _apply_rex(agents[i], listed, fresh_for(path))
         landed, self._landed = tuple(self._landed), []
         age = self.rex.age(self._main) if self.rex is not None and self._main is not None else None
         expected = self.rex is not None and (self.in_rex or age is not None)

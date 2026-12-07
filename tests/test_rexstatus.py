@@ -122,14 +122,6 @@ def test_rex_unavailable_keeps_transcript_status(tmp_path):
     assert fleet.poll() == plain.poll()
 
 
-def test_only_blocked_comes_from_rex(tmp_path):
-    fleet, _, _ = fleet_with(tmp_path, {"alpha": {"state": "idle"}, "beta": {"state": "working"}})
-    r = roots(fleet.poll())
-    assert r["alpha"].status == "running"  # Rex idle doesn't stop a ship the transcript says runs
-    later = roots(fleet.poll(now=time.time() + 3600))
-    assert later["beta"].status == "idle"  # nor does Rex working start one the transcript says is idle
-
-
 def test_ships_match_by_path_through_symlinks(tmp_path):
     root, (alpha, beta) = repo_with_worktrees(tmp_path)
     cfg = tmp_path / "cfg"
@@ -318,7 +310,7 @@ def test_every_rex_field_reaches_the_root(tmp_path):
     a = roots(fleet.poll())["alpha"]
     assert (a.rex_state, a.rex_msg, a.rex_since, a.rex_open) == ("working", "Writing …/probe.txt",
                                                                  "2026-12-03T10:05:00Z", True)
-    assert a.status == "running" and a.state_from == "transcript" and a.has_transcript
+    assert a.status == "running" and a.has_transcript
 
 
 def test_ship_without_transcript_gets_a_row(tmp_path):
@@ -524,3 +516,97 @@ def test_a_failed_also_repo_read_leaves_the_flagship_repo_alone(tmp_path):
     assert r["alpha"].status == "blocked" and r["alpha"].rex_open is True
     assert r["harbor:alpha"].rex_open is None and r["harbor:alpha"].status != "blocked"
     assert snap.rex_age == 0.0  # the header's mark speaks for the flagship repo's read
+
+
+# ---- A fresh Rex record from Claude decides running and idle (Task 7) ----
+# The live check (2026-12-07, Rex 1.0.2-preview.1) saw Claude report `working` through a whole turn, a
+# foreground subagent, a long tool call and a Monitor wait, and `done` once the turn was over.
+
+def claude(state, msg=None, at="2026-12-03T10:05:00Z", **kw):
+    return {"state": state, "msg": msg, "updated_at": at, "app": "claude-code", "effective_app": "claude-code", **kw}
+
+
+def test_rex_working_runs_a_ship_the_transcript_calls_idle(tmp_path):
+    fleet, _, _ = fleet_with(tmp_path, {"beta": claude("working")})
+    b = roots(fleet.poll(now=time.time() + 3600))["beta"]  # an hour of quiet: the transcript says idle
+    assert (b.status, b.state_from) == ("running", "rex")
+
+
+def test_rex_done_stops_a_ship_the_transcript_calls_running(tmp_path):
+    for state in ("done", "idle"):
+        fleet, _, _ = fleet_with(tmp_path / state, {"alpha": claude(state)})
+        a = roots(fleet.poll())["alpha"]  # its transcript has an open Agent call: running
+        assert (a.status, a.state_from) == ("idle", "rex"), state
+
+
+def test_a_ship_on_watch_stays_watching_under_rex_done(tmp_path):
+    from agent_panel.session import slug_dir
+    from tests.test_session import T0, monitor, session_file
+    root, (alpha, beta) = repo_with_worktrees(tmp_path)
+    cfg = tmp_path / "cfg"
+    flotilla(cfg, root, "ctrl")
+    session_file(slug_dir(alpha, cfg), monitor(), mtime=T0)
+    run = FakeRunner(ships_json(root, {"alpha": alpha, "beta": beta}, {"alpha": claude("done")}))
+    a = roots(Fleet(root, cfg, rex=RexStatus(runner=run, exe=EXE, background=False)).poll(now=T0 + 300))["alpha"]
+    assert (a.status, a.watching, a.state_from) == ("running", True, "rex")
+
+
+def test_stale_read_falls_back_to_transcript_state(tmp_path):
+    from agent_panel.rexstatus import STATE_FRESH_S
+    root, (alpha, beta) = repo_with_worktrees(tmp_path)
+    cfg = tmp_path / "cfg"
+    for p, sid in ((root, "ctrl"), (alpha, "sa"), (beta, "sb")):
+        flotilla(cfg, p, sid)
+    good = ships_json(root, {"alpha": alpha, "beta": beta}, {"alpha": blocked(), "beta": claude("done")})
+    clock = [100.0]
+    fleet = Fleet(root, cfg, rex=RexStatus(runner=SeqRunner(good, None), exe=EXE, background=False,
+                                           clock=lambda: clock[0]))
+    assert roots(fleet.poll())["beta"].state_from == "rex"
+    clock[0] += STATE_FRESH_S + 1  # the next read fails: the last good one is 16 s old
+    r = roots(fleet.poll())
+    assert (r["beta"].status, r["beta"].state_from) == ("running", "transcript")
+    assert r["alpha"].status == "blocked"  # blocked holds up to STALE_S, as before
+
+
+def test_record_not_from_claude_is_ignored(tmp_path):
+    fleet, _, _ = fleet_with(tmp_path, {"alpha": claude("done", effective_app="cargo")})
+    a = roots(fleet.poll())["alpha"]
+    assert (a.status, a.state_from, a.rex_state) == ("running", "transcript", None)
+
+
+def test_unknown_state_is_ignored(tmp_path):
+    fleet, _, _ = fleet_with(tmp_path, {"alpha": claude("paused")})
+    a = roots(fleet.poll())["alpha"]
+    assert (a.status, a.state_from) == ("running", "transcript")
+
+
+def test_error_gets_its_own_mark(tmp_path):
+    from agent_panel.tree import render_tree
+    fleet, _, _ = fleet_with(tmp_path, {"alpha": claude("error", msg="boom")})
+    snap = fleet.poll()
+    ls = render_tree(snap.agents, 60, 0, None, now=time.time()).plain.split("\n")
+    i = next(i for i, line in enumerate(ls) if "alpha" in line)
+    assert ls[i].endswith("✗") and ls[i + 1] == "   ↳ error: boom"
+
+
+def test_claude_record():
+    from agent_panel.rexstatus import CLAUDE_APPS, CLAUDE_OWNER, claude_record
+    assert CLAUDE_APPS == ("claude-code",) and CLAUDE_OWNER == "claude"
+    assert claude_record({"status": claude("working")})["state"] == "working"
+    assert claude_record({"status": {"state": "done"}}) == {"state": "done"}  # a server that sends neither key
+    assert claude_record({"status": {"state": "done", "app": "claude-code"}})  # app when effective_app is absent
+    assert claude_record({"status": {"state": "done", "app": "claude-code", "effective_app": "cargo"}}) is None
+    assert claude_record({"status": claude("paused")}) is None
+    assert claude_record({"status": None}) is None and claude_record({}) is None
+
+
+def test_child_records_do_not_drive_state(tmp_path):
+    """A subagent or Monitor adds a record with an id; only the root record (status) is the ship's state."""
+    root, (alpha, beta) = repo_with_worktrees(tmp_path)
+    cfg = tmp_path / "cfg"
+    for p, sid in ((root, "ctrl"), (alpha, "sa"), (beta, "sb")):
+        flotilla(cfg, p, sid)
+    data = json.loads(ships_json(root, {"alpha": alpha, "beta": beta}, {"alpha": claude("done")}))
+    data["ships"][1]["records"] = [{"id": None, **claude("done")}, {"id": "m1", **claude("working", title="Run x")}]
+    snap = Fleet(root, cfg, rex=RexStatus(runner=FakeRunner(json.dumps(data)), exe=EXE, background=False)).poll()
+    assert roots(snap)["alpha"].status == "idle"
