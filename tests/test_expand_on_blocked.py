@@ -90,10 +90,12 @@ def test_controller_is_never_touched(world, status, followers):
     controller(world)
     started(world, log)
     status.set("controller", "blocked", "permission", "May I run rm?")
+    status.wait("controller", "blocked")
     f = follower(world)
     followers.append(f)
     assert f.quiet(2)
     status.set("controller", "working")
+    status.wait("controller", "working")
     assert f.quiet(1)
     assert not any(a[3] in ("session.expand", "session.collapse") for a in actions(log)), actions(log)
     assert f.stop() == 0

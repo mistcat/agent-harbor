@@ -50,7 +50,8 @@ it silently. Every connected app gets it. The controller's session is never coll
 The sidebar hides a collapsed session's activity dot, so a blocked agent unfurls itself. While `inbox --follow` runs,
 an agent whose Claude is blocked (a question, a permission prompt, a login) gets its session expanded once, and
 collapsed again when it is no longer blocked. The follower only collapses sessions it expanded itself. It keeps that
-list in memory, so after a restart it leaves alone any session it expanded before. It never touches the
+list in memory only. A restarted follower forgets it: a session expanded before the restart stays expanded,
+unless the agent is still blocked, which the new follower then handles as its own. It never touches the
 controller's session. This also needs the Rex app connected with Remote Control on, and `COLLAPSE_AGENTS=0` turns
 it off too.
 

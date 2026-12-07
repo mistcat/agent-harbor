@@ -27,7 +27,8 @@
 # agent turns up blocked, `agent-session __app expand <session id>` (`rex -C <app> do session.expand
 # session_id=<id>` on each connected app), once, however many passes it stays blocked. When a pass
 # sees it not blocked, `__app collapse` folds it away again. It only collapses sessions it expanded
-# itself, which it remembers in memory: after a restart it collapses none it expanded before.
+# itself, which it remembers in memory only: a restarted follower forgets them, and folds away only
+# the agents it sees blocked (and so expands) itself.
 # The controller is never touched. Each call runs in the background with stdio on /dev/null, is cut
 # off after 10 seconds (each rex call in it after 2), and never changes what the follower prints or
 # when. It needs the Rex app with Remote Control on; without it the calls do nothing.
@@ -115,7 +116,14 @@ app_action() { # app_action expand|collapse <session id>: in the background, bou
   ( AGENT_SESSION_NO_AUTOSTART=1 "$LAUNCHER" __app "$1" "$2" &
     pid=$! n=0
     while kill -0 "$pid" 2>/dev/null; do
-      if ((n >= 100)); then kill "$pid"; break; fi
+      if ((n >= 100)); then # as end_ships_call: its rex do child first (Rex then ends the script's calls)
+        for c in $(command -p ps -A -o pid= -o ppid= 2>/dev/null |
+                   awk -v p="$pid" '$2 == p && $1 != p { print $1 }'); do
+          kill -TERM "$c" 2>/dev/null || true
+        done
+        kill "$pid" 2>/dev/null || true
+        break
+      fi
       sleep 0.1
       n=$((n + 1))
     done
