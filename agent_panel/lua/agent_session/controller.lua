@@ -274,7 +274,7 @@ end
 -- session, or open one in the caller's directory. No repo config: models and the panel come from
 -- the environment only.
 function M.solo(args)
-  local model = util.getenv("AGENT_SESSION_CONTROLLER_MODEL") or "sonnet"
+  local model = util.getenv("AGENT_SESSION_CONTROLLER_MODEL") or "opus"
   local advisor = util.getenv("AGENT_SESSION_ADVISOR_MODEL") or "fable"
   config.check_model("AGENT_SESSION_CONTROLLER_MODEL", model)
   config.check_model("AGENT_SESSION_ADVISOR_MODEL", advisor)

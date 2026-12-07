@@ -10,7 +10,7 @@ with its own by setting `PRACTICE_DOC` in `.agent-session/config`, or by keeping
 - **Controller**: started with `agent-session controller` (Rex session `CONTROLLER_LABEL`, default `<prefix>controller`). It
   runs in the main checkout, on the base branch. It plans, writes briefs, starts and checks on
   agents, reviews and merges their branches, and pushes on the user's OK. It does not write
-  feature or fix code; anything bigger than a doc line goes to an agent. It runs on Sonnet with a
+  feature or fix code; anything bigger than a doc line goes to an agent. It runs on Opus with a
   Fable advisor (`AGENT_SESSION_CONTROLLER_MODEL` and `AGENT_SESSION_ADVISOR_MODEL` override
   them), and its prompt has it call the advisor before briefs, merges and live writes, and when
   two agents' reports conflict.

@@ -140,7 +140,7 @@ function M.load(root)
     prefix = util.basename(root) .. "-",
     copy_files = { ".env" },
     practice_doc = M.shipped_practice_doc(),
-    controller_model = "sonnet",
+    controller_model = "opus",
     advisor_model = "fable",
     panel = "1",
     tests_tab = "1",

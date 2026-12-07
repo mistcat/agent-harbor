@@ -50,7 +50,7 @@
 # resumes the saved conversation in it (--fresh starts a new one). It records that session's ID next to the inbox
 # (controller-rex-id), so `controller` and `panel` still find it after a rename, and a copy in the
 # main checkout's git dir (agent-session-rex-id), so it can be found by path. The controller runs on
-# $AGENT_SESSION_CONTROLLER_MODEL (default sonnet) with the advisor on
+# $AGENT_SESSION_CONTROLLER_MODEL (default opus) with the advisor on
 # $AGENT_SESSION_ADVISOR_MODEL (default fable), so its judgment calls get a stronger model.
 #
 # Agent sessions are found by Rex session ID too, since Rex and agents rename sessions: `new` saves

@@ -8,7 +8,7 @@ local util = H.util
 
 local function defaults()
   return { prefix = "proj-", copy_files = { ".env" }, practice_doc = "shipped.md",
-           controller_model = "sonnet", advisor_model = "fable", panel = "1", tests_tab = "1" }
+           controller_model = "opus", advisor_model = "fable", panel = "1", tests_tab = "1" }
 end
 
 -- Parse text as a config file; returns cfg, stderr, and the die message (or nil).
@@ -198,7 +198,7 @@ function TestLoad:test_defaults()
   lu.assertEquals(cfg.prefix, "proj-")
   lu.assertEquals(cfg.controller, "proj-controller")
   lu.assertEquals(cfg.copy_files, { ".env" })
-  lu.assertEquals(cfg.controller_model, "sonnet")
+  lu.assertEquals(cfg.controller_model, "opus")
   lu.assertEquals(cfg.advisor_model, "fable")
   lu.assertEquals(cfg.panel, "1")
   lu.assertEquals(cfg.tests_tab, "1")

@@ -507,7 +507,7 @@ rexclaude --solo [prompt...]   a normal working session "<dir>-solo" in the curr
 rexclaude -h | --help
 
 Outside a git repo the default behaves like --solo. Both run Claude on
-$AGENT_SESSION_CONTROLLER_MODEL (default sonnet) with the advisor on
+$AGENT_SESSION_CONTROLLER_MODEL (default opus) with the advisor on
 $AGENT_SESSION_ADVISOR_MODEL (default fable). The prompt words are appended to the
 controller's generated prompt, or are the solo session's opening prompt. A solo session
 that is already open is switched to, not duplicated (its prompt is then ignored).
@@ -612,7 +612,7 @@ def test_controller_session_and_prompt(world):
     assert real(c["cwd"]) == real(world.repo)
     assert c["env"]["CLAUDE_CONFIG_DIR"] == str(world.tmp / ".claude")
     argv = c["argv"]
-    assert argv[1:5] == ["--model", "sonnet", "--settings", '{"advisorModel":"fable"}']
+    assert argv[1:5] == ["--model", "opus", "--settings", '{"advisorModel":"fable"}']
     assert len(argv) == 8 and argv[5] == "--session-id" and re.fullmatch(r"[0-9a-f-]{36}", argv[6])
     prompt = argv[7]
     assert prompt.startswith("You are the controller for parallel agent sessions on this repo.")
@@ -799,7 +799,7 @@ def test_rexclaude_in_repo_runs_controller(world):
     assert set(window_blocks(world, sid)) == {"Agent", "Shell"}
     assert controller_id_file(world).read_text() == sid + "\n"
     argv = claude_run(world)["argv"]
-    assert argv[1:5] == ["--model", "sonnet", "--settings", '{"advisorModel":"fable"}']
+    assert argv[1:5] == ["--model", "opus", "--settings", '{"advisorModel":"fable"}']
     assert argv[5] == "--session-id" and argv[7].startswith("You are the controller for parallel agent sessions")
 
 
@@ -822,7 +822,7 @@ def test_rexclaude_solo_session(world):
     c = claude_run(world)
     assert real(c["cwd"]) == real(world.repo)
     assert c["env"]["CLAUDE_CONFIG_DIR"] == str(world.tmp / ".claude")
-    assert c["argv"][1:] == ["--model", "sonnet", "--settings", '{"advisorModel":"fable"}', "fix the bug"]
+    assert c["argv"][1:] == ["--model", "opus", "--settings", '{"advisorModel":"fable"}', "fix the bug"]
     panel = world.fakes.wait_recorded("agent-panel", 1)
     assert panel and real(panel[0]["cwd"]) == real(world.repo)
     assert world.sid_of("proj-controller") is None

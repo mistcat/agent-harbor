@@ -170,7 +170,7 @@ A session that can't be read dies rather than start a second Claude.
 
 ## Controller models and practice
 
-The controller runs on Sonnet with a Fable advisor. Override with `AGENT_SESSION_CONTROLLER_MODEL` and
+The controller runs on Opus with a Fable advisor. Override with `AGENT_SESSION_CONTROLLER_MODEL` and
 `AGENT_SESSION_ADVISOR_MODEL`, or set `CONTROLLER_MODEL` / `ADVISOR_MODEL` in the project config. Its standing
 practice is [agent_panel/assets/controller-practice.md](../agent_panel/assets/controller-practice.md).
 
@@ -213,7 +213,7 @@ rexclaude --solo [prompt...]  # a normal session "<dir>-solo" in the current dir
 
 `rexclaude` is a small launcher: the work runs as Lua through `rex do`, so Rex is required for both forms.
 
-Both run Claude on `AGENT_SESSION_CONTROLLER_MODEL` (default sonnet) with the advisor on
+Both run Claude on `AGENT_SESSION_CONTROLLER_MODEL` (default opus) with the advisor on
 `AGENT_SESSION_ADVISOR_MODEL` (default fable), under the same `CLAUDE_CONFIG_DIR`, and open `agent-panel` beside
 it (`AGENT_SESSION_PANEL=0` skips that). In controller mode the prompt words are appended to the controller's
 prompt. Outside a git repo the default is `--solo`, with a note. A solo session that is already open is switched

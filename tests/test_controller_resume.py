@@ -64,7 +64,7 @@ def test_controller_resumes_into_same_label(world):
     assert len(world.server.sessions()) == 1 and world.sid_of("proj-controller") == sid
     c = claude_run(world, 2)
     argv = c["argv"]
-    assert argv[1:5] == ["--model", "sonnet", "--settings", '{"advisorModel":"fable"}']
+    assert argv[1:5] == ["--model", "opus", "--settings", '{"advisorModel":"fable"}']
     assert argv[5:] == ["--resume", uuid, "carry on"]
     assert c["env"]["AGENT_SESSION_ROLE"] == "controller"
     assert c["env"]["AGENT_SESSION_CONTROLLER_ID_FILE"] == str(conversation_file(world))

@@ -2,5 +2,5 @@
 # Plain KEY=value lines, never executed.
 PREFIX=crm-
 COPY_FILES=.env worker/.dev.vars
-# CONTROLLER_MODEL=sonnet
+# CONTROLLER_MODEL=opus
 # ADVISOR_MODEL=fable
