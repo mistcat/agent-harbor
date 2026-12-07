@@ -630,3 +630,12 @@ def test_a_ship_blocked_when_the_panel_starts_stays_silent_through_a_late_read(t
     snap = fleet.poll()
     assert roots(snap)["alpha"].status == "blocked" and roots(snap)["beta"].status == "blocked"
     assert fc.update(snap) == set()
+
+
+def test_no_rex_mark_without_agent_session(tmp_path):
+    """Inside Rex but with no agent-session to ask, the panel shows transcripts alone, with no "no rex" mark."""
+    root, _ = repo_with_worktrees(tmp_path)
+    cfg = tmp_path / "cfg"
+    flotilla(cfg, root, "ctrl")
+    snap = Fleet(root, cfg, rex=RexStatus(runner=FakeRunner(), exe=None, background=False), in_rex=True).poll()
+    assert (snap.rex_age, snap.rex_expected) == (None, False)

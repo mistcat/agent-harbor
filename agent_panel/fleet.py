@@ -291,6 +291,7 @@ class Fleet:
                 agents[i] = _apply_rex(agents[i], listed, fresh_for(path))
         landed, self._landed = tuple(self._landed), []
         age = self.rex.age(self._main) if self.rex is not None and self._main is not None else None
-        expected = self.rex is not None and (self.in_rex or age is not None)
+        # Without agent-session to ask (no exe), the panel shows transcripts alone: Rex isn't expected.
+        expected = self.rex is not None and bool(self.rex.exe) and (self.in_rex or age is not None)
         return replace(snap, agents=agents, controller=self.controller, landed=landed, rex_age=age,
                        rex_expected=expected)
