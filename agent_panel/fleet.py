@@ -4,7 +4,7 @@ each worktree of any --also-repo. Read-only.
 With a RexStatus, every ship `agent-session __ships` lists has a row, with or without a transcript, and each ship's
 root carries what Rex says of it (open, state, message, since). A ship whose Rex program status is `blocked` shows
 as blocked (spec decision 5); a ship with no transcript takes its status from Rex alone; every other status stays
-transcript-driven. A controller's fleet (the flagship in the main checkout) also notices an agent's
+transcript-driven. Ships from an --also-repo are matched in that repo's own read. A controller's fleet (the flagship in the main checkout) also notices an agent's
 worktree leaving `git worktree list` with its work merged into base: that ship has landed."""
 import os
 import subprocess
@@ -164,6 +164,8 @@ class Fleet:
         self._landed: list[str] = []  # landed ships not yet reported in a snapshot
         self._git: list[Path] = []  # the flagship repo's worktrees, from the last rescan
         self._listed: list[Path] = []  # agent paths __ships lists that git doesn't (they are ships too)
+        self._also_mains: list[Path] = []  # each --also-repo's main checkout, from the last rescan
+        self._repo_of: dict[Path, Path] = {}  # an --also-repo ship's path -> its repo's main checkout
 
     @property
     def controller(self) -> bool:
@@ -199,11 +201,15 @@ class Fleet:
         self._git = list(paths)
         before = dict(self.keys)
         names = {p: p.name for p in [*paths, *self._listed] if p != own and p.is_dir()}
+        self._also_mains, self._repo_of = [], {}
         for repo in self.also_repos:
             main, *worktrees = self._list(repo) or [None]  # git lists the main checkout first
+            if main is not None:
+                self._also_mains.append(main)
             for p in worktrees:
                 if p != own and p not in names and p.is_dir():
                     names[p] = f"{main.name}:{p.name}"
+                    self._repo_of[p] = main
         paths = list(names)
         self.keys = {p: k for p, k in self.keys.items() if p in names}
         taken = {"main", *self.keys.values()}
@@ -239,6 +245,11 @@ class Fleet:
         # Only a controller's panel needs Rex often (it plays the fleet sounds); an agent's shows flags only.
         every = REFRESH_S if self.controller else AGENT_REFRESH_S
         read = self.rex.read(self._main, every) if self.rex is not None and self._main is not None else None
+        # Each --also-repo is asked in its own main checkout, and its ships are matched in that read only.
+        also = {m: self.rex.read(m, every) for m in self._also_mains} if self.rex is not None else {}
+
+        def read_for(path: Path) -> dict | None:
+            return also.get(self._repo_of[path]) if path in self._repo_of else read
         strays = self._strays(read)
         if strays != self._listed:
             self._listed = strays
@@ -266,12 +277,11 @@ class Fleet:
             if ship is not None:
                 paths[len(agents)] = path
                 agents += _rename(ship, key, path, controller)
-            elif (listed := ship_at(read, path)) is not None:
+            elif (listed := ship_at(read_for(path), path)) is not None:
                 agents.append(_bare_root(key, path, controller, listed))
-        if read is not None:
-            for i, path in paths.items():
-                if (listed := ship_at(read, path)) is not None:
-                    agents[i] = _apply_rex(agents[i], listed)
+        for i, path in paths.items():
+            if (listed := ship_at(read_for(path), path)) is not None:
+                agents[i] = _apply_rex(agents[i], listed)
         landed, self._landed = tuple(self._landed), []
         age = self.rex.age(self._main) if self.rex is not None and self._main is not None else None
         expected = self.rex is not None and (self.in_rex or age is not None)

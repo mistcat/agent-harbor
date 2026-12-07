@@ -10,7 +10,7 @@ import pytest
 from agent_panel.fleet import Fleet
 from agent_panel.rexstatus import BACKOFF_S, REFRESH_S, STALE_S, TIMEOUT_S, RexStatus
 from agent_panel.sound import FleetCalls
-from tests.test_fleet import flotilla, repo_with_worktrees
+from tests.test_fleet import flotilla, git, repo_with_worktrees
 
 EXE = "/opt/bin/agent-session"
 
@@ -460,3 +460,67 @@ def test_cli_says_whether_the_panel_runs_inside_rex(monkeypatch):
     monkeypatch.delenv("REX_BLOCK")
     cli.main(["--no-sound"])
     assert seen["in_rex"] is False
+
+
+# ---- --also-repo ships get their Rex status (Task 8) ----
+
+class CwdRunner:
+    """Answers `__ships` by the repo it runs in: `answers` maps a main checkout to ships JSON, or None to fail."""
+    def __init__(self, answers):
+        self.answers = {str(k): v for k, v in answers.items()}
+        self.calls = []
+
+    def __call__(self, argv, **kw):
+        self.calls.append(kw["cwd"])
+        out = self.answers.get(kw["cwd"])
+        return subprocess.CompletedProcess(argv, 1 if out is None else 0, out or "", None)
+
+
+def also_fleet(tmp_path, a_statuses, b_statuses, b_ok=True, clock=None, b_extra=()):
+    from tests.test_fleet import two_repos
+    cfg, a_root, b_root = two_repos(tmp_path)
+    b_wts = {"alpha": b_root.parent / "harbor-worktrees" / "alpha", "prune": b_root.parent / "harbor-worktrees" / "prune"}
+    for name in b_extra:  # a worktree of harbor with no session yet
+        git("worktree", "add", "-q", "-b", f"agent/{name}", str(b_root.parent / "harbor-worktrees" / name), cwd=b_root)
+        b_wts[name] = b_root.parent / "harbor-worktrees" / name
+    run = CwdRunner({a_root: ships_json(a_root, {"alpha": a_root.parent / "repo-worktrees" / "alpha"}, a_statuses),
+                     b_root: ships_json(b_root, b_wts, b_statuses) if b_ok else None})
+    kw = {"clock": clock} if clock else {}
+    rex = RexStatus(runner=run, exe=EXE, background=False, **kw)
+    return Fleet(a_root, cfg, also_repos=[b_root], rex=rex), run, a_root, b_root
+
+
+def test_also_repo_ship_shows_blocked_from_its_own_repo(tmp_path):
+    fleet, _, _, _ = also_fleet(tmp_path, {"alpha": working()}, {"alpha": blocked("permission", "Run it?")})
+    r = roots(fleet.poll())
+    assert (r["harbor:alpha"].status, r["harbor:alpha"].blocked_msg) == ("blocked", "Run it?")
+    assert r["harbor:alpha"].rex_open is True
+    assert r["alpha"].status == "running" and r["alpha"].rex_state == "working"  # same name, its own repo's record
+    assert r["harbor:prune"].rex_open is True and r["harbor:prune"].status != "blocked"
+
+
+def test_also_repo_ship_without_transcript_gets_a_row(tmp_path):
+    fleet, _, _, _ = also_fleet(tmp_path, {}, {"new1": blocked()}, b_extra=("new1",))
+    r = roots(fleet.poll())
+    assert r["harbor:new1"].status == "blocked" and not r["harbor:new1"].has_transcript
+    assert "harbor" not in r  # never that repo's controller
+
+
+def test_one_read_per_repo_main_per_interval(tmp_path):
+    clock = [100.0]
+    fleet, run, a_root, b_root = also_fleet(tmp_path, {}, {}, clock=lambda: clock[0])
+    for _ in range(3):
+        fleet.poll()
+    assert sorted(run.calls) == sorted([str(a_root), str(b_root)])
+    clock[0] += REFRESH_S
+    fleet.poll()
+    assert len(run.calls) == 4
+
+
+def test_a_failed_also_repo_read_leaves_the_flagship_repo_alone(tmp_path):
+    fleet, _, _, _ = also_fleet(tmp_path, {"alpha": blocked()}, {}, b_ok=False, clock=lambda: 100.0)
+    snap = fleet.poll()
+    r = roots(snap)
+    assert r["alpha"].status == "blocked" and r["alpha"].rex_open is True
+    assert r["harbor:alpha"].rex_open is None and r["harbor:alpha"].status != "blocked"
+    assert snap.rex_age == 0.0  # the header's mark speaks for the flagship repo's read
