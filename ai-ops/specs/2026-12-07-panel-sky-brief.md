@@ -8,6 +8,25 @@ conversation starts where that one stopped. Next step: brainstorm bundle A with 
 The repo is public: every example in specs, plans, docs and PRs stays generic (`acme-shop`, `feat-23`,
 `def-41`). A real repo's wiring lives in that repo's own `ai-ops/local-config/`.
 
+## Outcome of the design conversation (2026-12-07, controller and Nate)
+
+The brainstorm of bundle A changed the order. No design doc was written. What was decided:
+
+- **Panel and Rex integration goes first** (approved plan, `ai-ops/plans/2026-12-06-panel-rex-integration.md`). It
+  already covers the blocked question and time waited (its d2), the current tool and context fill (d5, d4, which is
+  most of bundle B) and a check-in age per ship from the inbox (d7).
+- **The fleet queue goes second.** Its Queue block is the Focus half of the band: it reads the GitHub Project through
+  `agent-session queue` and shows each item with its linked ship. So `ai-ops/focus.json` is dropped unless the queue
+  is shelved. Rank on boat labels, the top-3 pennant and an off-list line are small additions on top of the queue's
+  data, left for bundle A.
+- **Bundle A then shrinks** to the band layout, the ship's log and idle time. Decided for the log: build it from
+  transcripts, Rex status and git, with no inbox reading of its own. Panel and Rex reads the inbox for check-in age
+  anyway, which would also let the log fill after a restart.
+- **Build the band as Textual widgets** (a `Horizontal` for the band, breakpoints at about 90 columns, a titled top
+  border only), with the render logic in pure functions. The README still image does not need to match.
+- **The `ships.py` extraction waits** until panel and Rex Phase 1 has merged, with the clash-label change in
+  `ROADMAP.md` done alongside it.
+
 ## Why
 
 With a small fleet, the panel's harbor gets every row below the table (`agent_panel/app.py:27-29`,

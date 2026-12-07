@@ -7,6 +7,7 @@
 
 ## Later
 
+- Readable boat labels when names clash (Nate, 2026-12-07). Today two worktrees whose names share a first word (`deps-gems`, `deps-playwright`) both read `deps` and get numbered `deps-1`, `deps-2` (`ship_labels`, `harbor.py:158-191`). Instead, add the next word, cutting only the last one: `deps-gems`, `deps-playwr`, so a label can be matched to its Rex session label. Raise `LABEL_MAX` for clashing labels only (about 12); unique names keep the short label, and the number stays as the last fallback for the same name in two repos. A crowded harbor taking wider slots is fine. Do it with the `ships.py` extraction (naming code out of `harbor.py`, which re-exports the moved names), after panel-rex Phase 1 has merged.
 - A transcript-format canary: when Claude Code changes its transcript fields, the panel says "transcript format not recognised" instead of showing a frozen fleet. Add fixture tests from real transcripts, one set per Claude Code version.
 - Move the inbox follower onto the panel's Rex event stream (after the stream has run for a while), so one detector decides "blocked".
 - Re-check, on the current Claude Code, that Claude never re-sends its blocked status: the episode rule rests on one 60 s observation.
