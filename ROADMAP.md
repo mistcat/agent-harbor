@@ -2,8 +2,7 @@
 
 ## Next
 
-- Images for the README: re-record the harbor GIFs (they predate v0.4's pier hulls and the role labels), refresh the
-  agent table screenshot, and add a mocked-up board for the GitHub Project example. Text only went first.
+Nothing queued.
 
 ## Later
 
@@ -15,6 +14,9 @@ None open.
 
 ## Done
 
+- README images (2026-12-07). The harbor GIFs are re-rendered with the current pier hulls and role labels. A still of
+  the whole panel and a sketch of a roadmap board are drawn from a made-up fleet by scripts, replacing a screenshot
+  of a real session.
 - README rewrite (2026-12-07). A quick start, a diagram of how the pieces fit, a day-to-day table, a feature list and
   a worked example of a GitHub Project as the roadmap the controller reads. The reference moved to `docs/`.
 - A second repo with its own setup moved onto the shared `agent-session` (v0.6): hooks and the opt-in, briefs,

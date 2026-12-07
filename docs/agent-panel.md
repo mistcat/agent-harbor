@@ -26,9 +26,9 @@ each one moors at the pier when it finishes.
 ![Busy morning: subagents sail out and moor at the pier](../media/busy-morning.gif)
 
 **Crowded harbor:** three worktree agents, each labeled with its ticket id; the main session's ship reads
-Captain and its own subagents read crew. (The clip predates role labels: those subagents now read their role.)
+Captain and its own subagents read their roles.
 
-![Crowded harbor: worktree ships labeled def-127, def-128 and feat-255, the Captain's ship and its crew](../media/crowded-harbor.gif)
+![Crowded harbor: worktree ships labeled def-127, def-128 and feat-255, the Captain's ship, and its test and docs boats](../media/crowded-harbor.gif)
 
 **Advisor call:** the captain fires the cannon.
 
@@ -38,8 +38,6 @@ Captain and its own subagents read crew. (The clip predates role labels: those s
 
 ![Your turn: the ship stops, the captain dozes and the attention call sounds](../media/attention-call.gif)
 
-The clips were made with v0.3. Since v0.4 each boat in the pier pile shows its own small hull (`\_/`), which the
-clips don't show yet.
 
 ## Launch beside a Claude session
 
