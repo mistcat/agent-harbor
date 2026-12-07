@@ -41,6 +41,12 @@ opens one by hand beside the controller, or beside agent session `<name>`.
 agent's worktree with setup's values in its environment, so nobody has to find the directory and open a terminal
 there. Set `TESTS_TAB=0` in `.agent-session/config` to skip it. `--server` opens its Server tab either way.
 
+`new` collapses each agent's session in the Rex app's sidebar as its last step, so the sidebar stays short. The
+panel's boats are the better guide to what each agent is doing. A collapsed session shows no activity dot in the
+sidebar. This needs the Rex app connected with Remote Control turned on in its settings. Without that, `new` skips
+it silently. Every connected app gets it. The controller's session is never collapsed. Set `COLLAPSE_AGENTS=0` in
+`.agent-session/config` to leave sessions expanded.
+
 `controller` records its Rex session's ID beside the inbox (`controller-rex-id`), so `controller` and `panel`
 still find the controller after something renames its session; they fall back to the `CONTROLLER_LABEL` label (default
 `<prefix>controller`), except with an empty `PREFIX`, where only the recorded ID counts.

@@ -19,6 +19,11 @@
 # values in its environment, so nobody has to find the directory and open a terminal there. Set
 # TESTS_TAB=0 in .agent-session/config to skip it.
 #
+# `new` also collapses the agent's session in the Rex app's sidebar, last, on every connected app
+# (`rex -C <app> do session.collapse session_id=<id>`). The panel's boats show what each agent is
+# doing, and a collapsed session shows no activity dot. It needs the app's Remote Control on; it is
+# skipped silently without it. The controller is never collapsed. COLLAPSE_AGENTS=0 turns it off.
+#
 # Worktrees isolate the code, not anything the code talks to: a copied .env can hold live
 # keys. Put the rules for that in .agent-session/agent-rules.md and they go into every
 # agent's preamble.
@@ -71,8 +76,8 @@
 #   config               KEY=value lines (never sourced): PREFIX, CONTROLLER_LABEL, COPY_FILES
 #                        (space-separated; folders allowed), INBOX, PRACTICE_DOC, CONTROLLER_MODEL,
 #                        ADVISOR_MODEL, PANEL (0 or 1), PANEL_ARGS, TESTS_TAB (0 or 1, default 1),
-#                        PUSH (never|task), MERGE_TARGET (local|origin), BRIEF_DIR, LAUNCH_WRAPPER,
-#                        LS_VALUES
+#                        COLLAPSE_AGENTS (0 or 1, default 1), PUSH (never|task), MERGE_TARGET
+#                        (local|origin), BRIEF_DIR, LAUNCH_WRAPPER, LS_VALUES
 #   agent-rules.md       extra rules inserted into every agent's preamble ({{KEY}} = a setup value)
 #   brief-rules.md       the same for `new --brief`
 #   controller-rules.md  extra rules appended to the controller's prompt

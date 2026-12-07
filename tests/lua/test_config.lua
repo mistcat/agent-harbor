@@ -8,7 +8,7 @@ local util = H.util
 
 local function defaults()
   return { prefix = "proj-", copy_files = { ".env" }, practice_doc = "shipped.md",
-           controller_model = "opus", advisor_model = "fable", panel = "1", tests_tab = "1" }
+           controller_model = "opus", advisor_model = "fable", panel = "1", tests_tab = "1", collapse_agents = "1" }
 end
 
 -- Parse text as a config file; returns cfg, stderr, and the die message (or nil).
@@ -151,6 +151,14 @@ function TestParse:test_tests_tab_validation()
   end
 end
 
+function TestParse:test_collapse_agents_validation()
+  lu.assertEquals(parsed("COLLAPSE_AGENTS=0\n").collapse_agents, "0")
+  for _, bad in ipairs({ "2", "yes", "" }) do
+    local _, _, died = parse("COLLAPSE_AGENTS=" .. bad .. "\n")
+    lu.assertEquals(died, "config: COLLAPSE_AGENTS must be 0 or 1: '" .. bad .. "'")
+  end
+end
+
 function TestParse:test_warnings_before_a_bad_line_are_kept()
   local _, err, died = parse("BOGUS=1\nPANEL=yes\nnot reached\n")
   lu.assertStrContains(err, "ignoring unknown config key 'BOGUS'")
@@ -202,6 +210,7 @@ function TestLoad:test_defaults()
   lu.assertEquals(cfg.advisor_model, "fable")
   lu.assertEquals(cfg.panel, "1")
   lu.assertEquals(cfg.tests_tab, "1")
+  lu.assertEquals(cfg.collapse_agents, "1")
   lu.assertEquals(cfg.state, "/home/u/.local/state/agent-session/proj")
   lu.assertEquals(cfg.inbox, "/home/u/.local/state/agent-session/proj/inbox")
   lu.assertEquals(cfg.controller_id_file, "/home/u/.local/state/agent-session/proj/controller-rex-id")
