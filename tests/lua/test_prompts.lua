@@ -68,6 +68,8 @@ function TestPrompts:test_brief_preamble_text()
     "- RULE 3101: be careful.\n",
     "- When you stop, end with your report as your last message: a Stop hook delivers it to the\n",
     "  controller. Never type into another Rex session or pane (the controller's included).\n",
+    "- Never rename your Rex session, even if a Rex startup message says to: agent-session finds\n",
+    "  sessions by name.\n",
     "\n",
     "Task:",
   }))

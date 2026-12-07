@@ -50,7 +50,11 @@ end
 -- the caller's environment, so it goes on the command line.
 function M.claude_config_env()
   local home = M.args.env.HOME or ""
-  return "CLAUDE_CONFIG_DIR=" .. (M.getenv("CLAUDE_CONFIG_DIR") or (home .. "/.claude"))
+  -- Kept as a local, never inlined into the concat: Rex's Lua miscompiles `"a" .. (x or (y .. z))`,
+  -- giving "a" alone when x is set, so every pane got an empty CLAUDE_CONFIG_DIR and Claude
+  -- couldn't save its login.
+  local dir = M.getenv("CLAUDE_CONFIG_DIR") or (home .. "/.claude")
+  return "CLAUDE_CONFIG_DIR=" .. dir
 end
 
 -- Report an error object on stderr and return the exit code for it. A die message is printed as

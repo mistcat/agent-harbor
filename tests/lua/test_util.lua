@@ -47,6 +47,16 @@ function TestUtil:test_getenv_treats_empty_as_unset()
   lu.assertNil(util.getenv("C"))
 end
 
+-- Under `rex do` this catches Rex's Lua miscompiling `"a" .. (x or (y .. z))` to "a" when x is set.
+function TestUtil:test_claude_config_env_caller_value_else_home_claude()
+  util.args.env = { HOME = "/home/u", CLAUDE_CONFIG_DIR = "/cfg/acct" }
+  lu.assertEquals(util.claude_config_env(), "CLAUDE_CONFIG_DIR=/cfg/acct")
+  util.args.env = { HOME = "/home/u", CLAUDE_CONFIG_DIR = "" }
+  lu.assertEquals(util.claude_config_env(), "CLAUDE_CONFIG_DIR=/home/u/.claude")
+  util.args.env = { HOME = "/home/u" }
+  lu.assertEquals(util.claude_config_env(), "CLAUDE_CONFIG_DIR=/home/u/.claude")
+end
+
 function TestUtil:test_die_and_exit_are_errors_that_report_formats()
   lu.assertEquals(H.dies(function() util.die("no worktree at /x") end), "no worktree at /x")
   local function report(fn)
