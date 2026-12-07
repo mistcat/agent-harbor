@@ -17,6 +17,8 @@ local function stub_rex(open)
       local list = {}
       for _, s in ipairs(open) do list[#list + 1] = { session_id = s[1], label = s[2] } end
       return { sessions = list }
+    elseif method == "session.attach_all" then
+      return nil, "not_found"  -- as a server without it: ships attaches per session
     elseif method == "session.attach" then
       return {}
     elseif method == "session.view" then
@@ -97,6 +99,116 @@ function TestShips:test_lookups_alone_still_list_once_each()
   local c = rexids.controller_sid(self.cfg)
   restore()
   lu.assertEquals({ a1, c, calls.list }, { "sid-a1", "sid-c", 2 })
+end
+
+-- A Rex for the record and attach tests (Task 6). opts:
+--   records = { [sid] = { record, ... } }   what program_status returns for that session's block
+--   attach_all = "ok" | "fail"              session.attach_all succeeds, or returns nil, "not_found"
+--   refuse_until_attached = bool            session.view and program_status fail with a conflict on a
+--                                           session this script hasn't session.attach'ed
+-- Counts session.attach calls per session, and attach_all calls.
+local function rex_with(open, opts)
+  local calls = { list = 0, attach = 0, attach_all = 0, attached = {} }
+  local real_call, real_block = rex.call, rex.block
+  local function refused(sid)
+    if opts.refuse_until_attached and not calls.attached[sid] then
+      return nil, "stream is not attached to session " .. sid .. " (status=409 code=conflict)"
+    end
+  end
+  rex.call = function(method, params)
+    if method == "session.list" then
+      calls.list = calls.list + 1
+      local list = {}
+      for _, s in ipairs(open) do list[#list + 1] = { session_id = s[1], label = s[2] } end
+      return { sessions = list }
+    elseif method == "session.attach_all" then
+      calls.attach_all = calls.attach_all + 1
+      if opts.attach_all == "fail" then return nil, "not_found" end
+      return { sessions = {} }
+    elseif method == "session.attach" then
+      calls.attach = calls.attach + 1
+      calls.attached[params.session_id] = true
+      return {}
+    elseif method == "session.view" then
+      local r, e = refused(params.session_id)
+      if e then return r, e end
+      if opts.attach_all ~= "ok" and not calls.attached[params.session_id] then
+        return nil, "stream is not attached to session (status=409 code=conflict)"
+      end
+      return { windows = { { label = "Agent", layers = { { blocks = { { block_id = "blk-" .. params.session_id,
+                                                                         label = "Claude" } } } } } } }
+    end
+    error("unexpected rex.call " .. tostring(method))
+  end
+  rex.block = { call = function(_, method, params)
+    if method ~= "program_status" then error("unexpected block call " .. tostring(method)) end
+    local r, e = refused(params.session_id)
+    if e then return r, e end
+    return { records = (opts.records or {})[params.session_id] or {} }
+  end }
+  return calls, function() rex.call, rex.block = real_call, real_block end
+end
+
+local OPEN = { { "sid-c", "proj-controller" }, { "sid-a1", "proj-a1" }, { "sid-a3", "proj-a3" } }
+
+function TestShips:run_ships(opts)
+  local calls, restore = rex_with(OPEN, opts)
+  local ok, out = pcall(stdout_of, function() ships.ships({ argv = { "__ships", "--json" } }, self.cfg) end)
+  restore()
+  lu.assertTrue(ok, out)
+  return out, calls
+end
+
+function TestShips:test_status_carries_the_whole_root_record()
+  local out = self:run_ships({ attach_all = "ok", records = { ["sid-a1"] = {
+    { state = "working", msg = "m", updated_at = "t", app = "claude-code", effective_app = "claude-code",
+      progress = 40, owner = { pid = 7, name = "claude" } } } } })
+  lu.assertStrContains(out, '"status":{"state":"working","kind":null,"msg":"m","updated_at":"t","app":"claude-code",'
+    .. '"effective_app":"claude-code","title":null,"progress":40,"owner":{"pid":7,"name":"claude"}}')
+end
+
+function TestShips:test_no_record_is_a_null_status_and_no_records()
+  local out = self:run_ships({ attach_all = "ok" })
+  lu.assertStrContains(out, '"claude_block":"blk-sid-a1","status":null,"records":[]')
+  lu.assertStrContains(out, '"session_id":null,"open":false,"claude_block":null,"status":null,"records":[]')
+end
+
+function TestShips:test_child_records_are_passed_through()
+  local out = self:run_ships({ attach_all = "ok", records = { ["sid-a1"] = {
+    { state = "working", msg = "m", updated_at = "t" },
+    { id = "sub/x", state = "blocked", kind = "question", msg = "q", updated_at = "u", title = "x" } } } })
+  lu.assertStrContains(out, '"status":{"state":"working","kind":null,"msg":"m","updated_at":"t"')
+  lu.assertStrContains(out, '"records":[{"id":null,"state":"working","kind":null,"msg":"m","updated_at":"t","app":null,'
+    .. '"effective_app":null,"title":null,"progress":null,"owner":null},{"id":"sub/x","state":"blocked",'
+    .. '"kind":"question","msg":"q","updated_at":"u","app":null,"effective_app":null,"title":"x","progress":null,'
+    .. '"owner":null}]')
+end
+
+function TestShips:test_a_child_record_alone_leaves_status_null()
+  local out = self:run_ships({ attach_all = "ok", records = { ["sid-a1"] = {
+    { id = "sub/x", state = "working", updated_at = "u" } } } })
+  lu.assertStrContains(out, '"claude_block":"blk-sid-a1","status":null,"records":[{"id":"sub/x"')
+end
+
+function TestShips:test_attach_all_success_attaches_nothing()
+  local _, calls = self:run_ships({ attach_all = "ok" })
+  lu.assertEquals({ calls.attach_all, calls.attach }, { 1, 0 })
+end
+
+function TestShips:test_attach_all_failure_falls_back_to_attach()
+  local recs = { ["sid-a1"] = { { state = "blocked", kind = "question", msg = "q", updated_at = "u" } } }
+  local with, _ = self:run_ships({ attach_all = "ok", records = recs })
+  local without, calls = self:run_ships({ attach_all = "fail", records = recs })
+  lu.assertEquals(without, with)
+  lu.assertEquals(calls.attach, 3)  -- once per open ship: controller, a1, a3 (a2's saved session is gone)
+end
+
+function TestShips:test_a_read_refused_after_attach_all_attaches_and_retries()
+  local recs = { ["sid-a1"] = { { state = "blocked", kind = "question", msg = "q", updated_at = "u" } } }
+  local fallback = self:run_ships({ attach_all = "fail", records = recs })
+  local out, calls = self:run_ships({ attach_all = "ok", refuse_until_attached = true, records = recs })
+  lu.assertEquals(out, fallback)
+  lu.assertEquals(calls.attach, 3)
 end
 
 os.exit(lu.LuaUnit.run())

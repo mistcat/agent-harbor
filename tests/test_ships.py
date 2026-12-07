@@ -87,7 +87,9 @@ def test_ships_lists_controller_and_agents(world):
     assert c["claude_block"]
 
     status = by_name["a2"]["status"]
-    assert set(status) == {"state", "kind", "msg", "updated_at"}
+    assert list(status) == ["state", "kind", "msg", "updated_at", "app", "effective_app", "title", "progress", "owner"]
+    assert (status["app"], status["effective_app"]) == ("claude-code", "claude-code")
+    assert by_name["a2"]["records"][0] == {"id": None, **status}
     assert (status["state"], status["kind"]) == ("blocked", "question")
     assert status["msg"] == QUESTION
     assert status["updated_at"]
@@ -110,7 +112,8 @@ def test_ships_with_nothing_open(world):
     data = ships(world)
     assert data["state"] == str(odd / "agent-session" / "proj")
     assert data["ships"] == [{"name": "controller", "role": "controller", "path": str(world.repo),
-                              "session_id": None, "open": False, "claude_block": None, "status": None}]
+                              "session_id": None, "open": False, "claude_block": None, "status": None,
+                              "records": []}]
 
 
 def test_ships_needs_json_and_is_not_in_usage(world):
@@ -173,3 +176,16 @@ def test_agent_panel_reads_blocked_through_the_real_launcher(world):
     roots = {a.label: a for a in Fleet(world.repo, cfg, rex=rex).poll().agents if a.parent_id is None}
     assert (roots["a2"].status, roots["a2"].blocked_kind, roots["a2"].blocked_msg) == ("blocked", "question", QUESTION)
     assert roots["a1"].status != "blocked" and roots["main"].status != "blocked"
+
+
+def test_ships_leaves_no_client_attached(world):
+    """__ships reads every session through one session.attach_all, which Rex doesn't list as a client (Task 2's
+    spike), so a snapshot leaves no client on any session. The check itself uses attach_all, for the same reason."""
+    new(world, "a1")
+    time.sleep(1)  # let the panes settle
+    sid = world.sid_of("proj-a1")
+    ships(world)
+    r = world.server.rex("do", "-e", 'rex.call("session.attach_all", { event_scope = "session" }) '
+                         f'return rex.call("session.list_clients", {{ session_id = "{sid}" }})')
+    assert r.returncode == 0, r.stderr
+    assert not json.loads(r.stdout).get("clients")  # Rex encodes an empty list as {}

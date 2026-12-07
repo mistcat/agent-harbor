@@ -251,8 +251,12 @@ are closed; a config or session-listing error is one `agent-session:` line on st
 {"state": "<STATE dir>", "inbox": "<inbox>", "worktrees": "<worktrees dir>", "prefix": "<prefix->",
  "ships": [{"name": "controller" | "<agent>", "role": "controller" | "agent", "path": "<checkout>",
             "session_id": "<open session>" | null, "open": true | false, "claude_block": "<block>" | null,
-            "status": {"state": …, "kind": … | null, "msg": … | null, "updated_at": …} | null}]}
+            "status": {"state": …, "kind": …, "msg": …, "updated_at": …, "app": …, "effective_app": …,
+                       "title": …, "progress": …, "owner": {"pid": n, "name": "…"} | null} | null,
+            "records": [{"id": "<id>" | null, "state": …, … the same keys …}]}]}
 ```
+
+Every key of `status` and of each record is present, `null` when Rex left it out.
 
 - Controller first, then agents in `ls` order. `session_id` is what `rexids.controller_sid` / `agent_sid`
   return, so it is `null` for a closed ship, never a stale ID. They differ when a saved ID's session has
@@ -262,10 +266,14 @@ are closed; a config or session-listing error is one `agent-session:` line on st
   `agent-session __ships --json`; they never re-derive it.** A path-only reader would also get it wrong: a stray
   `AGENT_SESSION_REX_ID=` in the main checkout's `.env` would shadow the controller's git-dir file.
 - `claude_block` is the rule above. `status` is that block's root `program_status` record (the one with no
-  `id`); Rex returns `msg` already base64-decoded. A session that closes mid-read leaves `claude_block` and
+  `id`); Rex returns `msg` already base64-decoded. `records` is every record the block holds, in Rex's order,
+  `[]` when there are none (a closed ship too). A session that closes mid-read leaves `claude_block` and
   `status` null instead of failing the snapshot.
-- Read-only: lists sessions, attaches, reads `session.view` and `program_status`. No create, close, focus or
-  input (tests/test_ships.py checks session, block counts and focus are unchanged).
+- Read-only: lists sessions, reads `session.view` and `program_status`. No create, close, focus or input
+  (tests/test_ships.py checks session, block counts and focus are unchanged). It calls
+  `session.attach_all` once (`event_scope = "session"`) and then reads every session without attaching to
+  each; Rex lists no client for that connection (see "Event stream spike"). When `attach_all` fails (a server
+  without it), or a read after it is refused, that session is attached with `session.attach` and read again.
 - The controller's ID is also saved by path in the main checkout's git dir (`<git-dir>/agent-session-rex-id`,
   same format as an agent's), besides `$STATE/controller-rex-id`, so a reader knowing only a checkout path finds
   any ship's saved ID with `rexids.saved`'s rule. A failed write there only warns (the session already exists).

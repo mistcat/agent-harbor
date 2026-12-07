@@ -195,10 +195,17 @@ end
 -- when the session has no such block; or nil and the error when attaching or reading it failed.
 -- A read that worked also returns the view it read, third. Read-only: attaches this script and
 -- reads the view, nothing else. strict: as claude_block_in's.
-function M.agent_block(id, strict)
-  local ok, err = M.attach(id)
-  if not ok then return nil, tostring(err) end
-  local view, verr = rex.call("session.view", { session_id = id })
+-- opts.attached: the caller already ran session.attach_all, so the view is read without attaching
+-- first; only if that read fails does it attach and read once more (as harbor-actions.lua treats
+-- a conflict). Without opts it attaches first, as before.
+function M.agent_block(id, strict, opts)
+  local view, verr
+  if opts and opts.attached then view = rex.call("session.view", { session_id = id }) end
+  if not view then
+    local ok, err = M.attach(id)
+    if not ok then return nil, tostring(err) end
+    view, verr = rex.call("session.view", { session_id = id })
+  end
   if not view then return nil, tostring(verr) end
   return M.claude_block_in(view, strict), nil, view
 end
