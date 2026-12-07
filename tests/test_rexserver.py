@@ -47,3 +47,18 @@ def test_fake_shell_records_cwd_and_exits(rex_server, fakes, tmp_path):
     assert r.returncode == 0, r.stderr
     assert [os.path.realpath(c) for c in fakes.shell_cwds(1)] == [os.path.realpath(tmp_path)]
     rex_server.kill_all()
+
+
+def test_server_env_drops_the_callers_agent_session_identity():
+    """Run from an agent's own pane, the suite must not hand that agent's identity to the private server."""
+    from tests.rexserver import server_env
+    env = server_env({"PATH": "/bin", "HOME": "/h", "AGENT_SESSION_NAME": "a1", "AGENT_SESSION_INBOX": "/i",
+                      "AGENT_SESSION_ROLE": "controller"})
+    assert env == {"PATH": "/bin", "HOME": "/h"}
+
+
+def test_panes_never_see_the_callers_agent_session_name(world):
+    """A controller's fake Claude has no AGENT_SESSION_NAME of its own, whatever the test runner's env holds."""
+    from tests.test_outcomes import claude_run, controller
+    controller(world)
+    assert "AGENT_SESSION_NAME" not in claude_run(world)["env"]

@@ -34,6 +34,14 @@ def find_rex():
     return None
 
 
+def server_env(environ=None) -> dict:
+    """The private server's environment: the caller's, less any AGENT_SESSION_* variable. Rex panes inherit the
+    server's environment, so a suite run from an agent's own pane would otherwise give every fake that agent's
+    identity (a controller's fake Claude would report as the agent)."""
+    environ = os.environ if environ is None else environ
+    return {k: v for k, v in environ.items() if not k.startswith("AGENT_SESSION_")}
+
+
 def _json(proc):
     try:
         return json.loads(proc.stdout)
@@ -129,7 +137,7 @@ def rex_server():
     proc = subprocess.Popen(
         [str(real), "server", "run", "--listen", sock, "--state-dir", str(Path(root) / "state"),
          "--restore=false", "--config", str(Path(root) / "init.lua")],
-        stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+        stdout=log, stderr=subprocess.STDOUT, start_new_session=True, env=server_env())
     server = RexServer(real, root, proc)
     shim = server.bin / "rex"
     shim.write_text(f'#!/bin/sh\nexec "{real}" -S "{sock}" --autostart=false "$@"\n')
