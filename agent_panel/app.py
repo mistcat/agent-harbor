@@ -1,4 +1,5 @@
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 from rich.text import Text
@@ -10,7 +11,7 @@ from agent_panel.band import (MIN_HARBOR_ROWS, render_your_turn, your_turn_items
                               your_turn_rows)
 from agent_panel.shipslog import ShipsLog, log_min_rows, log_rows, render_log
 from agent_panel.labels import ship_labels
-from agent_panel.upnext import available, budget, render_up_next, roots, up_next_lines
+from agent_panel.upnext import available, budget, coal_cue, render_up_next, roots, source_cue, up_next_lines
 
 from agent_panel.effects import FLASH_FRAMES, Shot, advance, fire
 from agent_panel.harbor import KEEP_DONE_S, Boat, flagship_boat, layout, render_harbor, retire, step
@@ -19,7 +20,7 @@ from agent_panel.fleet import Fleet
 from agent_panel.session import Snapshot, Watcher
 from agent_panel.sound import Attention, Boomer, FleetCalls
 from agent_panel.rexstatus import REX_LATE_S, STALE_S
-from agent_panel.tree import fmt_age, render_tree, table_rows
+from agent_panel.tree import cut, fmt_age, render_tree, table_rows
 
 POLL_S = 0.5
 TREE_MAX_FRAC = 0.6
@@ -59,31 +60,79 @@ def inbox_mark(snap: Snapshot, short: bool = False) -> Text:
     return t
 
 
-def fit_header(left: Text, snap: Snapshot, width: int) -> Text:
-    """The header in `width` cells (0: unknown): the left part, then the Rex mark, then the inbox mark. Warnings never
-    drop before decoration, so when it doesn't fit the left part is cut first (`…`); when the marks alone don't fit
-    beside at least that `…`, the inbox mark shortens to `inbox ●`, then to the dot, then goes. A Rex warning is cut
-    last."""
+@dataclass(frozen=True)
+class HeaderParts:
+    """The header's left parts, each its bare text ("" when absent): the panel's name, the session id, the repo,
+    `N ships` and `K done`."""
+    name: str = "agent-panel"
+    sid: str = ""
+    repo: str = ""
+    ships: str = ""
+    done: str = ""
+
+
+SEP = " · "
+CUE_STYLE = "yellow"
+
+
+def _line(left: list[str], marks: Text) -> Text:
+    """The left parts joined by ` · `, then the marks (each starts with its own separator); a line that starts with a
+    mark drops that separator."""
+    if left:
+        return Text(SEP.join(left)) + marks
+    out = marks.copy()
+    lead = len(SEP) if out.plain.startswith(SEP) else 1 if out.plain.startswith(" ") else 0
+    return out[lead:]
+
+
+def fit_header(parts: HeaderParts, snap: Snapshot, width: int, cues: tuple[str, ...] = ()) -> Text:
+    """The header in `width` cells (0: unknown, the full form): the left parts, then the Rex mark, the inbox mark and
+    `cues` (the coal cue, then a stale source), each a warning. Whole parts drop in the user's order (fleet queue
+    seam 3, decision 10): the session id, `K done`, `N ships`, the word `agent-panel`; then the healthy inbox mark
+    shortens to `inbox ●`; the repo name is cut with `…`, then goes; then the healthy mark is the dot alone. Warnings
+    never drop: when they alone don't fit, `inbox ○ not watching` shortens to `inbox ○`, then `○`, and the rest is
+    cut at the right."""
     rex = Text(rex_mark(snap))
+    tail = Text("")
+    for cue in cues:
+        if cue:
+            tail.append(SEP)
+            tail.append(cue, style=CUE_STYLE)
     full, short = inbox_mark(snap), inbox_mark(snap, short=True)
+    healthy = snap.inbox_watching is True
     dot = Text(" ") + short[len(short) - 1:] if short else Text("")
-    if not rex and not full:  # no marks: the header as it always was
-        return left
-    if width <= 0 or left.cell_len + rex.cell_len + full.cell_len <= width:
-        return left + rex + full
-    for marks in (rex + full, rex + short, rex + dot, *([rex] if rex and full else [])):
-        room = width - marks.cell_len
-        if room >= 1:  # Rich won't truncate to nothing, so the left part keeps at least its `…`
-            if left.cell_len > room:
-                left = left.copy()
-                left.truncate(room, overflow="ellipsis")
-            return left + marks
-    # Too narrow for the left part at all: the Rex warning alone (cut if it must be), else the dot alone.
-    if rex:
-        out = rex[len(" · "):]
-        out.truncate(width, overflow="ellipsis")
-        return out
-    return dot[1:]
+    sid, done, ships = ([parts.sid] if parts.sid else []), ([parts.done] if parts.done else []), (
+        [parts.ships] if parts.ships else [])
+    repo = [parts.repo] if parts.repo else []
+    name = [parts.name] if parts.name else []
+    shortened = short if healthy else full
+    marks_full, marks_short = rex + full + tail, rex + shortened + tail
+    forms = [(name + sid + repo + ships + done, marks_full), (name + repo + ships + done, marks_full),
+             (name + repo + ships, marks_full), (name + repo, marks_full), (repo, marks_full), (repo, marks_short)]
+    if width <= 0:
+        return _line(forms[0][0], forms[0][1])
+    for left, marks in forms:
+        line = _line(left, marks)
+        if line.cell_len <= width:
+            return line
+    room = width - (marks_short.cell_len if marks_short.plain else 0)
+    if parts.repo and room >= 2:  # at least one character and the `…`
+        return _line([cut(parts.repo, room)], marks_short)
+    last = _line([], rex + (dot if healthy else full) + tail)
+    if healthy and _line([], marks_short).cell_len <= width:
+        return _line([], marks_short)
+    if last.cell_len <= width:
+        return last
+    if not healthy and snap.inbox_watching is False:  # the warnings alone don't fit: `inbox ○`, then `○`
+        for mark in (short, Text(SEP) + short[len(short) - 1:]):
+            last = _line([], rex + mark + tail)
+            if last.cell_len <= width:
+                return last
+    if not last.plain and parts.repo:  # no marks at all: the repo, cut
+        last = Text(parts.repo)
+    last = last.copy()
+    last.truncate(max(width, 1), overflow="ellipsis")
+    return last
 
 
 class AgentPanelApp(App):
@@ -217,11 +266,9 @@ class AgentPanelApp(App):
             return
         agents, retired = retire(snap.agents, time.time(), self.keep_done)
         ships = len({a.ship for a in agents})
-        fleet = f" · {ships} ships" if ships > 1 else ""
-        done = f" · {retired} done" if retired else ""
-        sid = f" · {snap.session_id[:8]}" if snap.session_id else ""  # none yet: a ship Rex lists before its transcript
-        self._show(header, fit_header(Text(f"agent-panel{sid} · {self.waiting_dir.name}{fleet}{done}"), snap,
-                                      header.size.width))
+        # No session id yet: a ship Rex lists before its transcript.
+        parts = HeaderParts(sid=snap.session_id[:8], repo=self.waiting_dir.name,
+                            ships=f"{ships} ships" if ships > 1 else "", done=f"{retired} done" if retired else "")
         width = tree.size.width or self.size.width
         now = time.time()
         height = self.size.height
@@ -240,6 +287,7 @@ class AgentPanelApp(App):
         # the band and the harbor.
         tree_h = min(rendered.plain.count("\n") + 1, int(height * TREE_MAX_FRAC))
         band = upnext = 0
+        view = None
         if items is not None:
             events = self.ships_log.newest()
             side = self.size.width >= SIDE_BY_SIDE_W
@@ -255,6 +303,9 @@ class AgentPanelApp(App):
                 self.paint_up_next(view, ships, upnext, now, ship_labels(agents), idle)
         self.query_one("#band").display = band > 0
         self.query_one("#upnext", Static).display = upnext > 0
+        # The coal and stale-source cues only while Up next is hidden: shown, its nudge and title say the same.
+        cues = (coal_cue(view, idle), source_cue(view)) if view is not None and not upnext else ()
+        self._show(header, fit_header(parts, snap, header.size.width, cues))
         self._show(tree, rendered)
         self.paint_harbor(agents, tree_h, band + upnext)
 

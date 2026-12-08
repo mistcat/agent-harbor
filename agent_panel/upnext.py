@@ -96,6 +96,22 @@ def nudge(view: UpNextView, idle: int) -> str | None:
     return f"Up next has {_count(left, 'item')} left {who}" if left <= view.low else None
 
 
+def coal_cue(view: UpNextView, idle: int) -> str:
+    """The header's low-fuel cue while Up next is hidden: `coal: empty` or `coal: low` when the nudge holds, else ""."""
+    if nudge(view, idle) is None:
+        return ""
+    return "coal: empty" if not open_items(view) else "coal: low"
+
+
+def source_cue(view: UpNextView) -> str:
+    """The header's stale-source cue while Up next is hidden: `acme/7 stale 12m`, else ""."""
+    src = view.source or {}
+    age = src.get("age")
+    if view.unread or not src.get("stale") or not isinstance(age, (int, float)):
+        return ""
+    return f"{src.get('project') or src.get('name')} stale {fmt_age(age)}"
+
+
 def title_note(view: UpNextView, now: float) -> str:
     """What Up next's title says after its name: the source and its age, a problem with it, pending suggestions."""
     if view.unread:

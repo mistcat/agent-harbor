@@ -7,7 +7,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from agent_panel.app import AgentPanelApp, fit_header, inbox_mark
+from agent_panel.app import AgentPanelApp, HeaderParts, fit_header, inbox_mark
 from agent_panel.fleet import Fleet
 from agent_panel.rexstatus import (BACKOFF_S, BEAT_CAP_S, BEAT_FUTURE_S, STALE_S, RexStatus, heartbeat_path,
                                    inbox_watching, pid_alive, read_heartbeat)
@@ -221,16 +221,18 @@ def test_a_controllers_header_shows_the_mark(tmp_path):
     assert "inbox" not in asyncio.run(run(None)).plain
 
 
+P = HeaderParts(sid="1a2b3c4d", repo="agent-harbor", ships="5 ships")
+FULL = "agent-panel · 1a2b3c4d · agent-harbor · 5 ships"  # 47 columns
+
+
 def test_a_narrow_header_keeps_the_mark_in_view():
-    from rich.text import Text
-    base = Text("agent-panel · 1a2b3c4d · agent-harbor · 5 ships")  # 47 columns
-    assert fit_header(base, snap(True), 80).plain == base.plain + " · inbox ● watching"
-    cut = fit_header(base, snap(False), 58)  # the left part is cut first; the mark stays whole
-    assert cut.cell_len == 58 and cut.plain.endswith("… · inbox ○ not watching")
-    tight = fit_header(base, snap(True), 12)  # no room beside the whole mark: the short one
+    assert fit_header(P, snap(True), 80).plain == FULL + " · inbox ● watching"
+    cut = fit_header(P, snap(False), 58)  # whole parts drop first (fleet queue seam 3); the mark stays whole
+    assert cut.plain == "agent-panel · agent-harbor · inbox ○ not watching"
+    tight = fit_header(P, snap(True), 12)  # no room beside the whole mark: the short one
     assert tight.plain == "a… · inbox ●"
-    assert fit_header(base, snap(None), 20).plain == base.plain  # no mark: the header as before
-    assert fit_header(base, snap(True), 0).plain.endswith(" · inbox ● watching")  # width unknown yet
+    assert fit_header(P, snap(None), 20).plain == "agent-harbor"  # no mark: parts drop the same way
+    assert fit_header(P, snap(True), 0).plain.endswith(" · inbox ● watching")  # width unknown yet
 
 
 def test_a_controllers_header_at_50_columns_shows_the_mark(tmp_path):
@@ -257,23 +259,20 @@ def rex_snap(watching, age=40.0):
 
 def test_a_50_column_header_keeps_rex_stale_and_the_inbox_mark():
     from rich.text import Text
-    left = Text("agent-panel · 1a2b3c4d · agent-harbor · 5 ships")
-    out = fit_header(left, rex_snap(True), 48)  # a 50-column pane's header (padding 1 each side)
-    assert out.cell_len <= 48
-    assert " · rex stale 40s" in out.plain and out.plain.endswith(" · inbox ● watching")
-    assert out.plain.startswith("agent-panel")  # only the left part was cut
+    out = fit_header(P, rex_snap(True), 48)  # a 50-column pane's header (padding 1 each side)
+    assert out.plain == "agent-harbor · rex stale 40s · inbox ● watching"
 
 
 def test_a_narrower_header_keeps_the_rex_warning_and_the_dot():
     from rich.text import Text
-    left = Text("agent-panel · 1a2b3c4d · agent-harbor · 5 ships")
+    left = P
     for width in (20, 25, 30):
         out = fit_header(left, rex_snap(True), width)
         assert out.cell_len <= width, (width, out.plain)
         assert "rex stale 40s" in out.plain and "●" in out.plain, (width, out.plain)
     no_rex = rex_snap(True, age=None)
     out = fit_header(left, no_rex, 12)
-    assert out.plain.endswith(" · no rex ●") and out.cell_len <= 12
+    assert out.plain == "no rex ●"  # the repo has no room for a character and its …
     # Narrower still: the healthy dot goes before the warning does.
     out = fit_header(left, rex_snap(True), 15)
     assert "rex stale" in out.plain and out.cell_len <= 15
@@ -282,7 +281,7 @@ def test_a_narrower_header_keeps_the_rex_warning_and_the_dot():
 
 def test_a_header_narrower_than_the_short_mark_shows_only_what_fits():
     from rich.text import Text
-    base = Text("agent-panel · 1a2b3c4d · agent-harbor")
+    base = HeaderParts(sid="1a2b3c4d", repo="agent-harbor")
     for width in range(1, 12):
         out = fit_header(base, snap(True), width)
         assert out.cell_len <= width, width
@@ -292,7 +291,7 @@ def test_a_header_narrower_than_the_short_mark_shows_only_what_fits():
 
 def test_a_wide_character_repo_name_cannot_push_the_mark_off():
     from rich.text import Text
-    base = Text("agent-panel · 1a2b3c4d · 港口港口港口港口 · 5 ships")  # each 港/口 takes two cells
+    base = HeaderParts(sid="1a2b3c4d", repo="港口港口港口港口", ships="5 ships")  # each 港/口 takes two cells
     for width in (20, 30, 40, 50, 60):
         out = fit_header(base, snap(True), width)
         assert out.cell_len <= width, (width, out.plain)
@@ -342,3 +341,39 @@ def test_not_watching_is_red_and_watching_stays_dim():
     on, off = inbox_mark(snap(True)), inbox_mark(snap(False))
     assert {off.plain[s.start:s.end]: str(s.style) for s in off.spans}[" not watching"] == "red"
     assert {on.plain[s.start:s.end]: str(s.style) for s in on.spans}[" watching"] == "dim"
+
+
+# ---- the header's drop order (fleet queue Phase B, Task 16; the user's seam 3 and decision 10) ----
+
+def test_parts_drop_in_nates_order():
+    w = lambda width: fit_header(P, snap(True), width).plain
+    assert w(80) == "agent-panel · 1a2b3c4d · agent-harbor · 5 ships · inbox ● watching"
+    assert w(58) == "agent-panel · agent-harbor · 5 ships · inbox ● watching"  # the session id first
+    assert w(48) == "agent-panel · agent-harbor · inbox ● watching"  # then N ships
+    assert w(40) == "agent-harbor · inbox ● watching"  # then the word agent-panel
+    assert w(30) == "agent-harbor · inbox ●"  # then the healthy mark shortens
+    assert w(20) == "agent-har… · inbox ●"  # the repo name is cut, then goes
+    assert w(11) == "inbox ●" and w(5) == "●"
+
+
+def test_done_goes_after_the_session_id():
+    p = HeaderParts(sid="1a2b3c4d", repo="demo", ships="3 ships", done="2 done")
+    assert fit_header(p, snap(None), 0).plain == "agent-panel · 1a2b3c4d · demo · 3 ships · 2 done"  # 48 cells
+    assert fit_header(p, snap(None), 40).plain == "agent-panel · demo · 3 ships · 2 done"
+    assert fit_header(p, snap(None), 30).plain == "agent-panel · demo · 3 ships"
+
+
+def test_warnings_never_drop():
+    assert fit_header(P, rex_snap(True), 48).plain == "agent-harbor · rex stale 40s · inbox ● watching"
+    cues = ("coal: low", "acme/7 stale 12m")
+    assert fit_header(P, rex_snap(False), 80, cues).plain == (
+        "agent-har… · rex stale 40s · inbox ○ not watching · coal: low · acme/7 stale 12m")
+    assert fit_header(P, rex_snap(False), 60, cues).plain == "rex stale 40s · inbox ○ · coal: low · acme/7 stale 12m"
+    narrow = fit_header(P, rex_snap(False), 30, cues)
+    assert narrow.cell_len == 30 and narrow.plain.startswith("rex stale 40s · ○ · coal: low") and narrow.plain.endswith("…")
+
+
+def test_cues_are_warnings_in_yellow():
+    out = fit_header(P, snap(True), 100, ("coal: empty",))
+    assert out.plain.endswith(" · inbox ● watching · coal: empty")
+    assert any(out.plain[s.start:s.end] == "coal: empty" and "yellow" in str(s.style) for s in out.spans)

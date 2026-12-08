@@ -254,3 +254,25 @@ def test_up_next_never_costs_the_harbor_the_table_or_the_band():
                 assert not with_q["upnext"] or with_q["upnext_h"] >= 2, key
                 if bare["band"]:
                     assert with_q["turn"].count("\n") >= min(bare["turn"].count("\n"), 2), key
+
+
+def test_cues_show_only_while_up_next_is_hidden():
+    """Task 16: the header carries `coal: empty` only when Up next got no rows; with Up next shown its nudge says it."""
+    from tests.upnexthelp import flagship, ship, view
+    agents = [flagship(), ship("a1", "idle")]
+
+    def header(height):
+        async def go():
+            app = AgentPanelApp(OneSnapshot(controller_snap(view(items=()), agents=agents)), Path("/proj/demo"))
+            async with app.run_test(size=(100, height)) as pilot:
+                await pilot.pause(0.5)
+                q = app.query_one
+                return str(q("#header").content), q("#upnext").display, q("#band").display, str(q("#upnext").content)
+        return run(go())
+    text, shown, _, body = header(40)
+    assert shown and "Up next is empty while 1 agent is idle" in body and "coal" not in text
+    for height in range(39, 5, -1):
+        text, shown, band, _ = header(height)
+        if not shown:
+            break
+    assert band and text.endswith(" · coal: empty")  # the band still shows: Up next alone gave way

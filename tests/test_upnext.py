@@ -240,3 +240,17 @@ def test_up_next_never_costs_the_harbor_your_turn_or_the_log():
             assert un == 0 or 2 <= un <= un_want, (args, un_want)
             assert band0 == 0 or band + un <= band_rows(height, tree_h, max(height, 0), turn_min, args[4])
             assert un == 0 or band0 > 0  # never without the band
+
+
+# ---- the header's cues (Task 16): shown only while Up next is hidden ----
+
+def test_coal_and_source_cues():
+    from agent_panel.upnext import coal_cue, source_cue
+    assert coal_cue(view(), 2) == "coal: empty"
+    assert coal_cue(view(items=(item("a", "A"),)), 1) == "coal: low"
+    assert coal_cue(view(items=(item("a", "A"), item("b", "B"))), 1) == ""  # no nudge: no cue
+    assert coal_cue(view(), 0) == "" and coal_cue(view(nudge=False), 2) == "" and coal_cue(UNREAD, 2) == ""
+    gh = {"type": "gh-project", "name": "GitHub Project acme/7", "project": "acme/7", "age": 720, "stale": True}
+    assert source_cue(view(source=gh)) == "acme/7 stale 12m"
+    assert source_cue(view(source={**gh, "stale": False})) == "" and source_cue(view(source=ROADMAP)) == ""
+    assert source_cue(view()) == "" and source_cue(UNREAD) == ""
