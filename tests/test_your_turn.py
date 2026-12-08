@@ -1,0 +1,161 @@
+"""The band between the table and the harbor, and its Your turn box: what waits on the user, on a controller's
+panel only. Pure renderers, then the app with a fixed snapshot (no Rex, no transcripts)."""
+import asyncio
+from datetime import datetime, timezone
+from pathlib import Path
+
+from agent_panel.app import MIN_HARBOR_ROWS, AgentPanelApp
+from agent_panel.band import (MORE_HINT, YOUR_TURN_CAP, band_rows, render_your_turn, your_turn_items,
+                              your_turn_min_rows, your_turn_rows)
+from agent_panel.session import Snapshot
+from tests.test_app import OneSnapshot
+from tests.test_tree import ag
+
+NOW = 1_796_668_800.0  # 2026-12-07T18:40:00Z
+
+
+def iso(seconds_ago: float) -> str:
+    return datetime.fromtimestamp(NOW - seconds_ago, timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def ask(n: int, line: str, seconds_ago: float | None) -> dict:
+    return {"id": f"t{n}", "line": line, "added_at": None if seconds_ago is None else iso(seconds_ago)}
+
+
+def blocked(name: str, msg: str | None, seconds_ago: float, kind="question", **kw):
+    kw.setdefault("ship", name)
+    return ag(f"{name}/main", None, 0, name, status="blocked", blocked_kind=kind, blocked_msg=msg,
+              blocked_at=iso(seconds_ago), **kw)
+
+
+def snap(agents=(), todo=(), controller=True):
+    return Snapshot("abcdef12", list(agents), 0, None, controller=controller, todo=tuple(todo) if todo is not None
+                    else None)
+
+
+# ---- the items ----
+
+def test_items_merge_blocked_ships_and_asks_oldest_first():
+    s = snap([ag("main", None, 0, "main"), blocked("a2", "Which branch?", 300),
+              ag("a1/main", None, 0, "a1", ship="a1", status="idle")],
+             [ask(1, "approve merge: a1", 600), ask(2, "answer: which port?", 60)])
+    items = your_turn_items(s, NOW)
+    assert [(i.mark, i.text) for i in items] == [("▸", "approve merge: a1"), ("⚑", "answer a2: Which branch?"),
+                                                 ("▸", "answer: which port?")]
+    assert [round(i.age) for i in items] == [600, 300, 60]
+
+
+def test_the_controllers_own_block_and_subagents_are_not_items():
+    s = snap([blocked("main", "own question", 10, ship=""),  # the flagship: its pane is beside the panel
+              blocked("ctl", "also own", 10, controller=True),
+              ag("a1/x", "a1/main", 1, "sub", ship="a1", status="blocked")])
+    assert your_turn_items(s, NOW) == []
+
+
+def test_a_blocked_ship_without_a_question_says_its_kind_and_an_unknown_age_goes_last():
+    s = snap([blocked("a3", None, 30, kind="permission")], [ask(1, "undated", None)])
+    items = your_turn_items(s, NOW)
+    assert [(i.text, i.age) for i in items] == [("answer a3: permission", 30.0), ("undated", None)]
+
+
+def test_no_list_still_shows_blocked_ships():
+    s = snap([blocked("a2", "q", 5)], todo=None)
+    assert [i.text for i in your_turn_items(s, NOW)] == ["answer a2: q"]
+
+
+# ---- the box ----
+
+def test_rows_title_items_and_right_aligned_ages():
+    items = your_turn_items(snap(todo=[ask(1, "approve merge: x", 4 * 60), ask(2, "answer: y", 2 * 3600)]), NOW)
+    out = render_your_turn(items, 40, 3).plain.split("\n")
+    assert out[0].startswith("─ Your turn ") and out[0].endswith("─") and len(out[0]) == 40
+    assert out[1] == "▸ answer: y" + " " * (40 - len("▸ answer: y") - 2) + "2h"
+    assert out[2].startswith("▸ approve merge: x") and out[2].endswith(" 4m") and len(out[2]) == 40
+
+
+def test_a_long_line_is_cut_and_keeps_its_age():
+    items = your_turn_items(snap(todo=[ask(1, "x" * 80, 90)]), NOW)
+    row = render_your_turn(items, 30, 2).plain.split("\n")[1]
+    assert len(row) == 30 and row.endswith("… 1m")
+
+
+def test_empty():
+    out = render_your_turn([], 40, 2)
+    assert out.plain.split("\n")[1] == "nothing waits on you"
+    assert any(str(s.style) == "dim" and out.plain[s.start:s.end] == "nothing waits on you" for s in out.spans)
+
+
+def test_more_items_than_rows_shows_the_oldest_and_a_more_line():
+    items = your_turn_items(snap(todo=[ask(i, f"item {i}", 1000 - i) for i in range(1, 9)]), NOW)
+    out = render_your_turn(items, 50, 4).plain.split("\n")
+    assert len(out) == 4
+    assert out[1].startswith("▸ item 1") and out[2].startswith("▸ item 2")
+    assert out[3] == f"+6 more{MORE_HINT}"
+
+
+def test_the_flag_is_red():
+    out = render_your_turn(your_turn_items(snap([blocked("a2", "q", 5)]), NOW), 30, 2)
+    assert any(out.plain[s.start:s.end] == "⚑" and "red" in str(s.style) for s in out.spans)
+
+
+def test_row_counts():
+    assert your_turn_rows(0) == 2 and your_turn_min_rows(0) == 2  # title and the empty line
+    assert your_turn_rows(1) == 2 and your_turn_min_rows(1) == 2
+    assert your_turn_rows(4) == 5 and your_turn_min_rows(4) == 3  # title and 2 items
+    assert your_turn_rows(50) == 1 + YOUR_TURN_CAP
+
+
+def test_the_budget():
+    # 40 rows, header 1, table 10: 29 left, the harbor keeps 8, so up to 21 for the band.
+    assert band_rows(40, 10, want=5, minimum=3) == 5
+    assert band_rows(40, 10, want=30, minimum=3) == 21
+    assert band_rows(1 + 10 + MIN_HARBOR_ROWS + 3, 10, want=5, minimum=3) == 3
+    assert band_rows(1 + 10 + MIN_HARBOR_ROWS + 2, 10, want=5, minimum=3) == 0  # below its minimum: hidden
+    assert band_rows(0, 0, want=5, minimum=3) == 0  # before layout
+
+
+# ---- the app ----
+
+def run_app(s, size):
+    async def go():
+        app = AgentPanelApp(OneSnapshot(s), Path("/proj/demo"))
+        async with app.run_test(size=size) as pilot:
+            await pilot.pause(0.7)
+            band, turn, harbor, tree = (app.query_one(q) for q in ("#band", "#yourturn", "#harbor", "#tree"))
+            return {"band": band.display, "band_h": band.size.height, "turn": str(turn.content),
+                    "harbor": harbor.display, "harbor_h": harbor.size.height, "tree": str(tree.content),
+                    "upnext": app.query_one("#upnext").display, "log": app.query_one("#log").display,
+                    "turn_w": turn.size.width, "width": app.size.width}
+    return asyncio.run(go())
+
+
+def test_a_controller_with_an_empty_fleet_shows_your_turn():
+    out = run_app(snap([ag("main", None, 0, "main", status="idle")], [ask(1, "approve merge: x", 60)]), (80, 24))
+    assert out["band"] and out["turn"].split("\n")[1].startswith("▸ approve merge: x")
+    assert out["turn_w"] == out["width"]  # no log yet: Your turn takes the full width
+    assert not out["log"] and not out["upnext"]
+    assert out["band_h"] == 2
+    assert out["harbor"] and out["harbor_h"] == 24 - 1 - 1 - 2  # header, the table's one row, the band
+
+
+def test_an_agents_panel_has_no_band():
+    out = run_app(snap([ag("main", None, 0, "main")], todo=None, controller=False), (80, 24))
+    assert not out["band"] and out["harbor_h"] == 24 - 1 - 1
+
+
+def test_a_short_pane_hides_the_band_and_the_harbor_keeps_its_rows():
+    out = run_app(snap([ag("main", None, 0, "main")], [ask(1, "x", 5), ask(2, "y", 4)]), (80, 1 + 1 + MIN_HARBOR_ROWS + 2))
+    assert not out["band"] and out["harbor"] and out["harbor_h"] == MIN_HARBOR_ROWS + 2
+
+
+def test_second_lines_give_way_before_the_band_hides():
+    ships = [blocked(f"s{i}", "a question", 60) for i in range(3)]  # each with a second line
+    agents = [ag("main", None, 0, "main", status="idle"), *ships]
+    # 4 rows and 3 second lines; the band wants 4 (title and 3 items) and needs 3.
+    height = 1 + 4 + MIN_HARBOR_ROWS + 3
+    out = run_app(snap(agents, []), (80, height))
+    assert out["band"] and out["band_h"] == 3
+    assert "↳" not in out["tree"]
+    assert out["harbor_h"] == MIN_HARBOR_ROWS
+    roomy = run_app(snap(agents, []), (80, height + 3 + 1))
+    assert roomy["tree"].count("↳") == 3 and roomy["band_h"] == 4

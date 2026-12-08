@@ -3,7 +3,11 @@ from pathlib import Path
 
 from rich.text import Text
 from textual.app import App, ComposeResult
+from textual.containers import Horizontal, Vertical
 from textual.widgets import Static
+
+from agent_panel.band import (MIN_HARBOR_ROWS, SIDE_BY_SIDE_MIN, band_rows, render_your_turn, your_turn_items,
+                              your_turn_min_rows, your_turn_rows)
 
 from agent_panel.effects import FLASH_FRAMES, Shot, advance, fire
 from agent_panel.harbor import KEEP_DONE_S, Boat, flagship_boat, layout, render_harbor, retire, step
@@ -15,7 +19,6 @@ from agent_panel.rexstatus import REX_LATE_S, STALE_S
 from agent_panel.tree import fmt_age, render_tree
 
 POLL_S = 0.5
-MIN_HARBOR_ROWS = 8
 TREE_MAX_FRAC = 0.6
 
 
@@ -84,6 +87,11 @@ class AgentPanelApp(App):
     #header { height: 1; background: $boost; color: $text; padding: 0 1; }
     #tree { height: auto; max-height: 60%; overflow-y: auto; }
     #harbor { height: 1fr; }
+    #band { height: auto; display: none; }
+    #upnext { height: auto; display: none; }
+    #band-row { height: auto; }
+    #yourturn { width: 1fr; height: auto; }
+    #log { width: 1fr; height: auto; display: none; }
     """
 
     def __init__(self, watcher: Watcher | Fleet | None, waiting_dir: Path, boomer: Boomer | None = None, captain: bool = True,
@@ -114,6 +122,13 @@ class AgentPanelApp(App):
     def compose(self) -> ComposeResult:
         yield Static("agent-panel", id="header")
         yield Static("", id="tree")
+        # The band (a controller's panel only): Up next, full width, then Your turn and the ship's log side by side.
+        # Build 1 fills Your turn alone; the other two stay hidden and empty.
+        with Vertical(id="band"):
+            yield Static("", id="upnext")
+            with Horizontal(id="band-row"):
+                yield Static("", id="yourturn")
+                yield Static("", id="log")
         yield Static("", id="harbor")
 
     def on_mount(self) -> None:
@@ -183,6 +198,7 @@ class AgentPanelApp(App):
                     else f" waiting for a Claude session in {self.waiting_dir}")
             self._show(tree, Text(wait, style="dim"))
             self.query_one("#harbor", Static).display = False
+            self.query_one("#band").display = False
             return
         agents, retired = retire(snap.agents, time.time(), self.keep_done)
         ships = len({a.ship for a in agents})
@@ -192,15 +208,47 @@ class AgentPanelApp(App):
         self._show(header, fit_header(Text(f"agent-panel{sid} · {self.waiting_dir.name}{fleet}{done}"), snap,
                                       header.size.width))
         width = tree.size.width or self.size.width
-        rendered = render_tree(agents, width, self.frame, snap.advisor_model, now=time.time(),
-                               max_lines=tree_max_lines(self.size.height))
+        now = time.time()
+        height = self.size.height
+        cap = tree_max_lines(height)
+        rendered = render_tree(agents, width, self.frame, snap.advisor_model, now=now, max_lines=cap)
+        band = 0
+        if snap.controller:
+            items = your_turn_items(snap, now)
+            want, minimum = your_turn_rows(len(items)), your_turn_min_rows(len(items))
+            band = band_rows(height, self._tree_h(rendered), want, minimum)
+            if band == 0 and cap is not None:
+                # The band's minimum comes before the table's second lines: drop those (never a row) to make room.
+                tight = render_tree(agents, width, self.frame, snap.advisor_model, now=now,
+                                    max_lines=min(cap, max(height - 1 - MIN_HARBOR_ROWS - minimum, 1)))
+                band = band_rows(height, self._tree_h(tight), want, minimum)
+                if band:
+                    rendered = tight
+            if band:
+                self.paint_band(items, band, now)
+        self.query_one("#band").display = band > 0
         self._show(tree, rendered)
-        self.paint_harbor(agents, rendered.plain.count("\n") + 1)
+        self.paint_harbor(agents, rendered.plain.count("\n") + 1, band)
 
-    def paint_harbor(self, agents: list[Agent], tree_lines: int) -> None:
+    def _tree_h(self, rendered: Text) -> int:
+        """The table's rows on screen: its lines, up to the CSS cap (TREE_MAX_FRAC of the pane)."""
+        return min(rendered.plain.count("\n") + 1, int(self.size.height * TREE_MAX_FRAC))
+
+    def paint_band(self, items, rows: int, now: float) -> None:
+        """The band in `rows` rows: Your turn (the log's half is empty in this build, so it takes the full width)."""
+        band = self.query_one("#band")
+        band.styles.height = rows
+        log = self.query_one("#log", Static)
+        side = self.size.width >= SIDE_BY_SIDE_MIN and log.display
+        self.query_one("#band-row").styles.layout = "horizontal" if side else "vertical"
+        turn = self.query_one("#yourturn", Static)
+        width = (self.size.width // 2 if side else self.size.width)
+        self._show(turn, render_your_turn(items, width, rows))
+
+    def paint_harbor(self, agents: list[Agent], tree_lines: int, band: int = 0) -> None:
         harbor = self.query_one("#harbor", Static)
         tree_h = min(tree_lines, int(self.size.height * TREE_MAX_FRAC))
-        rows = self.size.height - 1 - tree_h
+        rows = self.size.height - 1 - tree_h - band
         harbor.display = rows >= MIN_HARBOR_ROWS
         if not harbor.display:
             return
