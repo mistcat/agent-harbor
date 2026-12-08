@@ -109,7 +109,9 @@ def _apply_rex(a: Agent, ship: dict, fresh: bool = True, now: float | None = Non
 
     A `working` record can outlive its Claude (killed mid-turn, its hook never ran). So one whose own updated_at is
     older than MAIN_RUNNING_S (the quiet after which the transcript itself calls a session idle) yields to a
-    transcript whose turn has ended and that is idle on its own terms (no open tool, no reply owed, no live watch).
+    transcript whose turn has ended and that is idle on its own terms (no open tool, no reply owed, no live watch),
+    unless a child record (a background subagent's, a Monitor's) is still working: the live check saw the root stay
+    working, with an old updated_at, for as long as a background subagent ran after the turn ended.
     `turn_ended` is the flagship's (it lives on its Snapshot); other roots carry their own."""
     st = claude_record(ship) or {}
     is_open = ship.get("open")
@@ -125,7 +127,10 @@ def _apply_rex(a: Agent, ship: dict, fresh: bool = True, now: float | None = Non
         if state == "working":
             since = _epoch(st.get("updated_at"))
             ended = a.turn_ended if turn_ended is None else turn_ended
-            if now is not None and since is not None and now - since > MAIN_RUNNING_S and ended and a.status == "idle":
+            child_working = any(isinstance(r, dict) and r.get("id") and r.get("state") == "working"
+                                for r in ship.get("records") or [])
+            if (now is not None and since is not None and now - since > MAIN_RUNNING_S and ended
+                    and a.status == "idle" and not child_working):
                 return a  # the record outlived its Claude: the transcript decides
             return replace(a, status="running", watching=False, state_from="rex")
         return replace(a, status="running" if a.watching else "idle", state_from="rex")

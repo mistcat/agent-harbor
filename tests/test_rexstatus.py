@@ -805,3 +805,17 @@ def test_a_stray_that_is_an_also_repo_worktree_keeps_its_repo(tmp_path):
     labels = [a.label for a in snap.agents if a.parent_id is None]
     assert labels == ["main", "alpha", "harbor:alpha", "harbor:prune"]
     assert roots(snap)["harbor:alpha"].status != "blocked"  # read against its own repo, not the flagship's
+
+
+def test_a_working_child_keeps_an_old_working_root_running(tmp_path):
+    """The live check: the turn ended while a background subagent still ran. The root record stayed working with an
+    old updated_at, and the subagent's own child record was working too. The ship is not idle."""
+    from tests.test_session import T0
+    fleet, _ = ended_fleet(tmp_path, claude("working", at=iso(T0 - 60)), cwd="alpha")
+    data = json.loads(fleet.rex.runner.out)
+    alpha = next(s for s in data["ships"] if s["name"] == "alpha")
+    alpha["records"] = [{"id": None, **alpha["status"]},
+                        {"id": "sub-1", **claude("working", at=iso(T0 - 60), title="Run the review")}]
+    fleet.rex.runner.out = json.dumps(data)
+    a = fleet.poll(now=T0 + 3600).agents[0]
+    assert (a.status, a.state_from) == ("running", "rex")
