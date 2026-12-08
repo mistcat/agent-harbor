@@ -385,8 +385,9 @@ and dashes (`worktree.lua:13-15`). Item ids are compared lowercased.
   re.IGNORECASE)` (`harbor.py:31`) knows only `def-` and `feat-`, and `_ship_word` uses it as a prefix match
   for boat labels (`harbor.py:149-155`). It becomes any `<letters>-<digits>` followed by `-` or the end. One
   side effect: a worktree named like `phase-2-tests` is labelled `phase-2` instead of `phase`. `#<number>` ids
-  matter only for linking, since agent names can't contain `#`. ASSUMPTION: the label code is moving to
-  `agent_panel/labels.py` (in flight; not on master at `03f8b25`), so the change lands there.
+  matter only for linking, since agent names can't contain `#`. Checked 2026-12-07 on master `2a4ea34`: the
+  label code now lives in `agent_panel/labels.py` (`TICKET` at `labels.py:20`, used by `_ship_word`, `:38-44`), so
+  the change lands there.
 
 Decided by:
 - **Nate:** whole-token matching (`#2` never matches `feat-23`); `TICKET` generalized to any `<word>-<number>`
@@ -490,8 +491,8 @@ Decided by:
 Today the header is `agent-panel · <session id> · <repo> · N ships · K done` plus the Rex mark
 (` · rex stale 40s` or ` · no rex`), as one `Static` line with no narrowing logic (`app.py:149-153`,
 `rex_mark` at `app.py:31-40`). Two marks are coming: the follower heartbeat and this work's coal cue.
-ASSUMPTION: the heartbeat reads `inbox ● watching` / `inbox ○ not watching` (the queue brief's wording;
-`ROADMAP.md:7` says `inbox watching` / `inbox not watching`). Nothing of it is on master at `03f8b25`.
+Checked 2026-12-07 on master `2a4ea34`: the heartbeat mark reads `inbox ● watching` / `inbox ○ not watching`
+(`inbox_mark`, `app.py:43-52`).
 
 - **The coal and stale-source cues show only when Up next is hidden.** With Up next shown, its nudge line and
   title say the same thing, and the header doesn't repeat it.
