@@ -325,3 +325,14 @@ def test_a_failing_fetch_still_frees_the_root_for_the_next_refresh(tmp_path):
     rex.read(tmp_path)
     assert calls == [tmp_path]
 
+
+def test_a_refresh_not_asked_for_the_beat_keeps_the_stored_one(tmp_path):
+    inbox = tmp_path / "state" / "inbox"
+    write_beat(inbox, 1000)
+    clock = [100.0]
+    rex = RexStatus(runner=FakeRunner(ships_with_inbox(tmp_path, {}, inbox)), exe=EXE, background=False,
+                    clock=lambda: clock[0])
+    rex.read(tmp_path, heartbeat=True)
+    clock[0] += 10
+    rex.read(tmp_path)  # an --also-repo read of the same main checkout
+    assert rex.heartbeat(tmp_path)["at"] == 1000.0

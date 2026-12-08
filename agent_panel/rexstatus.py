@@ -226,7 +226,8 @@ class RexStatus:
         finally:  # whatever happened, the root is free for its next refresh
             with self._lock:
                 now = self.clock()
-                self._beats[root] = beat
+                if heartbeat:  # a read that wasn't asked for the beat (an --also-repo one) keeps the stored one
+                    self._beats[root] = beat
                 if result is not None:  # a failed read keeps the last good one
                     self._results[root], self._read_at[root] = result, now
                 self._due[root] = now + (every if result is not None else BACKOFF_S)
