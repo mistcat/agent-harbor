@@ -114,6 +114,23 @@ function TestParse:test_ids_lowercased_but_numbers_kept()
   local r = R.parse("# Roadmap\n| ID | Title |\n|---|---|\n| FEAT-005 | A |\n| #23 | B |\n", "Roadmap")
   lu.assertEquals(ids(r.cards), { "feat-005", "#23" })
 end
+function TestParse:test_markdown_in_the_id_cell_is_stripped_and_bad_ids_skipped()
+  local r = R.parse("# Roadmap\n| ID | Title | After |\n|---|---|---|\n| `feat-1` | A | `feat-2`, **x y** |\n" ..
+                    "| [FEAT-2](docs/f2.md) | B | |\n| **def-3** | C | |\n| _def-4_ | D | |\n| feat 5 | E | |\n" ..
+                    "| feat-6! | F | |\n", "Roadmap")
+  lu.assertEquals(ids(r.cards), { "feat-1", "feat-2", "def-3", "def-4" })
+  lu.assertEquals(r.cards[1].after, { "feat-2", "x", "y" })              -- markup gone; unknown ids drop later
+  lu.assertEquals(r.warnings, { { line = 8, reason = "bad ID 'feat 5'" }, { line = 9, reason = "bad ID 'feat-6!'" } })
+end
+function TestParse:test_the_list_ignores_nested_items_and_subsections()
+  local r = R.parse("# Roadmap\n1. a-1: One\n   1. b-1: Nested\n  2. b-2: Indented\n2. a-2: Two\n### Later\n" ..
+                    "1. c-1: In a subsection\n# Other\n1. d-1: Elsewhere\n", "Roadmap")
+  lu.assertEquals(ids(r.cards), { "a-1", "a-2" })
+  lu.assertEquals(r.warnings, {})
+end
+function TestParse:test_a_list_only_in_a_subsection_is_no_list()
+  lu.assertEquals(R.parse("# Roadmap\n## Now\n1. a-1: One\n", "Roadmap").error, "no table under Roadmap")
+end
 function TestParse:test_crlf_line_ends()
   local r = R.parse("# Roadmap\r\n| ID | Title |\r\n|---|---|\r\n| a-1 | A |\r\n", "Roadmap")
   lu.assertEquals({ ids(r.cards), r.cards[1].title }, { { "a-1" }, "A" })

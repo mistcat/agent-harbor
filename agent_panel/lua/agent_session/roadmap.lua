@@ -2,6 +2,7 @@
 -- heading (default "Roadmap"), or a numbered list when that section has no table. `parse` is pure; `read`
 -- reads the file in the repo's main checkout. The queue never writes the file.
 local util = require("agent_session.util")
+local model = require("agent_session.queue_model")
 
 local M = {}
 
@@ -88,9 +89,23 @@ local function blank(s)
   return s
 end
 
+-- A cell without its Markdown: [text](link) becomes text; backticks and * go; _ around a word goes.
+local function plain(s)
+  s = (s or ""):gsub("%[([^%]]*)%]%b()", "%1"):gsub("[`*]", "")
+  return trim(s)
+end
+
+local function unwrap(word)
+  return (word:gsub("^_+", ""):gsub("_+$", ""))
+end
+
+-- The After cell's ids, lowercased; words that aren't ids are dropped (unknown ids drop later, in derive).
 local function after_ids(s)
   local out = {}
-  for id in (s or ""):gmatch("[^,%s]+") do out[#out + 1] = id:lower() end
+  for w in plain(s):gmatch("[^,%s]+") do
+    local id = unwrap(w):lower()
+    if model.valid_id(id) then out[#out + 1] = id end
+  end
   return out
 end
 
@@ -117,6 +132,15 @@ function M.parse(text, heading)
 
   local cards, warnings, taken = {}, {}, {}
   local function keep(card)
+    if card.raw_id then
+      local raw = unwrap(plain(card.raw_id))
+      card.raw_id = nil
+      card.id = raw:lower()
+      if raw ~= "" and not model.valid_id(card.id) then
+        warnings[#warnings + 1] = { line = card.line, reason = "bad ID '" .. raw .. "'" }
+        return
+      end
+    end
     if card.id == "" then
       warnings[#warnings + 1] = { line = card.line, reason = "no ID" }
     elseif taken[card.id] then
@@ -146,7 +170,7 @@ function M.parse(text, heading)
       while section[j] and section[j].n == prev + 1 and is_row(section[j].line) do
         local cs = cells(section[j].line)
         local function get(field) return col[field] and cs[col[field]] or nil end
-        keep({ id = (get("id") or ""):lower(), title = get("title"), status = blank(get("status")),
+        keep({ raw_id = get("id") or "", title = get("title"), status = blank(get("status")),
                epic = blank(get("epic")), after = after_ids(get("after")), description = blank(get("description")),
                done_in = blank(get("done_in")), line = section[j].n })
         prev = section[j].n
@@ -156,10 +180,12 @@ function M.parse(text, heading)
     end
   end
 
-  -- No table: a numbered list, "1. FEAT-005: title" or "2. def-9 - title".
+  -- No table: a numbered list, "1. FEAT-005: title" or "2. def-9 - title". Only top-level items (no indent),
+  -- and only before the section's first subheading.
   local any = false
   for _, e in ipairs(section) do
-    local rest = e.line:match("^%s*%d+%.%s+(.*)$")
+    if e.level then break end
+    local rest = e.line:match("^%d+%.%s+(.*)$")
     if rest then
       any = true
       local id, tail = rest:match("^(%a+%-%d+)(.*)$")
