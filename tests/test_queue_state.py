@@ -331,6 +331,16 @@ def test_an_explicit_link_on_another_branch_stays_merged_after_removal(world):
     assert qjson(world)["items"][0]["state"] == "merged"
 
 
+# Finding 3: a fresh agent on the base is nobody's stack.
+
+def test_a_fresh_agent_on_the_base_is_not_stacked_on(world):
+    new(world, "api")
+    commit(world, "api")
+    new(world, "ui")
+    rows = [(r["id"], r["stacks_on"]) for r in qjson(world)["items"] if r["inferred"]]
+    assert sorted(rows) == [("api", None), ("ui", None)]
+
+
 # Finding 5: a removed item's record doesn't carry over to a new item with the same id.
 
 def test_a_new_item_with_a_removed_items_id_starts_fresh(world):

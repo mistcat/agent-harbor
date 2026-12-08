@@ -482,6 +482,7 @@ function M.view(cfg, opts)
     if item.agent then taken[item.agent] = true end
     for _, m in ipairs(item.matches or {}) do taken[m] = true end
   end
+  local target = cfg.merge_target == "origin" and ("origin/" .. cfg.base) or cfg.base
   local loose, contains = {}, {}
   for _, a in ipairs(agents) do
     if not taken[a.name] then loose[#loose + 1] = a end
@@ -492,7 +493,8 @@ function M.view(cfg, opts)
   end
   for _, a in ipairs(loose) do
     contains[a.name] = {}
-    if a.sha then
+    -- A tip already on the target's history (a fresh agent on the base) has nothing of its own to stack on.
+    if a.sha and not is_ancestor(cfg, a.sha, target) then
       local refs = git_out(cfg, { "for-each-ref", "--contains", a.sha, "--format=%(refname:short)", "refs/heads/" })
       for ref in (refs or ""):gmatch("[^\n]+") do
         local other = by_branch[ref]
