@@ -199,6 +199,23 @@ all show the same number. `PUSH=task` in `.agent-session/config` lets an agent p
 its task says to, and `MERGE_TARGET=origin` makes `done` check merges against GitHub ([project
 config](docs/project-config.md)).
 
+## Feeding Up next
+
+The controller's panel shows **Up next**: the repo's queue, its top open items in order, each with the ship on it.
+Ships linked to no item show on an `off-list` line below. Agents link by name: `feat-23-csv-export` works on
+`feat-23`. The order can live in one of three places. `agent-session queue setup` asks which and records it in
+`.agent-session/config`:
+
+- **A GitHub Project:** `QUEUE_SOURCE=gh-project acme/7 List=Focus` reads the cards whose `List` is `Focus`, in
+  board order. It needs `gh auth refresh -s project`.
+- **A roadmap file:** `QUEUE_SOURCE=roadmap-file ROADMAP.md` reads the first table under the `Roadmap` heading. Its
+  row order is the priority. Start from [examples/ROADMAP.md](examples/ROADMAP.md).
+- **Neither:** the queue keeps its own order, set with `agent-session queue add "<title>"` and `queue order`.
+
+When agents sit idle and Up next runs low, it says so and how to feed it. A small coal pile on the harbor's quay
+grows with the unstarted items. See [agent-session.md](docs/agent-session.md#up-next-and-the-queue) for the
+commands.
+
 ## More
 
 | Doc | What's in it |

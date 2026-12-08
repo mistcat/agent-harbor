@@ -143,6 +143,25 @@ Agent branches merge locally into the base branch unless the project uses PRs.
 6. `agent-session done <name>`. It refuses on uncommitted work or commits not in the local base
    branch; use `--force` only when abandoning it on purpose.
 
+## Up next
+
+Your panel's Up next row shows the repo's queue: the top open items, in order, each with the ship working on it.
+Keep that order current.
+
+- **First use in a repo:** run `agent-session queue setup` with the user. Ask where the order lives (a GitHub
+  Project, a roadmap file, or neither), how a merge is told (ancestry, or GitHub PRs for squash merges) and how a
+  deploy is told (a branch, a tag, or by hand). Explain each choice, then record the answers.
+- **When the user states priorities,** change the order where it lives. With a roadmap file or a GitHub Project as
+  the source, move the row or the card there (or tell the user what to move). With no source, use
+  `agent-session queue add "<title>"` and `agent-session queue order <id> <N>`.
+- **Your own ideas are suggestions.** Use `agent-session queue suggest ...`. You never apply a suggestion yourself:
+  only when the user says yes, with `agent-session queue apply <sid>`.
+- **Starting an item:** read its `description` from `agent-session queue --json`. It is the start of the agent's
+  brief. Name the agent so it links to the item: `feat-23-csv-export` links to `feat-23`.
+- **When an item's work is merged,** and the source is a roadmap file: mark its row `done <date>` in the Status
+  column, fill `Done in` with the PR, the release or the merge commit, and move the row to the Done table. The
+  queue never writes that file. The plain `agent-session queue` list says which merged rows still need this.
+
 ## End of day
 
 - `agent-session ls`, then `done` every merged session (skip `(not managed)` rows).

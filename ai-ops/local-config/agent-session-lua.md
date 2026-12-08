@@ -221,3 +221,47 @@ Line references in "Trigger assumptions" point at the removed bash `bin/agent-se
   (`can't read Rex session '<label>': …`, `rex split failed: …`) and that "no Agent tab" is kept for a session
   that really has none.
 - The app switch (`show_in_app`) needs a connected Rex app; it is unit-tested with a stubbed exec only.
+
+## Fleet queue
+
+Built 2026-12-08 (plan `ai-ops/plans/2026-12-06-fleet-queue.md`, design `ai-ops/specs/2026-12-04-fleet-queue-design.md`).
+
+**Files.** Lua: `queue.lua` (commands, files, git and Rex facts), `queue_model.lua` (pure rules: ids, linking,
+order, suggestions, derived state), `roadmap.lua` (the roadmap parser), `queue_source.lua` (the detached `gh`
+refresh and PR lookups), `queue_setup.lua`. Python: `agent_panel/queuedata.py` (the parsed `--json`, a leaf module),
+`agent_panel/upnext.py` (Up next's pure renderers and its row budget), the queue read in `rexstatus.py`.
+
+**State, in `$STATE`** (`<state home>/agent-session/<prefix without its dash>`):
+
+| File | Written by | Holds |
+| --- | --- | --- |
+| `queue.json` | the write commands only, under `queue.lock` | the user's items, or with a source the overlay (links, marks) |
+| `queue-suggestions.json` | `suggest`, `apply`, `reject`, under the same lock | suggestions and `next_sid` |
+| `queue-seen.json` | reads, only when it changed | branch tips, whether a branch has work of its own, `merged_at`, card ids |
+| `queue-source.json` | the `gh` refresh | the Project's cards, in board order |
+| `queue-meta.json` | the `gh` refresh | Project fields and PR lookups |
+| `queue-refresh.json` | the `gh` refresh | when it was tried and finished, and its errors |
+| `queue-refresh.lock` | the `gh` refresh | held while it runs; stale after 120 s |
+| `queue-notice-shown` | the first plain command before setup | the first-use notice's marker |
+
+A read never takes a lock and never rewrites `queue.json`. A roadmap file is read fresh, never cached or written.
+
+**The JSON.** `queue --json` is version 1. The panel reads `version`, `exists`, `setup_done` (still "`DEPLOY_MODE` is
+set"), `config.nudge`, `config.low`, `source` (`type`, `name`, `project`, `filter`, `age`, `stale`, `error`) and,
+per item, `id`, `title`, `agent`, `matches`, `after`, `state`, `finished`, `merged`, `deployed`, `hidden`, `inferred`,
+`epic` and `meta`, plus the length of `suggestions`. Each agent worktree no item links appears as an `inferred` row
+whose `agent` is itself: it is not a link, so Up next and `todo` skip inferred rows when they look for links.
+
+**The panel's read.** `RexStatus.read(..., queue=True)` runs `[exe, "queue", "--json"]` last in the Rex refresh, on a
+controller's main checkout only, at most every 10 s (`BACKOFF_S` after a failure), bounded at 5 s and 1 MiB. A good
+view is kept 60 s. Fleet sets `Snapshot.queue` to it, to `UNREAD` once a read finished with no good view, else None.
+
+**`todo`.** `todo.lua` lists stale off-list worktrees after the asks (`stale_off_list`): it calls `queue.view(cfg)`
+and changes nothing in `queue.lua`. A worktree's idle time is the newest `*.jsonl` mtime in its transcript dir and,
+for an open session, an idle or done Rex record's time.
+
+**Frozen surfaces this changed** (each approved by the user): the usage gains the `queue` line in all five places;
+the panel's header drops whole parts in a set order and carries the coal and stale-source cues while Up next is
+hidden; ship labels take any `<letters>-<digits>` ticket id (`phase-2-tests` reads `phase-2`); `agent-session todo`
+lists stale worktrees last and its `--json` gains `stale`; the panel's read-only promise is reworded for the queue
+read. `done`, `ls`, `__ships`, `new` and `controller` print what they printed.

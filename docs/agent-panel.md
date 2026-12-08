@@ -108,7 +108,7 @@ Boat size follows token burn (input + cache creation + output, counted once per 
 
 Row marks: `✓` done, a spinner for running, `·` idle, `⚑ <kind>` blocked (just `⚑` when the row is too narrow), `✗` a ship whose Claude reported an error (its second line says `error: <message>`). A ship's row can have a dim second line under it, `↳`, saying what Rex knows of that ship: `session closed`, a blocked ship's question and how long it has waited (`Which branch? · waited 3m`), or what a working Claude reports it is doing (`Writing …/probe.txt`). Second lines go first when space is short: none below 40 columns, and when they would push the tree past its share of the pane, the lowest ones go until it fits. Every ship `agent-session __ships` lists gets a row, also before its Claude has written a transcript; such a row shows `?` for the model and takes its status from Rex alone. The header ends in `rex stale 40s` once the last good Rex read is no longer fresh (as above), and in `no rex` when the panel runs inside Rex (or has read it before) and has no read from the last minute. A `?` after a label means the subagent could not be matched to a parent call and is shown under main; so is one of two subagents whose transcripts each name the other as parent.
 
-A controller's panel also shows whether its inbox follower (`agent-session inbox --follow`) is running, last in the header: `inbox ● watching` (green dot) or `inbox ○ not watching` (all in red). An agent's panel never shows it, and neither does a panel that can't find `agent-session`. The mark comes from the heartbeat file the follower writes at the start of each pass. The follower counts as watching while its process is alive and its last beat is at most 30 seconds old, or 5 times its `--interval` plus 15 seconds when that is longer, but never more than 10 minutes. A follower that exits or is killed usually reads as not watching at the next refresh, a few seconds later. One that has exited but whose process isn't reaped yet still counts as alive, so it can take up to the whole freshness window (30 seconds at the default interval). A header too narrow for everything cuts its left part first (`agent-panel`, the session, the repo and the counts, ending in `…`) and keeps both marks whole. When the marks alone still don't fit, the inbox mark shortens to `inbox ●`, then to the dot, and goes before a Rex warning (`rex stale`, `no rex`) does. One known limit: the panel finds the file through the inbox `agent-session` names in the panel's own environment. If `AGENT_SESSION_INBOX` is set for the follower but not for the panel, the panel looks at the wrong file and shows `not watching` for good.
+A controller's panel also shows whether its inbox follower (`agent-session inbox --follow`) is running, last in the header: `inbox ● watching` (green dot) or `inbox ○ not watching` (all in red). An agent's panel never shows it, and neither does a panel that can't find `agent-session`. The mark comes from the heartbeat file the follower writes at the start of each pass. The follower counts as watching while its process is alive and its last beat is at most 30 seconds old, or 5 times its `--interval` plus 15 seconds when that is longer, but never more than 10 minutes. A follower that exits or is killed usually reads as not watching at the next refresh, a few seconds later. One that has exited but whose process isn't reaped yet still counts as alive, so it can take up to the whole freshness window (30 seconds at the default interval). A header too narrow for everything drops whole parts, in this order: the session id, `K done`, `N ships`, the word `agent-panel`. Then the healthy mark shortens to `inbox ●`, the repo name is cut with `…` and then goes, and the healthy mark becomes the dot alone. Warnings never drop: `rex stale` or `no rex`, `inbox ○ not watching`, and the queue's cues below. When the warnings alone don't fit, `inbox ○ not watching` shortens to `inbox ○`, then `○`, and the line is cut at the right with `…`. A header with no marks narrows the same way. One known limit: the panel finds the file through the inbox `agent-session` names in the panel's own environment. If `AGENT_SESSION_INBOX` is set for the follower but not for the panel, the panel looks at the wrong file and shows `not watching` for good.
 
 **Idle time.** An idle agent ship's row ends with how long it has been idle, `idle 12m`. The time runs from the
 newer of its transcript's last entry and, when Rex decides the row, the time of Rex's record. The flagship, the
@@ -131,13 +131,51 @@ its age is yellow, turning bold red once it has waited an hour. When nothing wai
 title stays a calm dim rule, `─ Your turn ───`. A `stale` or `todo list not read` note shows in either title. An
 agent's panel has no band.
 
+Your turn also lists each agent worktree to clean up: one that no queue item links or matches (see Up next below)
+and that has been idle for more than 5 days reads `▸ review & delete: deps-gems (idle 6d)`. It has no age column,
+since the idle time is in its text, and it sorts after the dated items. Idle runs from the newer of the ship's
+transcript's last entry and, when Rex decides its row, Rex's record time; a ship with neither is never listed. These
+need a good queue read, since only the queue knows which ships have an item.
+
 The band takes the rows left once the header, the table and the harbor's 8 rows have theirs. It needs room for its
 title and 2 items. When that room isn't there and the box has items, the table's second lines go first. When the band
 and the harbor still don't both fit, Your turn wins only when it has items: the band gets every row below the table
 and the harbor hides. An empty box hides instead and the harbor keeps its 8 rows, so an empty box never hides the
 boats. In a pane too short for the harbor anyway, an empty box takes the rows below the table. An empty box never
-costs the table its second lines either. The table's rows never give way to the band. A later build adds an Up next
-row above it.
+costs the table its second lines either. The table's rows never give way to the band.
+
+**Up next.** On a controller's panel, once the queue has been read, a full-width row sits directly above the band.
+Its title says where the order comes from and how old it is: `─ Up next · from ROADMAP.md · edited 2h ago`,
+`from GitHub Project acme/7 · synced 3m ago`, or `from agent-session queue`. A stale or broken source says so instead
+(`stale 12m`, `no table under Roadmap`), and waiting suggestions add `· 2 suggestions`. Below it, up to 3 lines:
+
+```text
+1 feat-23: CSV export ◐ feat-23                 2 def-41: Login redirect loop ⚑ def-41
+3 feat-27: Dark mode · after feat-23            +2 more
+off-list: label-clash ◐ · deps-gems review & delete
+```
+
+Each open item shows its rank, its id, its title cut to 30 characters, and the linked ship's mark and label, or
+`no ship`, `2 ships` (two agents match and neither is linked) or `· after <id>` (it waits for that item). Two items
+share a line from 100 columns; narrower, one each. Past the last line, `+k more` takes the last item's place. A
+merged, deployed, done or finished item leaves Up next; the plain `agent-session queue` list keeps it. On a line of
+its own an item also shows its epic and details (`[bug] PR #12 checks passing, approved`) when they fit. The
+`off-list` line lists the agent worktrees no item links or matches, each with its mark; one idle for more than 5
+days says `review & delete` instead. When agents sit idle while Up next is empty or down to `QUEUE_LOW` unstarted
+items, a yellow line says so and how to feed it: `Up next is empty while 2 agents are idle · add a row near the top
+of ROADMAP.md's table`. A spare line then explains why. With nothing set up, Up next says `Feed Up next: a GitHub
+Project, ROADMAP.md, or queue add · agent-session queue setup`. When no queue read has worked for a minute, the title
+says `queue not read` and every ship is on the off-list line, with no `review & delete`.
+
+Up next takes its rows only from what the band may have, after Your turn's title and 2 items and the log's
+minimum. It never takes the harbor's 8 rows, so an empty Your turn that hides keeps Up next hidden too. It needs its
+title and one line, and shrinks to that before the band loses anything. While it is hidden, the header carries its
+cues instead, in yellow: `coal: empty` or `coal: low` when the nudge holds, and `acme/7 stale 12m` for a stale GitHub
+Project.
+
+**The coal pile.** On a controller's panel with a queue, a small dim pile of coal sits on the quay at the harbor's
+right edge. It has three sizes: 1 or 2 unstarted items, 3 to 5, and 6 or more. It never covers a boat or the pier,
+and it isn't drawn below 50 columns.
 
 **The ship's log.** The band's right half lists the last fleet events, newest first, each with its time:
 
@@ -167,12 +205,13 @@ Quit with ctrl+q.
 
 ## Read-only promise
 
-agent-panel only reads transcript files under the Claude config dir and, on a controller's panel, the inbox follower's heartbeat file and the controller's `todo.json`. It never writes there, installs hooks, edits settings, sends input to a session or touches the network. It runs these commands:
+agent-panel only reads transcript files under the Claude config dir and, on a controller's panel, the inbox follower's heartbeat file and the controller's `todo.json`. It never writes there, installs hooks, edits settings or sends input to a session. It makes no network call itself; one command below may start a background `gh` read, as it says. It runs these commands:
 
 - `git worktree list`, read-only, every few seconds to find the fleet. A controller's panel also reads each worktree's branch and commit from it, and when one leaves, checks with read-only git (`symbolic-ref`, `rev-parse --verify`, `merge-base --is-ancestor`) whether its work was merged.
 - `agent-session __ships --json`, one per repo (the flagship's and each `--also-repo`, run in that repo's main checkout), at most every 2 seconds on a controller's panel and every 10 on an agent's, never on the drawing thread, with `AGENT_SESSION_NO_AUTOSTART=1` so it never starts a Rex server, a 2-second limit and its errors discarded. It only lists Rex sessions and reads their views and program status (read-only Rex API calls), through one `session.attach_all` that Rex lists as no client of any session; it creates, closes, focuses and types into nothing. The launcher makes and removes its own temp files.
+- `agent-session queue --json`, on a controller's panel only, in its repo's main checkout, at most every 10 seconds, on the same background refresh as `__ships` and after it, never on the drawing thread, with `AGENT_SESSION_NO_AUTOSTART=1`, a 5-second limit and its errors discarded. It never attaches to a Rex session. It does write in the repo's agent-session state directory: it records branch tips in `queue-seen.json`. And when the repo sets `QUEUE_SOURCE=gh-project ...`, `MERGE_CHECK=gh` or `QUEUE_META`, it starts at most one background `gh` read a minute (each `gh` call limited to 4 seconds), which writes its results there too. It never writes the repo, a roadmap file or GitHub.
 - `afplay` to play the bundled WAVs (`--no-sound` turns all sound off).
 - No command, one file: on a controller's panel, each `__ships` refresh also reads the inbox follower's heartbeat, `<inbox>.heartbeat` beside the inbox that `__ships` names, on the same background thread and never on the drawing thread. It checks the pid in that file with signal 0, which sends nothing. The panel never writes, moves or removes that file.
 - No command, one more file: on a controller's panel, the same refresh reads the controller's asks, `todo.json` in the state directory that `__ships` names, at most 1 MiB of it. A missing file is an empty list, and a file it can't read keeps the last list it read. The panel never writes, moves or removes that file; only `agent-session todo` writes it.
 
-Playing sound is its one side effect besides drawing.
+Besides drawing, its side effects are the sounds and what `agent-session queue --json` records in the state directory, above.

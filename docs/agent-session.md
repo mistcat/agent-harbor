@@ -193,8 +193,13 @@ reports already accepted by a pipe's buffer when the reader quits are archived u
 
 `agent-session todo` lists what waits on you in this repo. It lists every agent whose Claude is blocked first: its
 name, the kind of wait, how long it has waited and its whole question, as Rex has it. Then it lists the controller's
-asks, oldest first. Each ask shows its id, its age, its one line, where to answer and its detail. The first line says
-the list covers this repo only. `todo --json` prints the same list as JSON, for scripts.
+asks, oldest first. Each ask shows its id, its age, its one line, where to answer and its detail. Last come the
+agent worktrees to clean up: one that no queue item links or matches (see "Up next and the queue") and that has been
+idle for more than 5 days reads `▸ review & delete: deps-gems (idle 6d)`. Idle runs from the newer of its newest
+transcript file and, while its session is open, Rex's idle or done record. The first line says the list covers this
+repo only. `todo --json` prints the same list as JSON, for scripts, with those worktrees under `"stale"` as
+`{"name", "idle_s"}`. If they can't be worked out (the queue can't be read, say), `todo` leaves them out and warns
+once; it never fails for them.
 
 When Rex can't be read, `todo` says on its second line that blocked agents couldn't be read, never
 `nothing waits on you`. Its JSON has `"blocked_read": false` (`true` when the read worked), and it exits 2. A
@@ -284,6 +289,82 @@ unless the local base is ahead, and the local base can lag it.
 With `MERGE_TARGET=origin` it is `origin/<base>`. When the ref to check against doesn't exist (a repo with no origin and
 no local `<base>`), `done` refuses: `<path> is detached and <ref> doesn't exist to check it against (use --force to
 abandon)`.
+
+## Up next and the queue
+
+`agent-session queue` keeps what the fleet works on next, in order. The controller's panel shows its top open items
+as Up next. The queue never writes to GitHub or to a roadmap file, and never runs `git fetch`.
+
+```text
+agent-session queue [--json]                     the list (the panel reads --json)
+agent-session queue add "<title>" [--id <id>] [--agent <name>] [--after <id>] [--at <N>]
+agent-session queue order <id> <N>               move an item to position N
+agent-session queue link <id> <agent>            link an agent by hand
+agent-session queue after <id> <other>           id waits for other
+agent-session queue done <id> [--deployed]       mark an item done by hand
+agent-session queue rm <id>
+agent-session queue suggest <add|order|link|after|done> ...   a suggestion, for the user to apply or reject
+agent-session queue suggestions                  the suggestions waiting
+agent-session queue apply <sid>                  only when the user says yes
+agent-session queue reject <sid>
+agent-session queue setup [...]                  where the order lives, how a merge and a deploy are told
+agent-session queue sync                         read the GitHub Project and PRs now
+```
+
+**Linking.** An agent links to an item by its name, whole token by whole token: `feat-23-csv-export` and
+`x-feat-23` link to `feat-23`, `feat-230-bulk` doesn't. An id `#23` links to any name with a word followed by `23`.
+When two agents match one item, neither is linked, and the list says `feat-23 matches 2 agents; queue link one`.
+`queue link` always wins.
+
+**States.** Each item reads, first match wins: `finished` (a roadmap row marked done), `deployed`, `merged`, `done`,
+the linked agent's Rex state (`working`, `blocked`, `idle`), `open` or `closed` (its session), `waiting` (an id in its
+`after` is not merged yet), `next` (the first unstarted item free to start), else `queued`. Merged means its branch has
+commits of its own and they reached the base (`MERGE_TARGET` picks local or `origin/<base>`), or `MERGE_CHECK=gh` found
+a merged PR whose head is the branch's tip, or `done` saw it merged. With no items, the list shows each agent
+worktree in branch order, with `stacks on` for a branch built on another.
+
+**Sources.** `QUEUE_SOURCE` in `.agent-session/config` moves the order out of the queue (see
+[project-config.md](project-config.md)). Then `add`, `order` and `rm` refuse with "this repo's order comes from
+...". `link` still works, and with a GitHub Project so do `after` and `done`; they are kept beside the source in the
+state directory. A roadmap file holds its own `After` and `Status` columns, so there `after` refuses too and `done`
+says to mark the row done in the file.
+
+- `QUEUE_SOURCE=gh-project acme/7 List=Focus`: the non-archived cards of GitHub Project 7 of user `acme` whose
+  `List` field is `Focus`, in board order. An issue or PR card's id is `#<number>`, unless its title starts with a
+  ticket key such as `FEAT-23`. Reads answer from a cache at once and start one background `gh` read a minute when
+  it is due; `queue sync` reads now. A cache more than 2 minutes old is stale.
+- `QUEUE_SOURCE=roadmap-file ROADMAP.md`: the first table under the first `Roadmap` heading, read fresh on every call
+  in the main checkout (an edit on an agent's branch doesn't count until merged). A third word names another
+  heading. Columns match by header name, in any order; only `ID` and `Title` are required:
+
+  | ID | Title | Status | Done in | Epic | After | Description |
+  |---|---|---|---|---|---|---|
+  | feat-23 | CSV export | | | reports | | Export the report as CSV. |
+  | def-41 | Login redirect loop | | | | feat-23 | Signing in from a deep link loops. |
+
+  A row whose Status starts with `done` is finished. A row with no id, a repeated id or a bad id is skipped, and the
+  list names it with its line. When a row's branch is merged, the list says `feat-23 merged; mark it done in
+  ROADMAP.md`. [examples/ROADMAP.md](../examples/ROADMAP.md) is a starter file.
+
+**Setup.** `queue setup` asks, on a terminal, where the order lives, how a merge is told (`MERGE_CHECK=git`, `gh`
+or `manual`) and how a deploy is told (`DEPLOY_REF=production`, `DEPLOY_TAG_PATTERN=v*`, or by hand), then writes
+those keys. The controller can pass them as flags instead: `--source "roadmap-file ROADMAP.md"`, `--merge-check gh`,
+`--deploy-tag 'v*'`, `--meta "project:Kind pr"`. With a roadmap file that has no table yet, it prints one to paste.
+Until setup has run, the first plain `queue` command prints a short notice.
+
+**Nudges.** With `QUEUE_NUDGE=1` (the default), Up next says `Up next is empty while 2 agents are idle` or `Up next
+has 1 item left while 1 agent is idle`, then how to feed it. "Left" counts unstarted items; `QUEUE_LOW` (default 1)
+sets how few.
+
+**Details from GitHub.** `QUEUE_META=project:Kind pr` adds each item's Project field `Kind` and its branch's PR
+(number, state, review, checks) to the list and to `--json`. With `MERGE_CHECK=gh`, a PR merged by squash counts as
+merged. These reads share the background `gh` read and its limits: 4 seconds a call, and a branch's PR looked up at
+most every 5 minutes.
+
+**For scripts.** `queue --json` is version 1: `exists`, `setup_done`, `config`, `source` (with `age`, `stale`,
+`error` and the skipped rows under `warnings`), `items` (each with `id`, `title`, `agent`, `matches`, `after`,
+`state`, `finished`, `merged`, `deployed`, `epic`, `description`, `meta`, and `inferred` for the worktree rows),
+`epics` and `suggestions`. It never attaches to a Rex session.
 
 ## rexclaude
 
