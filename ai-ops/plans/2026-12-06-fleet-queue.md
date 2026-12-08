@@ -260,9 +260,11 @@ What changed from the 2026-12-06 plan is listed in "Changes in this refresh" at 
   reads as merged. (Revised 2026-12-08 after the slice 3 review: the first rule, "its reflog has more than
   one entry", counted a fast-forward from the base as work.)
 - **A merged PR counts only if its head SHA equals the recorded tip.** That stops an old PR for a reused
-  branch name. A cached merged or closed PR is final only while its head is the branch's tip (live, else
-  recorded); otherwise the branch is looked up again on the 300 s rule (Task 11). (Revised 2026-12-08 after the
-  Phase A review: the first rule cached a merged or closed PR for good.)
+  branch name. A cached merged PR is final only while its head is the branch's tip (live, else recorded); a
+  merged PR with another head is checked again hourly while the tip is the one it was looked up at; otherwise
+  (a closed or open PR, or a moved tip) the branch is looked up again on the 300 s rule (Task 11). (Revised
+  2026-12-08 after the Phase A review: the first rule cached a merged or closed PR for good; the final review
+  then dropped closed, which can be reopened.)
 - **`queue --json` never attaches to a session.** It reports `open` per item and no agent list. The panel
   takes working, idle, blocked and open from its own roots. The plain list reads each linked open agent's Rex
   state, through `ships.program_status`.
@@ -1469,11 +1471,12 @@ cache, no detached refresh and no stale state.
 - Produces:
   - `queue_source.fetch_pr(cfg, branch) -> pr | nil, err`: one bounded
     `gh pr list --head <branch> --state all --limit 5 --json <PR_FIELDS>`; of several PRs, the one whose
-    head is the branch's tip wins, then a merged one, then an open one, then the newest.
+    head is the branch's tip wins, then an open one, then a merged one, then the newest.
   - The refresh also: looks up each item branch that needs it (`MERGE_CHECK=gh` or `pr` in
     `QUEUE_META`), only for a branch that exists locally or has a recorded tip in `queue-seen.json`
-    (so an unstarted card costs no `gh` call), at most 20 per run, skipping a branch whose cached PR is merged or closed and
-    whose head is the branch's tip (live, else recorded), and one checked under 300 s ago. A reused branch name is
+    (so an unstarted card costs no `gh` call), at most 20 per run, skipping a branch whose cached PR is merged and
+    whose head is the branch's tip (live, else recorded), one whose cached PR is merged with another head and
+    was checked under an hour ago at the same tip, and one checked under 300 s ago. A reused branch name is
     looked up again on the 300 s rule; fetches `QUEUE_META_PROJECT` when `project` is configured and the source is not `gh-project` (none, or
     `roadmap-file`: the design shares the read only with `gh-project`).
     Results go in `queue-meta.json`.

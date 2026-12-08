@@ -283,8 +283,9 @@ reachable simply adds nothing.
     `MERGE_CHECK=gh` lookup, so with both on there is one `gh` call per branch, not two.
 - **Reading:** in the same detached refresh as the source (Builder check decision 1): cached in
   `$STATE/queue-meta.json` with fetch times, never fetched inside the panel's call. Project fields refresh with
-  the source (at most once a minute). PR data for open PRs refreshes at most every 5 minutes, and a merged or
-  closed PR's data is kept as is while its head is the branch's tip (corrected 2026-12-08). Stale or missing data shows as absent, not as an error.
+  the source (at most once a minute). PR data for open and closed PRs refreshes at most every 5 minutes, and a
+  merged PR's data is kept as is while its head is the branch's tip; one with another head is checked hourly
+  until the tip moves (corrected 2026-12-08). Stale or missing data shows as absent, not as an error.
 - **Output:** `queue --json` gives each item a `meta` object keyed by provider (`meta.project.Kind`,
   `meta.pr.number`, `meta.pr.checks`), plus each provider's fetch time and error, if any. The plain list adds a
   short tag per item, e.g. `[Defect] PR #42 checks passing, approved`. `queue sync` reports each provider's
