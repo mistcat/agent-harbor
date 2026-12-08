@@ -276,10 +276,10 @@ class Fleet:
                                 controller=own is not None and self._main is not None and _same(own, self._main))
         paths = {0: own_path} if agents and agents[0].has_transcript else {}
         for path, watcher in self.ships.items():
-            key, controller = self.keys[path], self._main is not None and _same(path, self._main)
             try:
+                key, controller = self.keys[path], self._main is not None and _same(path, self._main)
                 ship = watcher.poll(now)
-            except Exception:  # one unreadable ship must not sink the flagship's view
+            except Exception:  # one unreadable (or unnamed) ship must not sink the flagship's view
                 continue
             if ship is not None:
                 paths[len(agents)] = path

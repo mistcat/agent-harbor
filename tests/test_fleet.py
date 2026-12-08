@@ -363,3 +363,16 @@ def test_the_main_checkouts_session_is_marked_the_controller(tmp_path):
     roots = {a.id: a for a in Fleet(root, cfg).poll().agents if a.parent_id is None}  # beside the controller
     assert roots["main"].controller and not roots["alpha/main"].controller
     assert [a.label for a in roots.values()] == ["main", "alpha", "beta"]  # the tree's labels don't change
+
+
+def test_a_ship_without_a_key_is_skipped_not_fatal(tmp_path):
+    """If ships and keys ever disagree, that one ship is skipped; the fleet's view still updates."""
+    root, (alpha, beta) = repo_with_worktrees(tmp_path)
+    cfg = tmp_path / "cfg"
+    for p, sid in ((root, "ctrl"), (alpha, "sa"), (beta, "sb")):
+        flotilla(cfg, p, sid)
+    fleet = Fleet(root, cfg)
+    fleet.poll(now=1000)
+    del fleet.keys[beta]
+    snap = fleet.poll(now=1001)  # before the next rescan
+    assert [a.label for a in snap.agents if a.parent_id is None] == ["main", "alpha"]
