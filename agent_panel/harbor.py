@@ -1,6 +1,5 @@
 """Pure harbor layout and rendering: agents -> boats -> Rich Text."""
-import math
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 
 from rich.cells import cell_len
 from rich.text import Text
@@ -173,31 +172,6 @@ def _blocked(b: Boat, x: float, w: int, boats) -> bool:
                for o in boats)
 
 
-def _spots(lane: int, w: int, width: int, others) -> list[float]:
-    """Where a new boat of width w may go in a lane, left first: the slots, and, for a boat too wide to clear the
-    next slot, also the first whole cell clear of each boat already there, so a wide boat takes only the columns
-    it needs rather than two whole slots. A narrower boat keeps to the slots, with water to sail in."""
-    xs = {float(s * SLOT_W) for s in range(lane_width(lane, width) // SLOT_W + 1)}
-    if w >= SLOT_W - 1:
-        xs |= {float(math.floor(o.x + _width(o) + 1) + 1) for o in others if o.lane == lane}
-    return sorted(xs)
-
-
-def _slide(b: Boat, others, width: int) -> float | None:
-    """The nearest place in b's own lane, a cell at a time, left before right, where b clears `others`, within
-    the water around its old place: never past another boat in the lane. None when no such place fits."""
-    w = _width(b)
-    room = lane_width(b.lane, width) - w
-    near = [o.x for o in others if o is not b and o.lane == b.lane]
-    lo = max((x for x in near if x < b.x), default=-1.0)  # the slide stops short of these boats' positions
-    hi = min((x for x in near if x > b.x), default=float(room) + 1)
-    for d in range(1, max(room, 0) + 1):
-        for x in (b.x - d, b.x + d):
-            if 0 <= x <= room and lo < x < hi and _clear(x, w, b.lane, others):
-                return x
-    return None
-
-
 def layout(agents: list[Agent], width: int, height: int, prev: dict[str, Boat]) -> tuple[dict[str, Boat], int]:
     """Place one boat per sailing agent, keeping earlier positions. Finished subagents dock instead (see
     `docked`). Lane 0 is the flagship's (and the dock's) unless it is the only lane. No two boats in a lane
@@ -234,24 +208,16 @@ def layout(agents: list[Agent], width: int, height: int, prev: dict[str, Boat]) 
     # slot that leaves lower tiers' old positions free and takes one only when there is no other room.
     tiers = [[a for a in sailors if rank(a) == r] for r in range(3)]
     olds = {a.id: b for a in sailors if (b := kept(a))}
-    # A parked boat that grew since the last frame (its label widened as ships came or went) yields to the boats
-    # that didn't, and then slides along its own lane rather than jumping to another (see `_slide`).
-    grew = {k for k, b in olds.items() if k not in active and _width(b) > _width(prev[k])}
     boats: dict[str, Boat] = {}
     siblings: dict[str, int] = {}
     for n, group in enumerate(tiers):
-        for a in sorted(group, key=lambda a: a.id in grew):
+        for a in group:
             b = olds.get(a.id)
             if b and _clear(b.x, _width(b), b.lane, boats.values()):
                 boats[a.id] = b
         later = [olds[a.id] for g in tiers[n + 1:] for a in g if a.id in olds]
         for a in group:
             if a.id in boats:
-                continue
-            old = olds.get(a.id)
-            x = _slide(old, [*boats.values(), *later], width) if a.id in grew else None
-            if x is not None:
-                boats[a.id] = replace(old, x=x)
                 continue
             t = tier(a.burn)
             order = allowed(a)  # lowest lane first
@@ -265,8 +231,8 @@ def layout(agents: list[Agent], width: int, height: int, prev: dict[str, Boat]) 
             w = footprint(a.flagship, t, label)
             spot = None
             for others in ([*boats.values(), *later], list(boats.values())):
-                spot = next(((lane, x) for lane in order for x in _spots(lane, w, width, others)
-                             if x + w <= lane_width(lane, width) and _clear(x, w, lane, others)), None)
+                spot = next(((lane, float(s * SLOT_W)) for lane in order for s in range(lane_width(lane, width) // SLOT_W + 1)
+                             if s * SLOT_W + w <= lane_width(lane, width) and _clear(s * SLOT_W, w, lane, others)), None)
                 if spot is not None:
                     break
             if spot is not None:

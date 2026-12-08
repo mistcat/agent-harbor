@@ -118,54 +118,6 @@ def test_wide_labels_never_overlap_even_when_a_sibling_joins(width):
         no_overlap(left, boats, width, height, frame)
 
 
-def test_wide_labels_take_only_the_columns_they_need():
-    # Eleven-wide labels in a 100-wide lane: each boat needs 11 columns and a gap of 2, so 7 fit, not 5 slots of 20.
-    from tests.test_tree import ag
-    names = [f"deps-{c}bcdefghij" for c in "abcdefghijkl"]
-    ags = [ag("main", None, 0, "main", status="running")] + [ag(f"{n}/main", None, 0, n, ship=n) for n in names]
-    assert {len(v) for k, v in ship_labels(ags).items() if k} == {CLASH_LABEL_MAX}
-    boats, _ = layout(ags, 100, 17, {})
-    assert sum(b.lane == 1 for b in boats.values()) == 7
-    no_overlap(ags, boats, 100, 17, 0)
-
-
-@pytest.mark.parametrize("a_x,b_x,slides", [(12.0, 19.0, True), (20.0, 13.0, True), (0.0, 7.0, False)])
-def test_a_parked_boat_whose_label_widens_slides_within_its_gap(a_x, b_x, slides):
-    # Two parked ships side by side in lane 2. A sibling launches, "deps" widens to "deps-gems" and no longer clears
-    # its neighbour: the widened boat yields, sliding within the water around its old place when that is enough,
-    # never past the neighbour, and else is placed as any boat is. The neighbour, unchanged, stays put.
-    from agent_panel.boats import tier
-    from agent_panel.harbor import Boat
-    from tests.test_tree import ag
-    ags = [ag("main", None, 0, "main", status="running"),
-           ag("deps-gems/main", None, 0, "deps-gems", status="idle", ship="deps-gems"),
-           ag("tools-x/main", None, 0, "tools-x", status="idle", ship="tools-x")]
-    t = tier(ags[1].burn)
-    prev = {"main": Boat("main", 0.0, 0, 1, tier(ags[0].burn), True, "Captain", True),
-            "deps-gems/main": Boat("deps-gems/main", a_x, 2, 1, t, False, "deps", True),
-            "tools-x/main": Boat("tools-x/main", b_x, 2, 1, t, False, "tools", True)}
-    boats, _ = layout(ags, 100, 30, prev)
-    assert (boats["deps-gems/main"].x, boats["tools-x/main"].x) == (a_x, b_x)  # nothing changed yet
-    joined = ags + [ag("deps-rails/main", None, 0, "deps-rails", status="running", ship="deps-rails")]
-    boats, over = layout(joined, 100, 30, boats)
-    a, b = boats["deps-gems/main"], boats["tools-x/main"]
-    where = {k: (v.x, v.lane) for k, v in boats.items()}
-    assert a.label == "deps-gems" and over == 0 and (b.x, b.lane) == (b_x, 2), where
-    if slides:
-        assert a.lane == 2 and abs(a.x - a_x) <= 5 and (a.x < b.x) == (a_x < b_x), where
-    else:  # no room on its side of the neighbour: placed afresh (lane 1 has room), not slid past it
-        assert a.lane == 1, where
-    no_overlap(joined, boats, 100, 30, 0)
-
-
-def test_a_slide_never_passes_another_boat():
-    from agent_panel.harbor import Boat, _slide
-    lane = [Boat(k, x, 1, 1, "rowboat", False, "", True) for k, x in (("aa", 0.0), ("cc", 10.0), ("dd", 22.0))]
-    bb = Boat("bb", 16.0, 1, 1, "rowboat", False, "deps-gems", True)  # 9 wide now: no longer fits between 10 and 22
-    x = _slide(bb, lane, 100)
-    assert x is None or 10 < x < 22, x
-
-
 def test_rendering_does_not_work_the_ship_labels_out_again(monkeypatch):
     # layout() names the ships once a frame; the dock names its subagents by role and needs no ship labels.
     import agent_panel.harbor as harbor
@@ -177,44 +129,3 @@ def test_rendering_does_not_work_the_ship_labels_out_again(monkeypatch):
     lines = render_harbor(ags, boats, 100, 17, 0).plain.split("\n")
     assert not calls
     assert lines[-2][harbor.dock_x(100):].split("║")[0].strip() == "review"
-
-
-def test_short_labels_keep_the_slots():
-    # Packing tighter than a slot is for wide boats only: narrow ones keep 10 columns apiece, room to sail.
-    from agent_panel.harbor import SLOT_W
-    from tests.test_tree import ag
-    names = [f"w{i}-x" for i in range(9)]
-    ags = [ag("main", None, 0, "main", status="running")] + [ag(f"{n}/main", None, 0, n, ship=n) for n in names]
-    boats, _ = layout(ags, 100, 30, {})
-    assert all(b.x % SLOT_W == 0 for k, b in boats.items() if k != "main"), {k: b.x for k, b in boats.items()}
-
-
-def test_only_a_parked_boat_whose_footprint_grew_slides():
-    # A running boat that a tier upgrade widened past its neighbour is seated again as before (on a slot), not
-    # shoved along a crowded lane; an idle boat displaced by a running newcomer leaves rather than sliding.
-    from agent_panel.boats import TIER_SLOOP, tier
-    from agent_panel.harbor import SLOT_W, Boat
-    from tests.test_tree import ag
-    ags = [ag("main", None, 0, "main", status="running"),
-           ag("bb/main", None, 0, "bb", status="running", ship="bb"),
-           ag("aa/main", None, 0, "aa", status="running", ship="aa"),
-           ag("rr/main", None, 0, "rr", status="running", ship="rr", burn=TIER_SLOOP)]
-    small = tier(1000)
-    prev = {"main": Boat("main", 0.0, 0, 1, small, True, "Captain", True),
-            "aa/main": Boat("aa/main", 0.0, 1, 1, small, False, "aa", True),
-            "rr/main": Boat("rr/main", 10.0, 1, 1, small, False, "rr", True),
-            "bb/main": Boat("bb/main", 17.0, 1, 1, small, False, "bb", True)}
-    boats, _ = layout(ags, 100, 30, prev)
-    assert boats["rr/main"].x % SLOT_W == 0, {k: (b.x, b.lane) for k, b in boats.items()}
-    no_overlap(ags, boats, 100, 30, 0)
-
-
-def test_wide_ships_with_narrow_subagents_fit_as_many_as_short_labels():
-    # The reviewer's probe: eight clashing ships (11-wide labels), each with a narrow subagent, at 100x17, hide no
-    # more boats than eight ships with short labels.
-    clash = ships(*[f"deps-{c}bcdefgh" for c in "abcdefgh"])
-    short = ships(*[f"d{c}-x" for c in "abcdefgh"])
-    assert {len(v) for k, v in ship_labels(clash).items() if k} == {CLASH_LABEL_MAX}
-    (boats, over), (_, over_short) = layout(clash, 100, 17, {}), layout(short, 100, 17, {})
-    assert over <= over_short, (over, over_short)
-    no_overlap(clash, boats, 100, 17, 0)
