@@ -103,21 +103,23 @@ those in their own state files, never in `queue.json`.)
 
 ### Panel
 
-The panel shows the queue as the **Up next** box, the left half of a band of Textual widgets between the agent
-table and the harbor, on the controller's panel only. The band, the widget, the row budget and the header are
-specified in "Revision 2026-12-07" (seams 2 and 3), which replaces the hand-sized "Queue" block first designed
-here. Unchanged from the first design: suggestions show dimmed with a marker and their op; git-fallback rows
-are marked inferred; in the harbor, a coal barge or pile whose size reflects unstarted items (builder's visual
-call, pirate theme, small); first run with no queue at all shows a one-time explanation with the command. The
-panel reads the queue via `agent-session queue --json` (same bounded, non-autostarting call pattern as
-`__ships`), never by reading files directly.
+The panel shows the queue as **Up next**: its own full-width row of Textual widgets directly above the band
+(Your turn and the ship's log, `ai-ops/specs/2026-12-07-panel-band-your-turn-design.md`), on the controller's
+panel only. Up next, its row budget and the header are specified in "Revision 2026-12-07" (seams 2 and 3), which
+replaces the hand-sized "Queue" block first designed here. Unchanged from the first design: git-fallback rows are
+marked inferred; in the harbor, a coal barge or pile whose size reflects unstarted items (builder's visual call,
+pirate theme, small); first run with no queue at all shows a one-time explanation with the command. The panel
+reads the queue via `agent-session queue --json` (same bounded, non-autostarting call pattern as `__ships`), never
+by reading files directly.
 
 ### Controller practice
 
 `controller-practice.md` gains a short section: keep the queue current when the user states priorities;
 use `queue suggest` for your own ideas and never apply them yourself; on the first queue use in a repo, run
 `queue setup` with the user (ask, explain the deploy options and the order sources, record). Read an item's
-`description` from `queue --json` as the start of its agent's brief.
+`description` from `queue --json` as the start of its agent's brief. With a `roadmap-file` source, when an item's
+work is merged, mark its row `done <date>` in the roadmap file, fill `Done in` with the PR, the release or the
+merge commit, and move it to the Done list.
 
 ## Approaches considered
 
@@ -148,20 +150,22 @@ use `queue suggest` for your own ideas and never apply them yourself; on the fir
 5. **Git fallback:** agent worktrees not linked to a queue item appear after the queued items, marked
    "inferred", ordered by ancestry: `merge-base --is-ancestor` between agent branch tips, so a branch based on
    another agent's branch sorts after it and shows "stacks on". The controller and main checkout are never
-   rows. Recently merged rows come only from queue items (recorded SHAs). The panel shows the last 3 merged
-   items for 24 h. There is no history mining.
+   rows. Recently merged rows come only from queue items (recorded SHAs). The plain `queue` list shows the last
+   3 merged items for 24 h; Up next shows only open items that aren't merged ("Revision 2026-12-07", seam 2).
+   There is no history mining.
 6. **Setup:** `queue setup` prompts when stdin is a TTY; otherwise it takes `--deploy-ref R`, `--deploy-tag
    P` or `--manual`. The first `queue` use in a repo with no recorded choice prints a short notice with those
    commands and carries on; it never blocks. The choice is recorded as `DEPLOY_MODE=branch|tag|manual` (new
    config key) plus `DEPLOY_REF` or `DEPLOY_TAG_PATTERN`, so setup isn't re-asked.
 7. **Suggestions:** each gets a short id. `apply` re-validates against the current queue and fails loudly
-   ("item def-128 no longer exists"), then drops the suggestion. There is no expiry. The panel shows at most 3
-   suggestions. `--at N` inserts and renumbers following items (orders stay 1..n).
+   ("item def-128 no longer exists"), then drops the suggestion. There is no expiry. The plain list shows
+   them all; Up next shows only their count (seam 2). `--at N` inserts and renumbers following items (orders stay 1..n).
 8. **Deploy and merge checks:** if both `DEPLOY_REF` and `DEPLOY_TAG_PATTERN` are set, either one counts (OR).
    Only local refs are read; the queue never fetches, and the list output reminds the user to `git fetch`
    when refs look stale (older than a day). A done item with no merge is deployed only when marked by hand.
-9. **Layout:** superseded by "Revision 2026-12-07", seam 2 (the band, its row budget). Still true: Up next
-   appears only on the controller's panel, and agent panels show no queue.
+9. **Layout:** superseded by "Revision 2026-12-07", seam 2 (a full-width row above the band, in the band
+   design's row budget). Still true: Up next appears only on the controller's panel, and agent panels show no
+   queue.
 
 ## Merge detection for squash/PR merges (Nate, 2026-12-04: option c)
 
@@ -227,8 +231,8 @@ beside it would drift. So a repo can name an order source, and the queue reads i
 - **Setup:** `queue setup` also asks where the repo's order lives ("Feeding Up next" in "Revision
   2026-12-07"), and for a GitHub Project takes the owner, number and optional filter (`--source "gh-project
   acme/7 List=Focus"` non-interactively), then records `QUEUE_SOURCE`.
-- **Panel:** source-backed rows carry no "inferred" mark, and Up next's source line names the source and its
-  age ("Revision 2026-12-07", seam 2).
+- **Panel:** source-backed rows carry no "inferred" mark, and Up next's title names the source and its age
+  ("Revision 2026-12-07", seam 2).
 
 ### Builder check on the revision (Claude's calls; check these)
 
@@ -281,10 +285,11 @@ reachable simply adds nothing.
   `meta.pr.number`, `meta.pr.checks`), plus each provider's fetch time and error, if any. The plain list adds a
   short tag per item, e.g. `[Defect] PR #42 checks passing, approved`. `queue sync` reports each provider's
   result.
-- **Panel:** each Up next row shows compact tags after the title: the first configured project field (e.g.
-  `Defect`), and for a PR its number with one mark for checks (passing, failing, pending) and one for review
-  (approved, changes requested). The row's squeeze order is in "Revision 2026-12-07", seam 2. The panel draws
-  only what `--json` gives it; it never calls a provider.
+- **Panel:** an Up next item that has a line to itself shows compact tags after its title when they fit: the
+  first configured project field (e.g. `Defect`), and for a PR its number with one mark for checks (passing,
+  failing, pending) and one for review (approved, changes requested). At two items per line there is no room,
+  and the tags show only in the plain list ("Revision 2026-12-07", seam 2). The panel draws only what `--json`
+  gives it; it never calls a provider.
 - **Setup:** `queue setup` offers the providers it can detect (a GitHub remote and a working `gh`; the
   `project` scope for project fields) and records `QUEUE_META`. Non-interactive: `--meta "project:Kind pr"`.
 - **Later providers** (Linear, Jira, a CI system) slot in as new provider words with their own settings; none
@@ -298,6 +303,11 @@ note" below) and checks the design against panel-rex Phase 1 as merged. Five sea
 Nate's decisions apart from the calls made by the controller (to be confirmed by Nate) and by the queue agent
 that wrote this revision ("my calls", also to be confirmed).
 
+Nate reviewed the first draft of this revision the same day. His answers are recorded below as **Nate's
+decision (2026-12-07)**: Up next is a full-width row above the band (seam 2), the header as written (seam 3),
+linking as written (seam 1), one roadmap table whose order is the priority, with a Status column kept by a person
+(seam 4), and the idle rule and setup printing the table as written (seams 5 and 4).
+
 Every current-state claim cites a line opened on master at `03f8b25`. Lines marked **ASSUMPTION** were not
 verified.
 
@@ -305,15 +315,16 @@ verified.
 
 - **Nate decided:** the block is **Up next**. The command stays `agent-session queue`. "Focus" is only a value
   on a user's own board (`List=Focus`), never one of our names. `ai-ops/focus.json` from the sky brief is
-  dropped: Up next is the Focus box. A dim source line sits under the title:
-  `from GitHub Project acme/7 · synced 3m ago`, `from ROADMAP.md · edited 2h ago`, or `from agent-session queue`.
+  dropped: Up next is the Focus box. It names its source and age: `from GitHub Project acme/7 · synced 3m ago`,
+  `from ROADMAP.md · edited 2h ago`, or `from agent-session queue` (in its title, seam 2).
   The nudge reads "Up next is empty while 2 agents are idle", then how to feed it.
 - **My calls:** the low form reads "Up next has 1 item left while 2 agents are idle". The "how to feed it"
   half, per source: `agent-session queue add "<title>"` (local); "move a card into List=Focus in acme/7"
-  (gh-project); "add a row under ## Up next in ROADMAP.md" (roadmap-file); `agent-session queue setup` (nothing
+  (gh-project); "add a row near the top of ROADMAP.md's table" (roadmap-file); `agent-session queue setup` (nothing
   set up yet). The "why" line (Decisions, "Nudges teach the habit") shows in the plain `queue` list and in the
-  first-run explanation, and in the band only when it has a spare row. The header's low-fuel cue keeps the word `coal` (`coal: low`, `coal: empty`), because it is
-  short and is the boiler image; it shows only when the band is hidden (seam 3).
+  first-run explanation, and in Up next only when it has a spare line. The header's low-fuel cue keeps the word
+  `coal` (`coal: low`, `coal: empty`), because it is short and is the boiler image; it shows only when Up next
+  is hidden (seam 3).
 
 ### Feeding Up next
 
@@ -328,7 +339,7 @@ verified.
   roadmap-file first when the repo has no GitHub remote or `gh` doesn't work. Non-interactive:
   `--source "gh-project acme/7 List=Focus"`, `--source "roadmap-file ROADMAP.md"`, or `--source local`.
   An empty Up next with nothing set up shows one line, "Feed Up next: a GitHub Project, ROADMAP.md, or queue
-  add · agent-session queue setup", in place of item rows.
+  add · agent-session queue setup", in place of items.
 
 ### Seam 1: linking an agent to an item
 
@@ -361,7 +372,7 @@ and dashes (`worktree.lua:13-15`). Item ids are compared lowercased.
 | `feat-5`  | `feat-005-fix`         | no     | numbers compare as written            |
 
 - **Many to one:** if more than one agent matches an item and none is linked by hand, the item links to none.
-  The list says "feat-23 matches 2 agents; `queue link` one", and the Up next row shows `2 ships` dim.
+  The list says "feat-23 matches 2 agents; `queue link` one", and Up next shows `2 ships` dim for the item.
 - **One to many:** an agent may match several items (`feat-23-def-41-fix`); each item links to it.
 - **Which agents:** every agent worktree of this repo, open session or not, so a closed session's branch still
   drives merged and stacked state. Never the controller or the main checkout. `--also-repo` worktrees never
@@ -379,92 +390,84 @@ and dashes (`worktree.lua:13-15`). Item ids are compared lowercased.
 
 Decided by:
 - **Nate:** whole-token matching (`#2` never matches `feat-23`); `TICKET` generalized to any `<word>-<number>`
-  id and `#<number>` (the Up next note).
-- **My calls:** the token rule and the table above; `#<number>` ids for issue and PR cards (changes the
-  2026-12-06 id rule); numbers compared as written; no link when two agents
-  match; closed sessions still link; the Python label rule and the Lua link rule share one set of test cases,
-  so they can't drift.
+  id and `#<number>` (the Up next note). **Nate's decision (2026-12-07): the rest of this seam is accepted as
+  written:** the token rule and the table above; `#<number>` ids for issue and PR cards (changing the
+  2026-12-06 id rule); numbers compared as written; no link when two agents match; closed sessions still link;
+  one set of test cases shared by the Python label rule and the Lua link rule.
+- **My calls:** none left open in this seam.
 
-### Seam 2: the band and the Up next widget
+### Seam 2: Up next, a full-width row above the band
 
-**The band.** Between the agent table and the harbor, on the controller's panel only, a band built from
-Textual widgets: a `Horizontal` container with Up next on the left and the ship's log on the right. The log is
-bundle A's work and does not exist yet, so this work builds the band with Up next as its only child, taking the
-full width; the log slots in on the right later. At about 90 columns and up the two sit side by side; below
-that they stack, Up next on top. Each box has a titled top border only (`Up next`), no side or bottom border.
-ASSUMPTION: Textual's `border_title` and a top-only border work on the pinned version (`pyproject.toml:6`
-requires `textual>=8.2.8`; not opened here).
+**Where it goes.** Nate decided this in the panel-band design (approved, on master,
+`ai-ops/specs/2026-12-07-panel-band-your-turn-design.md:53-54`, `:146-148`). Up next is its own full-width row
+directly above the band, on the controller's panel only. The band holds **Your turn** on the left and the
+**ship's log** on the right, and that design builds it: a Textual `Horizontal`, side by side at 90 columns and
+up, stacked below that, each box with a titled top border only (`:141-156`, settled in its builder check,
+`:212-220`). This work adds only the Up next widget and its place in that design's row budget. It doesn't build
+the band.
 
-**The widget.** Up next is its own widget, `UpNext`, in its own module (e.g. `agent_panel/upnext.py`), so the
-band can host it and bundle A can place it. All logic is in pure functions; the widget only calls them and
-updates itself, as `tree.render_tree` does for the table (`tree.py:152-190`, `app.py:154-157`):
+**What a line holds** (Nate's format, `panel-band-your-turn-design.md:147`):
+
+```
+1 feat-23: CSV export ◐ feat-23        2 def-41: Login redirect loop ⚑ def-41
+3 feat-27: Dark mode · after feat-23   +2 more
+```
+
+- Each item: rank, id, `:`, the title cut to 30 characters, then the linked ship's state mark (the table's
+  marks, `tree.py:87-96`: spinner, `⚑`, `·`, `✗`) and its short label.
+- Two items per line at 100 columns and up, one per line when narrower. Up to 3 lines. Past that, `+k more`
+  takes the last item's place.
+- An item with no ship shows `no ship`, dim. A waiting item shows `after feat-23`, dim, in place of the ship. An
+  item two agents match shows `2 ships`, dim (seam 1).
+- **Only open items that aren't merged show.** A finished row (seam 4) never shows. An item whose branch is
+  merged leaves Up next, since it is no longer next; the ship's log already says `⚓ merged` (band design
+  `:166`), and the plain `queue` list keeps the merged and deployed rows (builder decision 5).
+- **Inferred rows** (agent worktrees linked to no item) show only when the queue is empty: they are the git
+  fallback (Goal 3). With items, they appear only in the plain list, after the items (builder decision 5).
+- **Tags** (the epic, the metadata tags) show after the title only when an item has a line to itself and they
+  fit. The description never shows in Up next; it is for the controller (`queue --json`).
+
+**The title.** Up next has a titled top border like the band's boxes. The title carries what the Up next note
+put on a dim source line: `Up next · from ROADMAP.md · edited 2h ago`. A stale or failed source adds its
+reason (`· stale 12m`, `· gh not signed in`, `· no table under Roadmap`), and pending suggestions add their
+count (`· 2 suggestions`). So the source costs no item line. ASSUMPTION: Textual's `border_title` and a
+top-only border work on the pinned version (`pyproject.toml:6` requires `textual>=8.2.8`; not opened here). The
+band design relies on the same.
+
+**The nudge** takes Up next's last line when the condition holds: "Up next is empty while 2 agents are idle ·
+add a row near the top of ROADMAP.md's table". The "why" line uses a spare line, if there is one.
+
+**The widget.** Up next is its own widget, `UpNext`, in its own module (e.g. `agent_panel/upnext.py`). All logic
+is in pure functions; the widget only calls them and updates itself, as `tree.render_tree` does for the table
+(`tree.py:152-190`, `app.py:154-157`):
 
 - `parse_queue(stdout) -> UpNextView | None`: the `queue --json` object, or None if it isn't one.
-- `up_next_rows(view, roots, width) -> int`: how many rows it wants, at most `BAND_MAX`.
-- `render_up_next(view, roots, width, rows, now) -> Text`: exactly `rows` lines (the title is the border's).
+- `up_next_lines(view, roots, width) -> int`: how many lines it wants, 1 to 3.
+- `render_up_next(view, roots, width, lines, now) -> Text`: exactly `lines` lines (the title is the border's).
 
-`roots` is the panel's ship roots (`a.parent_id is None`), for each linked item's ship state.
+`roots` is the panel's ship roots that pass seam 5's filters, for each linked item's ship state.
 
-**What it draws, top to bottom:**
-1. The source line, dim: `from ROADMAP.md · edited 2h ago`, `from GitHub Project acme/7 · synced 3m ago`,
-   `from agent-session queue`. A stale or failed source adds its reason: `· stale 12m`, `· gh not signed in`,
-   `· no "## Up next" section`.
-2. Item rows in queue order: rank, id, title, tags, then the linked ship's short label and its state mark
-   (the table's marks, `tree.py:87-96`: spinner, `⚑`, `·`, `✗`). An item with no ship says `nobody on it`,
-   dim. A waiting item says `after feat-23`, dim. Merged and deployed items (24 h, builder decision 5) end in
-   `✓ merged` or `⚓ deployed`. Suggestions are dim with a `?` and their op. Unlinked agent worktrees follow
-   as inferred rows (builder decision 5), and with an empty queue they are the only rows.
-3. One last line, only when there is something to say: the nudge, else `+k more`.
-
-**Sharing the item rows** (at most 6): queued items that aren't merged come first, in order. If there are
-suggestions, one row is kept for them: each suggestion gets its own row while rows last (at most 3, builder
-decision 7), else one dim line `? 2 suggestions`. Merged and deployed rows (at most 3) and then inferred rows
-take what is left. Everything that doesn't fit is counted in `+k more`.
-
-**A row's squeeze order** (first to go): the description, the metadata tags, the epic tag, then the title is
-cut with `…`. Rank, id and the ship mark always stay.
-
-**The description** (seam 4) shows dim after the title only when the row has room left. It never takes a row
-of its own.
-
-**The row budget.** Today the header takes 1 row (`app.py:45`); the table takes its lines up to 60% of the pane
-(`app.py:19`, `:26-28`, `:162`); the harbor gets the rest and hides below 8 rows (`app.py:17-18`,
-`:163-165`). Phase 1 added a dim second line under a ship root that has something to say: session closed,
-blocked with its question, a Rex error, or a working ship's activity (`tree.py:46-61`, `:171-174`). Not every
-ship has one, but a busy fleet mostly does (a working ship with a Rex message). When the table runs past its
-cap, second lines go first, from the bottom up (`tree.py:177-184`).
-
-The band takes rows in this order of priority:
-1. the header, then the table's ship rows (up to 60%), then the harbor's minimum of 8;
-2. the band's minimum, `BAND_MIN = 4` (source line, 2 items, last line), taken from the table's second
-   lines, bottom up, if it has to be;
-3. the band up to `BAND_MAX = 8` (source line, up to 6 item rows, last line), plus its border row;
-4. the harbor gets the rest.
-
-If the harbor can't have its 8 rows anyway, it hides as today and the band takes up to its maximum. If the
-band can't have its minimum, it hides and the header carries the coal cue (seam 3). Worked examples, for a
-controller and four agents with two subagents: 12 table lines (controller, advisor line, four ships, four
-second lines, two subagents):
-
-| Pane rows | Table | Band (with border) | Harbor            |
-|-----------|-------|--------------------|-------------------|
-| 40        | 12    | 9                  | 18                |
-| 30        | 12    | 9                  | 8                 |
-| 24        | 10    | 5                  | 8 (2 second lines given up) |
-| 20        | 12    | 7                  | hidden (7 rows < 8) |
+**The row budget** is the band design's (`panel-band-your-turn-design.md:151-154`, `:216-220`), in priority
+order: the header and the table's rows; the harbor's 8 rows; Your turn's minimum; the table's second lines; the
+log's minimum; **Up next's first line**; then extra rows go to Your turn, the log and Up next, up to their caps
+(Up next 3 lines). So Up next shrinks to 1 line before the band loses anything. Up next's border row comes with
+its first line: it takes 2 rows at least and 4 at most. When it can't have its first line, it hides, and the
+header carries the coal cue (seam 3). The current-state facts that budget rests on, verified for the first draft
+of this seam: the header is 1 row (`app.py:45`); the table is capped at 60% (`app.py:19`, `:26-28`, `:162`); the
+harbor hides below 8 rows (`app.py:17-18`, `:163-165`); Phase 1's second lines go first when the table runs past
+its cap (`tree.py:177-184`).
 
 Decided by:
-- **Nate:** Textual widgets; a `Horizontal`; a titled top border only; pure
-  render functions; Up next on the left and the ship's log on the right (sky brief, `2026-12-07-panel-sky-brief.md:25-26`,
-  `:54`).
-- **Controller's calls:** the 90-column breakpoint and the squeeze order (stack when narrow, Up next on top;
-  when rows are short, hide the log first and keep Up next). The sky brief records these as decided with Nate
-  (`panel-sky-brief.md:55-56`); the queue brief calls them the controller's. Listed for Nate to confirm.
-- **My calls:** the three pure functions; how the item rows are shared; `BAND_MIN`, `BAND_MAX` and the
-  priority above (the band outranks the
-  table's second lines but never its rows, nor the harbor's minimum while the harbor can show); a row's
-  squeeze order; the description on the title's line, never its own row; showing the ship's mark, not
-  repeating the table's second line in Up next.
+- **Nate's decision (2026-12-07):** Up next is its own full-width row above the band; the band holds Your turn
+  (left) and the ship's log (right); items read `1 feat-23: <title, up to 30 characters> ◐ feat-23`, two per
+  line at 100 columns and up, one per line narrower, up to 3 lines, `+k more` past that; Up next shrinks to 1
+  line before the band loses anything. Earlier: Textual widgets, a titled top border only, pure render
+  functions.
+- **Controller's calls** (in the band design, to confirm there): the band's 90-column breakpoint and stacking,
+  and the budget's order beyond what Nate stated. This seam follows them.
+- **My calls:** the title carrying the source, its age and the suggestion count; the border row counted with the
+  first line; only open, unmerged items in Up next; inferred rows only when the queue is empty; `no ship`,
+  `after …` and `2 ships`; tags only on a line of one item; the nudge on the last line; the three pure functions.
 
 ### Seam 3: the header
 
@@ -474,8 +477,8 @@ Today the header is `agent-panel · <session id> · <repo> · N ships · K done`
 ASSUMPTION: the heartbeat reads `inbox ● watching` / `inbox ○ not watching` (the queue brief's wording;
 `ROADMAP.md:7` says `inbox watching` / `inbox not watching`). Nothing of it is on master at `03f8b25`.
 
-- **The coal and stale-source cues show only when the band is hidden.** With the band shown, its nudge line
-  and source line say the same thing, and the header doesn't repeat it.
+- **The coal and stale-source cues show only when Up next is hidden.** With Up next shown, its nudge line and
+  title say the same thing, and the header doesn't repeat it.
 - **Order:** marks are added after the Rex mark: heartbeat, then coal, then a stale source
   (`· acme/7 stale 12m`).
 - **When the header is narrow, parts drop in this order** (first to go first): the session id; `K done`;
@@ -486,83 +489,118 @@ ASSUMPTION: the heartbeat reads `inbox ● watching` / `inbox ○ not watching` 
 This changes a frozen surface: the header has never dropped parts. Flagged for Nate.
 
 Decided by:
-- **Nate:** nothing yet on the header beyond the heartbeat being on the roadmap (`ROADMAP.md:7`).
-- **My calls:** all of the above (the cues only while the band is hidden, the order, the drop order, warnings
-  never dropping).
+- **Nate's decision (2026-12-07):** accepted as written: the cues only while Up next is hidden, the order, the
+  drop order, warnings never dropping, and the frozen-surface change.
+- **My calls:** none left open in this seam.
 
 ### Seam 4: the `roadmap-file` source
 
-**The format** (the Up next note): a Markdown table under one heading. Row order is the queue order.
-Columns match by header name, in any order, ignoring case; only `ID` and `Title` are required, and unknown
-columns are skipped. Everything else in the file is free prose and is never parsed.
+**One table of the open work** (Nate's decision, 2026-12-07). The roadmap file holds one table. Its row order is
+the priority: the top open row is next, and moving a row changes its priority. **Up next is the top open rows of
+that table.** There is no separate "Up next" section to move items into. Columns match by header name, in any
+order, ignoring case; only `ID` and `Title` are required, and unknown columns are skipped. The file's other
+sections are free prose and are never parsed.
 
 ```
-## Up next
+# Roadmap
 
-| ID      | Title               | Epic | After   | Description                       |
-|---------|---------------------|------|---------|-----------------------------------|
-| feat-23 | CSV export          | csv  |         | Export the report as CSV.         |
-| def-41  | Login redirect loop |      |         | See docs/def-41.md.               |
-| feat-27 | Dark mode           | ui   | feat-23 | Needs the new tokens.             |
+| ID      | Title               | Status    | Epic | After   | Description               |
+|---------|---------------------|-----------|------|---------|---------------------------|
+| feat-23 | CSV export          |           | csv  |         | Export the report as CSV. |
+| def-41  | Login redirect loop |           |      |         | See docs/def-41.md.       |
+| feat-19 | Bulk import         | developed | csv  |         | Waiting on review.        |
+| feat-27 | Dark mode           |           | ui   | feat-23 | Needs the new tokens.     |
+
+## Done
+
+| ID      | Title       | Status          | Done in |
+|---------|-------------|-----------------|---------|
+| feat-12 | Saved views | done 2026-12-01 | #312    |
 ```
+
+Here Up next reads feat-23, def-41, feat-27. feat-19 is finished, and the Done table is never read.
 
 - **`ID`:** `feat-23`, `def-41` or `#23`, never reused. It links to agents by seam 1.
 - **`Title`:** the item's title.
-- **`After`:** maps to the queue's `after` field. Ids separated by commas or spaces.
+- **`Status`:** optional. A person or the controller writes it, never the panel or the queue. It records the
+  item's lifecycle, such as `done` or `developed`. It is not the fleet's live state (running, blocked, idle),
+  which still comes from the fleet. **A row is finished**, so not open, when the cell's first word is one of
+  `done`, `developed`, `merged`, `shipped`, `deployed`, `released` or `closed`, compared ignoring case and
+  trailing punctuation (`Done.` and `done 2026-12-07` count). Anything else, or an empty cell, is open.
+  Finished rows never show in Up next; the plain `queue` list shows them as finished.
+- **A finished row may instead move to a separate Done section or table.** The source reads only the first table
+  under its heading, so a later table is ignored. Both ways work.
+- **`Done in`:** optional, for finished rows only (open rows leave it empty). Where the item was done: a PR
+  (`#312` or its URL), a release (`v0.7.0`) or a merge commit. Read like any other optional column, and carried
+  through by `queue --json` as `done_in` on finished items, such as the "recently merged" rows. The panel never
+  shows it, since Up next never shows finished rows.
+- **`After`:** "waits for", a light dependency note. Ids separated by commas or spaces; it maps to the queue's
+  `after`. An item waits while any id it names is open and not merged. An id not in the table is ignored.
 - **`Description`:** one or two sentences; longer text goes in a linked doc. `queue --json` gives it as
-  `description`, and the controller reads it as the start of a brief. The panel shows it as seam 2 says.
-- **`Epic`:** a tag only. `queue --json` gives it as `epic`; Up next shows it as a small dim tag when width
-  allows; the controller can filter by it. It never reorders rows. An epic counts as done when all its items
-  are merged (derived, never stored).
-- **No Status column.** In progress, blocked and idle come from the fleet. A parked item leaves the table; a
-  finished one has its row deleted (the queue keeps showing a merged item for 24 hours).
-- **Also accepted:** a numbered list (`1. FEAT-005: title`, a colon or a dash after the id), so an existing
-  hand-kept file works unchanged. Ids are lowercased.
+  `description`, and the controller reads it as the start of a brief.
+- **`Epic`:** a tag only. `queue --json` gives it as `epic`; Up next shows it as seam 2 says; the controller can
+  filter by it. It never reorders rows. An epic is done when all its rows are finished or merged (derived, never
+  stored). Finished rows now stay in the file, so this can be computed.
+- **Also accepted:** a numbered list (`1. FEAT-005: title`, a colon or a dash after the id), when the section
+  has no table, for projects that keep a plain list. Ids are lowercased. A list has no Status: an item leaves
+  the list when it is finished.
 
-**Which heading.** The default is `## Up next`, matched ignoring case. This repo's `ROADMAP.md` has `## Next`
-(`ROADMAP.md:3`), but that section is prose bullets (`ROADMAP.md:3-7`): reading it would find neither a table
-nor a numbered list. `## Up next` matches the block's name, so the file and the panel say the same thing, and
-it can sit beside an existing `## Next` without taking it over. A repo can name another heading as a third
-word: `QUEUE_SOURCE=roadmap-file ROADMAP.md "Next"`. The section ends at the next heading of the same or a
-higher level.
+**Which heading.** The default is `Roadmap`: the first heading with that text, at any level, matched ignoring
+case. The source reads the first table after it, before the next heading of the same or a higher level. Most
+roadmap files open with `# Roadmap`, as this repo's does (`ROADMAP.md:1`), so a file whose table sits under its
+title works with no setting. A repo can name another heading as a third word:
+`QUEUE_SOURCE=roadmap-file ROADMAP.md "Next"`.
 
 **Reading.** The path is relative to the repo's main checkout, and the file is read there, so a copy edited on
 an agent's branch doesn't count until it is merged. The file is local, so there is no cache, no detached
-refresh and no stale state: every `queue` and `queue --json` call reads it (it is small). The source line's
-age is the file's modification time: `from ROADMAP.md · edited 2h ago`. A checkout or pull also sets the
-mtime, so "edited" means "changed on disk".
+refresh and no stale state: every `queue` and `queue --json` call reads it (it is small). Up next's age is the
+file's modification time: `from ROADMAP.md · edited 2h ago`. A checkout or pull also sets the mtime, so
+"edited" means "changed on disk".
 
 **What the source owns, and the overlay.** As for `gh-project`: the file owns which items exist, their order,
-titles, `after`, `epic` and `description`. The overlay in `queue.json` is keyed by item id (ids are never
-reused) and keeps the `agent` link, `branch`, and the hand marks. `queue add`, `queue order` and `queue rm`
-refuse with "this repo's order comes from ROADMAP.md; change it there". `queue apply` of an `order` suggestion
-prints "move feat-27 in ROADMAP.md". `queue after` refuses too, since `After` lives in the file.
+titles, status, `after`, `epic` and `description`. The overlay in `queue.json` is keyed by item id (ids are
+never reused) and keeps the `agent` link and `branch`. `queue add`, `queue order`, `queue rm` and `queue after`
+refuse with "this repo's order comes from ROADMAP.md; change it there". `queue done` refuses with "mark it done
+in ROADMAP.md". `queue apply` of an `order` suggestion prints "move feat-27 in ROADMAP.md". An open row whose
+branch is merged is listed by `queue` as "feat-23 merged; mark it done in ROADMAP.md".
+
+**Marking done is the controller's job.** The queue never writes the roadmap file (Non-goals). When an item's
+work is merged, the controller marks its row `done <date>`, fills `Done in` with the PR, the release or the
+merge commit, and moves the row to the Done list. This goes in
+`controller-practice.md` (Controller practice, above).
 
 **Malformed input** (open in the Up next note, settled here). A read never fails as a whole.
 - A row with no `ID` or no `Title` is skipped. A row whose id repeats an earlier one is skipped. A row with
   more or fewer cells than the header uses the cells it has. `\|` inside a cell is a literal pipe.
-- A table missing the `ID` or `Title` column gives no items, and the source line says
+- A table missing the `ID` or `Title` column gives no items, and Up next's title says
   `· table needs ID and Title`.
-- An `After` id not in the table is ignored (its row was most likely deleted when it finished).
 - `queue` (the plain list) names each skipped row with its line number; `queue --json` gives them under
   `source.warnings`.
-- **No section:** the source line reads `from ROADMAP.md · no "## Up next" section`, and the last line points
-  to `agent-session queue setup`. **No file:** `from ROADMAP.md · file not found`.
-- If the section has a table, a numbered list in it is ignored.
+- **No heading:** `from ROADMAP.md · no "Roadmap" heading`. **No table or list under it:**
+  `from ROADMAP.md · no table under Roadmap`. **No file:** `from ROADMAP.md · file not found`. Each points to
+  `agent-session queue setup`.
 
-**Setup.** `queue setup` offers `roadmap-file`. If the section is missing it **prints** the empty table for the
-user to paste. It never writes the file, because the queue never writes a roadmap file (Non-goals). The
-starter file in `examples/` has the table.
+**Setup.** `queue setup` offers `roadmap-file`. If the heading or the table is missing it **prints** an empty
+table (with `Status` and `Done in` columns) for the user to paste. It never writes the file. The starter file in `examples/`
+has the table and a Done section.
 
 Decided by:
 - **Nate:** the `roadmap-file` source; its table; the `Description` and `Epic` columns; epic as a tag only;
   matching columns by header name with only `ID` and `Title` required.
-- **Controller's calls:** no Status column; a finished row is deleted; the numbered-list fallback; the
-  `After` column mapping to the queue's `after`.
-- **My calls:** `## Up next` as the default heading, with an optional heading word; reading in the main
-  checkout; no cache; mtime as "edited"; the overlay keyed by id; `queue after` refusing; the malformed-input
-  rules; setup printing the table instead of writing it (the Up next note said "offers to add the empty
-  table", which the Non-goals forbid).
+- **Nate's decision (2026-12-07):** one table of the open work, whose row order is the priority; Up next is its
+  top open rows, with no separate section; the first table under a configured heading; a `Status` column kept by
+  a person or the controller, not the fleet's live state; finished rows are not open and never show in Up next;
+  a finished row may move to a separate Done section, which the source ignores; the queue never writes the
+  file, and marking done is the controller's job; an optional `Done in` column (a PR, a release or a merge
+  commit) on finished rows, filled by the controller and carried by `queue --json`; the numbered-list fallback
+  stays; `After` stays, as "waits
+  for"; setup prints the table instead of writing it. This replaces "no Status column" and "a finished row is
+  deleted".
+- **Controller's calls:** none left; the earlier ones were replaced or confirmed by Nate.
+- **My calls:** the default heading `Roadmap` at any level, with an optional heading word; the finished set
+  beyond Nate's four (`deployed`, `released`, `closed`) and the first-word comparison; a merged open row leaving
+  Up next, with the list's "mark it done" hint; `queue done` and `queue after` refusing; reading in the main
+  checkout; no cache; mtime as "edited"; the overlay keyed by id; the malformed-input rules.
 
 ### Seam 5: the Phase 1 contract, checked against the merged code
 
@@ -616,16 +654,17 @@ and a.status == "idle" and a.state_from != "none" and a.rex_state != "error"
 ```
 
 Decided by:
-- **Nate:** nothing new; the rule is Phase 1's contract.
-- **My calls:** excluding `error`; excluding the flagship and `--also-repo` ships; requiring a root.
+- **Nate:** the rule is Phase 1's contract. **Nate's decision (2026-12-07):** the additions are accepted as
+  written: excluding `error`; excluding the flagship and `--also-repo` ships; requiring a root.
+- **My calls:** none left open in this seam.
 
 ### What changed in the earlier sections
 
 So that nothing above contradicts this revision: the header note names Up next; Goals 1, 4 and 6; the Non-goal
 on writing roadmap files; the Decisions' source line; Data (branch from the worktree, `QUEUE_SOURCE`);
-Derived state (linking); Panel (now a pointer to seam 2); Controller practice (descriptions); Approaches
-considered 2; builder decisions 1, 2, 4 and 9; "Revision 2026-12-06" (config types, auto-link, panel, the
-`rex.exec` timeout correction, `MERGE_TARGET` cites, unknown providers). The `Builder's discretion` section
+Derived state (linking); Panel (now a pointer to seam 2); Controller practice (descriptions, marking roadmap
+rows done); Approaches considered 2; builder decisions 1, 2, 4, 5, 7 and 9; "Revision 2026-12-06" (config types, auto-link, panel, the
+`rex.exec` timeout correction, `MERGE_TARGET` cites, unknown providers, where Up next shows metadata tags). The `Builder's discretion` section
 no longer leaves panel visuals open where the seams settle them.
 
 My calls in those earlier sections (to be confirmed): an item's branch is its worktree's checked-out branch, not
@@ -637,6 +676,6 @@ listed in Commands, where the 2026-12-06 revision had added it only in prose.
 ## Builder's discretion
 
 Exact JSON field names beyond those listed, slug derivation for ids that aren't ticket ids, the band's exact
-CSS and the split of width between Up next and the log, glyphs and colours beyond those named, how `queue
+CSS, column widths inside Up next, glyphs and colours beyond those named, how `queue
 setup` asks (interactive prompt when stdin is a TTY; a non-interactive `--deploy-ref/--deploy-tag/--manual`,
 `--merge-check`, `--source` and `--meta` form for the controller).
