@@ -126,11 +126,11 @@ the oldest show and the last row says `+3 more · agent-session todo`. When a hi
 which that command doesn't list, the row says only `+3 more`. The box
 has a titled top border, `─ Your turn ───`. An agent's panel has no band.
 
-The band takes only rows that are left once the header, the table and the harbor's 8 rows have theirs. It needs room
-for its title and 2 items. When that room isn't there and the box has items, the table's second lines go first. If
-that isn't enough, the band hides and the harbor keeps its rows. An empty box never costs the table its second
-lines. When the pane is too short for the harbor's 8 rows anyway, the band gets the rows below the table. The table's
-rows never give way to it. Later builds add the ship's log beside Your turn and an
+The band takes the rows left once the header, the table and the harbor's 8 rows have theirs. It needs room for its
+title and 2 items. When that room isn't there and the box has items, the table's second lines go first. When the band
+and the harbor still don't both fit, the band gets every row below the table and the harbor hides. So a taller pane
+never hides a band that a shorter one showed. An empty box never costs the table its second lines. The table's rows
+never give way to the band, and the band hides only when the rows below the table are fewer than its minimum. Later builds add the ship's log beside Your turn and an
 Up next row above it.
 
 Quit with ctrl+q.
