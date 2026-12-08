@@ -158,3 +158,18 @@ def test_row_fields_reach_the_json(world):
                    "| a-1 | A | done 2026-12-01 | #312 | Export it. |\n")
     i = qjson(world)["items"][0]
     assert (i["finished"], i["done_in"], i["description"]) == (True, "#312", "Export it.")
+
+
+def test_sync_with_a_roadmap_is_a_no_op_that_writes_nothing(world):
+    roadmap(world, EXAMPLE)
+    r = q(world, "sync")
+    assert (r.returncode, r.stdout, r.stderr) == (
+        0, "source: ROADMAP.md is read fresh on every call; nothing to sync\n", "")
+    assert not (world.state / "agent-session" / "proj").exists()
+
+
+def test_a_write_with_an_unreadable_roadmap_points_at_setup(world):
+    conf(world, "QUEUE_SOURCE=roadmap-file ROADMAP.md\n")
+    r = q(world, "link", "feat-23", "a1")
+    assert (r.returncode, r.stderr) == (
+        1, "agent-session: source: ROADMAP.md, file not found (agent-session queue setup)\n")

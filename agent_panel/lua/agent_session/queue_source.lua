@@ -71,10 +71,14 @@ end
 
 -- One card from a node, or nil for an archived one. Fields by name (their order varies); the `Title` text value
 -- repeats content.title and is skipped. A user field's logins are the card's assignees.
+-- A card whose content is null (an item the token can't read, such as one from a private repo; reasoned, not
+-- sampled) is skipped like an archived one, and counted: nil, "unreadable".
 local function card_of(node)
   if type(node) ~= "table" or node.isArchived == true then return nil end
-  local content = type(node.content) == "table" and node.content or {}
-  if type(node.id) ~= "string" or type(content.title) ~= "string" then error("a card with no id or title") end
+  if type(node.id) ~= "string" then error("a card with no id") end
+  if type(node.content) ~= "table" then return nil, "unreadable" end
+  local content = node.content
+  if type(content.title) ~= "string" then error("a card with no title") end
   local fields, assignees = {}, {}
   local values = type(node.fieldValues) == "table" and node.fieldValues.nodes or {}
   for _, v in ipairs(type(values) == "table" and values or {}) do
@@ -103,23 +107,23 @@ local function parse_page(text)
   if type(user.projectV2) ~= "table" then error("no such project") end
   local items = user.projectV2.items
   if type(items) ~= "table" or type(items.nodes) ~= "table" then error("unexpected answer from gh") end
-  local cards = {}
+  local cards, skipped = {}, 0
   for _, node in ipairs(items.nodes) do
-    local c = card_of(node)
-    if c then cards[#cards + 1] = c end
+    local c, why = card_of(node)
+    if c then cards[#cards + 1] = c elseif why == "unreadable" then skipped = skipped + 1 end
   end
   local info = type(items.pageInfo) == "table" and items.pageInfo or {}
   local cursor = info.hasNextPage == true and type(info.endCursor) == "string" and info.endCursor or nil
   if info.hasNextPage == true and not cursor then error("a page with more to come but no cursor") end
-  return cards, cursor
+  return cards, cursor, skipped
 end
 
--- Every card of a user's Project, in board order, archived ones dropped; or nil and why. Any failed, timed-out
--- or unparsable page fails the whole read.
+-- Every card of a user's Project, in board order, archived and unreadable ones dropped (the third result counts the
+-- unreadable ones); or nil and why. Any failed, timed-out or unparsable page fails the whole read.
 function M.fetch_project(cfg, owner, number)
   local gh = M.gh()
   if not gh then return nil, "gh not found" end
-  local cards, cursor = {}, nil
+  local cards, cursor, skipped = {}, nil, 0
   for _ = 1, M.MAX_PAGES do
     local argv = { gh, "api", "graphql", "-f", "query=" .. M.QUERY, "-f", "login=" .. owner,
                    "-F", "number=" .. tostring(number) }
@@ -130,11 +134,12 @@ function M.fetch_project(cfg, owner, number)
     local r = M.bounded(argv, M.GH_TIMEOUT_S, { cwd = cfg.root })
     if r.timed_out then return nil, "gh timed out after " .. M.GH_TIMEOUT_S .. " s" end
     if not r.ok then return nil, "gh failed: " .. (first_line(r.stderr) or ("exit " .. tostring(r.code))) end
-    local ok, page, next_cursor = pcall(parse_page, r.stdout)
+    local ok, page, next_cursor, n = pcall(parse_page, r.stdout)
     if not ok then return nil, (tostring(page):gsub("^.-:%d+: ", "")) end
     for _, c in ipairs(page) do cards[#cards + 1] = c end
+    skipped = skipped + n
     cursor = next_cursor
-    if not cursor then return cards end
+    if not cursor then return cards, nil, skipped end
   end
   return nil, "more than " .. M.MAX_PAGES .. " pages"
 end
@@ -307,11 +312,11 @@ function M.refresh(cfg, wait_s)
     write_refresh(cfg, rec)
     local report = {}
     if src and src.type == "gh-project" then
-      local cards, err = M.fetch_project(cfg, src.owner, src.number)
+      local cards, err, skipped = M.fetch_project(cfg, src.owner, src.number)
       if cards then
         cards = M.filter(src, cards)
         write_cache(cfg, src, cards, os.time())
-        report.source = { cards = #cards }
+        report.source = { cards = #cards, skipped = skipped }
         rec.errors.source = nil
       else
         report.source = { error = err }

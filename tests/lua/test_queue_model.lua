@@ -517,6 +517,13 @@ function TestFromSource:test_an_empty_card_after_keeps_the_overlay_after()
   local items = M.from_source({ { key = "K1", title = "T", after = {} } }, { { key = "K1", after = { "x" } } }, {}, 1)
   lu.assertEquals(items[1].after, { "x" })
 end
+function TestFromSource:test_a_card_seen_before_with_no_overlay_is_marked_missing_too()
+  local seen = { K1 = { id = "def-127", title = "DEF-127 : Loop", card_seen_at = 10 }, K9 = { sha = "s" } }
+  local _, changed = M.from_source({ { key = "K2", title = "Other" } }, {}, seen, 100)
+  lu.assertTrue(changed)
+  lu.assertEquals(seen.K1.missing_since, 100)
+  lu.assertNil(seen.K9.missing_since)                       -- not a card record (a local item's tip)
+end
 function TestFromSource:test_card_seen_at_moves_at_most_hourly()
   local now = 100 * DAY
   local seen = { K1 = { id = "t", title = "T", card_seen_at = now - 10 } }

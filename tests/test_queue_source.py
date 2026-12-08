@@ -308,3 +308,49 @@ def test_done_marks_a_source_item_merged(world):
 def test_sync_without_a_source_says_so(world):
     r = q(world, "sync")
     assert (r.returncode, r.stdout) == (0, "no source; the queue's order is its own\n")
+
+
+# Review of Tasks 9 and 10.
+
+def test_an_auto_linked_card_that_leaves_after_its_merge_stays_while_merged(world):
+    source(world)
+    fakegh.install(world, pages=two_pages(CARDS))
+    q(world, "sync")
+    new(world, "def-127-loop")                                 # linked by name only, never `queue link`
+    commit(world, "def-127-loop")
+    merge(world, "def-127-loop")
+    assert qjson(world)["items"][0]["state"] == "merged"
+    fakegh.install(world, pages=two_pages(CARDS[1:]))          # the card is moved off the board once it landed
+    q(world, "sync")
+    items = {i["id"]: i for i in qjson(world)["items"] if not i["inferred"]}
+    assert (items["def-127"]["state"], items["def-127"]["hidden"]) == ("merged", False)
+    assert "def-127-loop" not in [i["id"] for i in qjson(world)["items"] if i["inferred"]]
+
+
+def test_done_after_an_auto_linked_card_left_still_marks_it(world):
+    source(world)
+    fakegh.install(world, pages=two_pages(CARDS))
+    q(world, "sync")
+    new(world, "def-127-loop")
+    qjson(world)                                               # a read while the card is on the board
+    commit(world, "def-127-loop")
+    sha = git(world.wt("def-127-loop"), "rev-parse", "HEAD")
+    merge(world, "def-127-loop")
+    fakegh.install(world, pages=two_pages(CARDS[1:]))
+    q(world, "sync")
+    assert world.session("done", "def-127-loop").returncode == 0
+    overlay = json.loads(state_file(world, "queue.json").read_text())["items"]
+    assert [(o["key"], o["id"], o["merged_sha"]) for o in overlay] == [("PVTI_test_1", "def-127", sha)]
+    assert next(i for i in qjson(world)["items"] if i["id"] == "def-127")["state"] == "merged"
+
+
+def test_a_card_with_no_readable_content_is_skipped_not_a_failed_read(world):
+    source(world)
+    redacted = {"id": "PVTI_test_9", "isArchived": False, "content": None, "fieldValues": {"nodes": []}}
+    fakegh.install(world, pages=two_pages([*CARDS, redacted]))
+    r = q(world, "sync")
+    assert (r.returncode, r.stdout) == (0, "source: 3 cards from gh-project acme/7 (1 unreadable card skipped)\n")
+    assert ids(world) == ["def-127", "feat-255", "loose-card"]
+    broken = {"isArchived": False, "content": {"__typename": "DraftIssue", "title": "No id"}}
+    fakegh.install(world, pages=two_pages([*CARDS, broken]))
+    assert q(world, "sync").returncode == 1                   # an unknown shape still fails the read

@@ -130,8 +130,15 @@ local function open_work(cfg, q, now)
   if not cfg.queue_source then return { work = q } end
   local seen, text = M.seen(cfg)
   local cards, err = M.source_cards(cfg, now)
-  if not cards then util.die("source: " .. (err or "not read yet") .. "; run: agent-session queue sync") end
+  if not cards then
+    local src = cfg.queue_source
+    if src.type == "roadmap-file" then
+      util.die("source: " .. src.name .. ", " .. (err or "not read") .. " (agent-session queue setup)")
+    end
+    util.die("source: " .. (err or "not read yet") .. "; run: agent-session queue sync")
+  end
   local items = model.from_source(cards, q.items, seen, now)
+  if cfg.queue_source.type == "gh-project" then M.add_departed(items, q, seen, now) end
   local card_after = {}
   for _, c in ipairs(cards) do card_after[c.key] = c.after ~= nil and #c.after > 0 end
   return { work = { version = 1, items = items }, seen = seen, seen_text = text, card_after = card_after }
@@ -663,7 +670,15 @@ function M.source_items(cfg, q, seen, now)
   if not cards then return {}, info end
   local items = model.from_source(cards, q.items, seen, now)
   if src.type ~= "gh-project" then return items, info end         -- a row that left is gone at once (decision 12)
-  local present = {}
+  M.add_departed(items, q, seen, now)
+  return items, info
+end
+
+-- gh-project only: rows for cards that left the board, from their overlay entry, or from the record a read kept of
+-- the card (an auto-linked card has no overlay entry), for 7 days after it left. A read keeps only those that
+-- derive as merged (revision decision 2); a write can act on them (done's mark_merged after the card left).
+function M.add_departed(items, q, seen, now)
+  local present, taken = {}, {}
   for _, it in ipairs(items) do present[it.key] = true end
   for _, o in ipairs(q.items) do
     local s = seen[o.key] or {}
@@ -672,9 +687,22 @@ function M.source_items(cfg, q, seen, now)
                             branch = o.branch, after = o.after or {}, done = o.done or false,
                             deployed = o.deployed or false, done_at = o.done_at, merged_sha = o.merged_sha,
                             created_at = o.created_at, departed = true }
+      taken[o.key] = true
     end
   end
-  return items, info
+  local keys = {}
+  for key, s in pairs(seen) do
+    if not present[key] and not taken[key] and s.card_seen_at and s.id and not s.overlay_expired
+        and s.missing_since and now - s.missing_since <= 7 * 86400 then
+      keys[#keys + 1] = key
+    end
+  end
+  table.sort(keys)
+  for _, key in ipairs(keys) do
+    local s = seen[key]
+    items[#items + 1] = { key = key, id = s.id, title = s.title or s.id, after = {}, done = false, deployed = false,
+                          departed = true }
+  end
 end
 
 -- Each item's meta ({ project, pr }) and tags. Project fields come from the item's own card with a gh-project source,
@@ -946,8 +974,13 @@ function M.queue(args, cfg)
   if sub == "sync" then
     if argv[3] ~= nil then usage() end
     local qs = require("agent_session.queue_source")
+    local src = cfg.queue_source
+    local roadmap = src and src.type == "roadmap-file"
+    if roadmap then
+      io.stdout:write("source: ", src.name, " is read fresh on every call; nothing to sync\n")
+    end
     if not qs.uses_gh(cfg) then
-      io.stdout:write("no source; the queue's order is its own\n")
+      if not roadmap then io.stdout:write("no source; the queue's order is its own\n") end
       return 0
     end
     local report = qs.refresh(cfg, qs.SYNC_WAIT_S)   -- a read may have just started one
@@ -962,8 +995,10 @@ function M.queue(args, cfg)
       end
     end
     local src = cfg.queue_source
+    local skipped = report.source and report.source.skipped or 0
     line("source", report.source, report.source and ("source: " .. tostring(report.source.cards) .. " cards from "
-                                                      .. (src and src.name or "")))
+      .. (src and src.name or "") .. (skipped > 0 and (" (" .. skipped .. " unreadable card"
+      .. (skipped > 1 and "s" or "") .. " skipped)") or "")))
     line("project", report.project, report.project and ("project: " .. tostring(report.project.cards) .. " cards"))
     line("pr", report.pr, report.pr and ("pr: " .. tostring(report.pr.checked) .. " branches checked"))
     return failed and 1 or 0

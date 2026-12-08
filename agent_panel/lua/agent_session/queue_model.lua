@@ -298,9 +298,9 @@ end
 -- gets one from its title, and keeps it while its title is unchanged (seen[key].id), so duplicates don't swap
 -- ids when cards move. `cards` must come from a successful read. `seen` (key -> { id, title, card_seen_at,
 -- missing_since, overlay_expired }) is updated in place; the second result says whether it changed.
--- An overlay entry expires once its card has been missing from every read for over 7 days (counted from the
--- first read that missed it); after that it stays ignored, even if the card comes back, until a write command
--- drops the entry and clears overlay_expired. A card that was never read missing never expires.
+-- An overlay entry (and a card record) expires once its card has been missing from every read for over 7 days
+-- (counted from the first read that missed it); after that it stays ignored, even if the card comes back, until a
+-- write command drops the entry and clears overlay_expired. A card that was never read missing never expires.
 function M.from_source(cards, overlay_items, seen, now)
   local overlay = {}
   for _, o in ipairs(overlay_items or {}) do overlay[o.key] = o end
@@ -345,7 +345,14 @@ function M.from_source(cards, overlay_items, seen, now)
       changed = true
     end
   end
-  for key in pairs(overlay) do
+  -- Gone from this read: an overlay entry's card, or a card a read saw before (card_seen_at), which a departed row may
+  -- still need (an auto-linked card that left after its merge).
+  local gone = {}
+  for key in pairs(overlay) do gone[key] = true end
+  for key, rec in pairs(seen) do
+    if rec.card_seen_at then gone[key] = true end
+  end
+  for key in pairs(gone) do
     if not present[key] then
       local last = seen[key]
       if not last then
