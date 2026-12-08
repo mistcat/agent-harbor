@@ -1,7 +1,7 @@
 # Fake `gh` fixtures: structure checked against real samples
 
 Every value here is made up (`acme/7`, `octo`, `PVTI_test_<n>`, `0000...` SHAs, sample titles). The files were
-written by hand on 2026-12-07. On **2026-12-08** the controller captured three read-only samples with Nate
+written by hand on 2026-12-07. On **2026-12-08** the maintainer captured three read-only samples
 (plan Task 2 Step 1): `gh auth status`, two pages of the plan's GraphQL query (`fakegh.GRAPHQL_QUERY`, with
 `first:5`) against one real **user-owned** Project, and `gh pr list --json <fakegh.PR_FIELDS>` in this repo. The
 raw samples stay outside the repo. Only their structure was carried over here.
