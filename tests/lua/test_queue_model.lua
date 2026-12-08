@@ -587,4 +587,18 @@ function TestTags:test_pr_words()
   lu.assertEquals(M.tags({ meta = { pr = nil, project = nil } }, { "Kind" }), "")
 end
 
+-- A read saves queue-seen.json without the lock: it applies only the fields it changed onto the file as it is now,
+-- so a mark a write cleared meanwhile stays cleared.
+TestMergeSeen = {}
+function TestMergeSeen:test_only_this_reads_changes_land()
+  local before = { K1 = { id = "a", overlay_expired = true, missing_since = 5 }, K2 = { sha = "s1" } }
+  local now = { K1 = { id = "a", overlay_expired = true, missing_since = 5, card_seen_at = 9 },
+                K2 = { sha = "s2", moved = true }, K3 = { id = "c" } }
+  local fresh = { K1 = { id = "a", card_seen_at = 1 }, K2 = { sha = "s1", branch = "b" } }   -- a write cleared K1
+  lu.assertTrue(M.merge_seen(fresh, before, now))
+  lu.assertEquals(fresh, { K1 = { id = "a", card_seen_at = 9 }, K2 = { sha = "s2", moved = true, branch = "b" },
+                           K3 = { id = "c" } })
+  lu.assertFalse(M.merge_seen(fresh, now, now))
+end
+
 os.exit(lu.LuaUnit.run())

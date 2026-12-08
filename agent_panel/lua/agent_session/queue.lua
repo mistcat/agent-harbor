@@ -438,6 +438,25 @@ function M.seen(cfg)
   return seen, text
 end
 
+-- A copy of a seen table, two levels deep (what a read compares against when it saves).
+function M.copy_seen(seen)
+  local out = {}
+  for k, rec in pairs(seen) do
+    local c = {}
+    for f, v in pairs(rec) do c[f] = v end
+    out[k] = c
+  end
+  return out
+end
+
+-- A read's save: re-reads queue-seen.json and applies only this read's changes to it (model.merge_seen), so a
+-- write that ran meanwhile isn't undone. Never makes the state directory.
+function M.save_seen_merged(cfg, seen, before)
+  if not util.test("-d", cfg.state) then return end
+  local fresh, text = M.seen(cfg)
+  if model.merge_seen(fresh, before, seen) then M.save_seen(cfg, fresh, text) end
+end
+
 -- Writes queue-seen.json only when its text changed, and never makes the state directory.
 function M.save_seen(cfg, seen, old_text)
   local text = encode_seen(seen)
@@ -697,7 +716,8 @@ function M.view(cfg, opts)
   opts = opts or {}
   local now = os.time()
   local q, exists = M.load(cfg)
-  local seen, seen_text = M.seen(cfg)
+  local seen = M.seen(cfg)
+  local seen_before = M.copy_seen(seen)
   local names = require("agent_session.inspect").agent_names(cfg)
   local roster = {}
   for i, name in ipairs(names) do roster[i] = { name = name } end
@@ -763,7 +783,7 @@ function M.view(cfg, opts)
     end
     M.add_meta(cfg, kept, meta, wants)
   end
-  M.save_seen(cfg, seen, seen_text)
+  M.save_seen_merged(cfg, seen, seen_before)
   return { now = now, exists = exists, items = kept, agents = agents, epics = model.epics(kept),
            suggestions = M.load_suggestions(cfg).suggestions, providers = providers, stale_refs = stale_refs(cfg),
            source = source }

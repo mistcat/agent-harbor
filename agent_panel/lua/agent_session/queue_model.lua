@@ -364,6 +364,33 @@ function M.from_source(cards, overlay_items, seen, now)
   return items, changed
 end
 
+-- A read saves queue-seen.json without the lock, so it applies only what it changed (before -> now, field by
+-- field) onto `fresh`, the file as it is now; a mark a write cleared meanwhile stays cleared. Returns whether
+-- fresh changed.
+function M.merge_seen(fresh, before, now)
+  local changed = false
+  for key, rec in pairs(now) do
+    local b = before[key] or {}
+    local fields = {}
+    for f in pairs(rec) do fields[f] = true end
+    for f in pairs(b) do fields[f] = true end
+    for f in pairs(fields) do
+      if rec[f] ~= b[f] then
+        local target = fresh[key]
+        if not target then
+          target = {}
+          fresh[key] = target
+        end
+        if target[f] ~= rec[f] then
+          target[f] = rec[f]
+          changed = true
+        end
+      end
+    end
+  end
+  return changed
+end
+
 -- Linking (seam 1). tickets: every <letters>-<digits> token pair in an agent name, in order, lowercased.
 function M.tickets(name)
   local tokens = {}
