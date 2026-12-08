@@ -58,16 +58,22 @@ def your_turn_min_rows(n: int) -> int:
     return 1 + min(max(n, 1), YOUR_TURN_MIN)
 
 
-def band_rows(height: int, tree_h: int, want: int, minimum: int) -> int:
-    """The band's rows in a pane `height` tall under a table `tree_h` tall, up to `want`. When the band's minimum and
-    the harbor's MIN_HARBOR_ROWS both fit below the table, it gets what the harbor leaves. When they don't, it gets
-    every row below the table and the harbor hides, so a taller pane never hides a band a shorter one showed. 0
-    (hidden) when even that is less than `minimum`."""
+def band_rows(height: int, tree_h: int, want: int, minimum: int, empty: bool = False) -> int:
+    """The band's rows in a pane `height` tall under a table `tree_h` tall, up to `want`; 0 hides it. The user's
+    decision of 2026-12-07: Your turn wins over the harbor only when it has items.
+
+    When the band's minimum and the harbor's MIN_HARBOR_ROWS both fit below the table, the band gets what the harbor
+    leaves. When they don't: a band with items gets every row below the table and the harbor hides (so with items a
+    taller pane never hides a band a shorter one showed); an `empty` box hides and the harbor keeps its rows, unless
+    the harbor can't have them anyway (a short pane), when the empty box takes the rows left. Never less than
+    `minimum`."""
     if height <= 0:
         return 0
     left = height - 1 - tree_h
     if left - MIN_HARBOR_ROWS >= minimum:
         return min(want, left - MIN_HARBOR_ROWS)
+    if empty and left >= MIN_HARBOR_ROWS:
+        return 0
     return min(want, left) if left >= minimum else 0
 
 

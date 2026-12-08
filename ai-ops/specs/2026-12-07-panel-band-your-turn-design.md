@@ -222,7 +222,11 @@ A fresh reviewer read this as a builder would. Its questions, and how they are s
    `max-height: 60%` (`app.py:45`) stay as they are. The band takes its rows from what is left below the table, after
    the harbor's 8. So "the table's second lines" in the budget above means: when the band would hide, the second
    lines give way first, as `tree_max_lines` already allows; the table's rows never do. This keeps today's tests
-   and behavior for the table and the harbor, and the band hides on a short pane rather than squeezing the table.
+   and behavior for the table and the harbor, and the band never squeezes the table. **Band or harbor (Nate's
+   decision, 2026-12-07):** when the band's minimum and the harbor's 8 rows don't both fit below the table, Your turn
+   wins only when it has items: then the band takes the rows and the harbor hides. An empty box (`nothing waits on
+   you`, or `todo list not read` with nothing blocked) hides and the harbor keeps its 8 rows, unless the pane is too
+   short for the harbor anyway, when the empty box takes the rows left.
 3. **`--also-repo`.** The panel's Your turn shows every blocked ship in the snapshot, other repos' included (each
    is a real ask), but reads only the main repo's `todo.json` (the controller writes there). `agent-session todo`
    lists its own repo only, and says so in its output's first line. Teaching `todo` about other repos is a later

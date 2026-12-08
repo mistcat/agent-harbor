@@ -290,3 +290,34 @@ def test_table_rows_counts_what_render_tree_keeps_without_second_lines():
             [blocked("a1", "q", 5)]]
     for agents in sets:
         assert table_rows(agents) == len(render_tree(agents, 80, 0, None, now=NOW, max_lines=0).plain.split("\n"))
+
+
+# ---- final round: Nate's band rule (2026-12-07) ----
+
+def test_an_empty_box_never_hides_the_harbor():
+    H = MIN_HARBOR_ROWS
+    # Rows left below the table: under H the harbor can't show, so an empty box takes them (up to its want).
+    assert band_rows(1 + 2 + H - 1, 2, want=2, minimum=2, empty=True) == 2
+    # From H up to H + its minimum - 1: the harbor keeps its 8 and the empty box hides.
+    for left in range(H, H + 2):
+        assert band_rows(1 + 2 + left, 2, want=2, minimum=2, empty=True) == 0, left
+    # Room for both: both show.
+    assert band_rows(1 + 2 + H + 2, 2, want=2, minimum=2, empty=True) == 2
+    # With items the band wins over the harbor in the same range.
+    for left in range(H, H + 3):
+        assert band_rows(1 + 2 + left, 2, want=3, minimum=3) == 3, left
+
+
+def test_the_edges_in_the_app_with_and_without_items():
+    H = MIN_HARBOR_ROWS
+    for left in range(1, H + 5):
+        height = 1 + 1 + left
+        empty = run_app(snap([ag("main", None, 0, "main")], []), (80, height))
+        full = run_app(snap([ag("main", None, 0, "main")], [ask(1, "x", 5), ask(2, "y", 4)]), (80, height))
+        if H <= left < H + 2:  # the harbor fits alone: an empty box hides, a full one takes the rows
+            assert not empty["band"] and empty["harbor_h"] == left, left
+            assert full["band"] and not full["harbor"], left
+        if left < H and left >= 2:  # no harbor anyway: both show their box
+            assert empty["band"] and full["band"] == (left >= 3), left
+        if left >= H + 3:  # room for everything
+            assert empty["band"] and full["band"] and empty["harbor"] and full["harbor"], left

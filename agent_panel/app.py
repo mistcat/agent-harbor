@@ -226,18 +226,18 @@ class AgentPanelApp(App):
             both = height - 1 - MIN_HARBOR_ROWS - minimum
             cap = min(cap, max(both if table_rows(agents) <= both else height - 1 - minimum, 1))
         rendered = render_tree(agents, width, self.frame, snap.advisor_model, now=now, max_lines=cap)
+        # The table's rows on screen: its lines, up to the CSS cap (TREE_MAX_FRAC of the pane). Worked out once for
+        # the band and the harbor.
+        tree_h = min(rendered.plain.count("\n") + 1, int(height * TREE_MAX_FRAC))
         band = 0
         if items is not None:
-            band = band_rows(height, self._tree_h(rendered), your_turn_rows(len(items)), your_turn_min_rows(len(items)))
+            band = band_rows(height, tree_h, your_turn_rows(len(items)), your_turn_min_rows(len(items)),
+                             empty=not items)
             if band:
                 self.paint_band(items, band, snap.todo is not None)
         self.query_one("#band").display = band > 0
         self._show(tree, rendered)
-        self.paint_harbor(agents, rendered.plain.count("\n") + 1, band)
-
-    def _tree_h(self, rendered: Text) -> int:
-        """The table's rows on screen: its lines, up to the CSS cap (TREE_MAX_FRAC of the pane)."""
-        return min(rendered.plain.count("\n") + 1, int(self.size.height * TREE_MAX_FRAC))
+        self.paint_harbor(agents, tree_h, band)
 
     def paint_band(self, items, rows: int, read: bool) -> None:
         """The band in `rows` rows. Its log half stays hidden in this build, so Your turn takes the full width (the
@@ -245,9 +245,9 @@ class AgentPanelApp(App):
         self.query_one("#band").styles.height = rows
         self._show(self.query_one("#yourturn", Static), render_your_turn(items, self.size.width, rows, read))
 
-    def paint_harbor(self, agents: list[Agent], tree_lines: int, band: int = 0) -> None:
+    def paint_harbor(self, agents: list[Agent], tree_h: int, band: int = 0) -> None:
+        """The harbor in the rows below the header, the table (`tree_h` rows on screen) and the band."""
         harbor = self.query_one("#harbor", Static)
-        tree_h = min(tree_lines, int(self.size.height * TREE_MAX_FRAC))
         rows = self.size.height - 1 - tree_h - band
         harbor.display = rows >= MIN_HARBOR_ROWS
         if not harbor.display:
