@@ -106,12 +106,14 @@ def _field_value(name, value):
 
 def card(node_id, title, fields=None, archived=False, kind="DraftIssue", number=None) -> dict:
     """One Project item. `fields` maps a field name to a value: a string is a single-select option, a number a
-    number field. `kind` is the content's __typename; `number` is set for Issue and PullRequest."""
+    number field. `kind` is the content's __typename; `number` is set for Issue and PullRequest. As on the real
+    board (sampled 2026-12-08), the title also comes back as a `Title` text value; here it is last."""
     content = {"__typename": kind, "title": title}
     if kind in ("Issue", "PullRequest"):
         content["number"] = number
-    return {"id": node_id, "isArchived": archived, "content": content,
-            "fieldValues": {"nodes": [_field_value(k, v) for k, v in (fields or {}).items()]}}
+    values = [_field_value(k, v) for k, v in (fields or {}).items()]
+    values.append({"__typename": "ProjectV2ItemFieldTextValue", "text": title, "field": {"name": "Title"}})
+    return {"id": node_id, "isArchived": archived, "content": content, "fieldValues": {"nodes": values}}
 
 
 def pr(number, state, head_sha, **over) -> dict:

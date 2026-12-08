@@ -18,6 +18,13 @@
               "fieldValues": {
                 "nodes": [
                   {
+                    "__typename": "ProjectV2ItemFieldTextValue",
+                    "text": "Same title",
+                    "field": {
+                      "name": "Title"
+                    }
+                  },
+                  {
                     "__typename": "ProjectV2ItemFieldSingleSelectValue",
                     "name": "Focus",
                     "field": {
@@ -43,6 +50,13 @@
                     "field": {
                       "name": "List"
                     }
+                  },
+                  {
+                    "__typename": "ProjectV2ItemFieldTextValue",
+                    "text": "Same title",
+                    "field": {
+                      "name": "Title"
+                    }
                   }
                 ]
               }
@@ -62,6 +76,13 @@
                     "field": {
                       "name": "List"
                     }
+                  },
+                  {
+                    "__typename": "ProjectV2ItemFieldTextValue",
+                    "text": "Archived sample",
+                    "field": {
+                      "name": "Title"
+                    }
                   }
                 ]
               }
@@ -75,6 +96,13 @@
               },
               "fieldValues": {
                 "nodes": [
+                  {
+                    "__typename": "ProjectV2ItemFieldTextValue",
+                    "text": "Backlog sample",
+                    "field": {
+                      "name": "Title"
+                    }
+                  },
                   {
                     "__typename": "ProjectV2ItemFieldSingleSelectValue",
                     "name": "Backlog",

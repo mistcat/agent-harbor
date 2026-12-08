@@ -13,15 +13,29 @@
               "isArchived": false,
               "content": {
                 "__typename": "DraftIssue",
-                "title": "FEAT-23 : Sample feature"
+                "title": "FEAT-23 — Sample feature"
               },
               "fieldValues": {
                 "nodes": [
+                  {
+                    "__typename": "ProjectV2ItemFieldTextValue",
+                    "text": "FEAT-23 — Sample feature",
+                    "field": {
+                      "name": "Title"
+                    }
+                  },
                   {
                     "__typename": "ProjectV2ItemFieldSingleSelectValue",
                     "name": "Focus",
                     "field": {
                       "name": "List"
+                    }
+                  },
+                  {
+                    "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                    "name": "Todo",
+                    "field": {
+                      "name": "Status"
                     }
                   },
                   {
@@ -53,10 +67,24 @@
               "isArchived": false,
               "content": {
                 "__typename": "DraftIssue",
-                "title": "DEF-41 : Sample defect"
+                "title": "DEF-41 — Sample defect"
               },
               "fieldValues": {
                 "nodes": [
+                  {
+                    "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                    "name": "In Progress",
+                    "field": {
+                      "name": "Status"
+                    }
+                  },
+                  {
+                    "__typename": "ProjectV2ItemFieldTextValue",
+                    "text": "DEF-41 — Sample defect",
+                    "field": {
+                      "name": "Title"
+                    }
+                  },
                   {
                     "__typename": "ProjectV2ItemFieldSingleSelectValue",
                     "name": "Focus",
@@ -103,6 +131,13 @@
                     "title": "Sprint 1",
                     "field": {
                       "name": "Sprint"
+                    }
+                  },
+                  {
+                    "__typename": "ProjectV2ItemFieldTextValue",
+                    "text": "Sample card with no key",
+                    "field": {
+                      "name": "Title"
                     }
                   },
                   {

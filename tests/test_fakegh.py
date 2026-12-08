@@ -60,6 +60,21 @@ def test_fake_card_matches_the_fixture_shape():
     assert set(fake["fieldValues"]["nodes"][0]) == set(real_select)
 
 
+def test_fixtures_carry_what_the_real_samples_showed():
+    """Sampled 2026-12-08: every card's title also comes back as a `Title` text value, the values' order varies
+    from card to card, and real titles read `KEY-n — Title`."""
+    nodes = [n for f in ("project-page-1.json", "project-page-2.json")
+             for n in items_of(json.loads((FIXTURES / f).read_text()))["nodes"]]
+    fake = fakegh.card("PVTI_test_9", "FEAT-23 \u2014 T", fields={"List": "Focus"})
+    for n in [*nodes, fake]:
+        titles = [v for v in n["fieldValues"]["nodes"] if v["field"]["name"] == "Title"]
+        assert [(t["__typename"], t["text"]) for t in titles] == [("ProjectV2ItemFieldTextValue", n["content"]["title"])]
+    names = [[v["field"]["name"] for v in n["fieldValues"]["nodes"]] for n in nodes]
+    assert any("Status" in x and x.index("Status") < x.index("List") for x in names)
+    assert any("Status" in x and x.index("Status") > x.index("List") for x in names)
+    assert sum(" \u2014 " in n["content"]["title"] for n in nodes) >= 2
+
+
 def test_fake_pr_matches_the_fixture_shape():
     real = json.loads((FIXTURES / "pr-list.json").read_text())
     assert all(set(fakegh.pr(1, "OPEN", "0" * 40)) == set(p) for p in real)

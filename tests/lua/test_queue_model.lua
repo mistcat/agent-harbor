@@ -47,6 +47,18 @@ function TestIds:test_key_titles_become_lowercase_keys()
   lu.assertEquals(M.derive_id("Fix the  Login!! page", {}), "fix-the-login-page")
   lu.assertEquals(M.derive_id(":", {}), "item")
 end
+-- Real board titles (sampled 2026-12-08) read "KEY-n — Title": a space, an em dash, a space. The key is the id; the
+-- title is kept whole.
+local EM = "\226\128\148"
+function TestIds:test_em_dash_titles_give_the_key()
+  lu.assertEquals(M.derive_id("FEAT-23 " .. EM .. " Sample feature", {}), "feat-23")
+  lu.assertEquals(M.derive_id("DEF-41" .. EM .. "Sample defect", {}), "def-41")
+  local items = M.from_source({ { key = "PVTI_test_1", title = "FEAT-23 " .. EM .. " Sample feature" } }, {}, {}, 100)
+  lu.assertEquals({ items[1].id, items[1].title }, { "feat-23", "FEAT-23 " .. EM .. " Sample feature" })
+  local q = M.new()
+  M.add(q, { title = "DEF-41 " .. EM .. " Sample defect" }, 100)
+  lu.assertEquals({ q.items[1].id, q.items[1].title }, { "def-41", "DEF-41 " .. EM .. " Sample defect" })
+end
 function TestIds:test_derive_id_makes_duplicates_unique()
   lu.assertEquals(M.derive_id("Same title", { ["same-title"] = true, ["same-title-2"] = true }), "same-title-3")
   lu.assertEquals(M.derive_id("FEAT-5 : x", { ["feat-5"] = true }), "feat-5-2")
