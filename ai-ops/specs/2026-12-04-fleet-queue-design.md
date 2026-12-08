@@ -442,9 +442,9 @@ the band.
 **The title.** Up next has a titled top border like the band's boxes. The title carries what the Up next note
 put on a dim source line: `Up next · from ROADMAP.md · edited 2h ago`. A stale or failed source adds its
 reason (`· stale 12m`, `· gh not signed in`, `· no table under Roadmap`), and pending suggestions add their
-count (`· 2 suggestions`). So the source costs no item line. ASSUMPTION: Textual's `border_title` and a
-top-only border work on the pinned version (`pyproject.toml:6` requires `textual>=8.2.8`; not opened here). The
-band design relies on the same.
+count (`· 2 suggestions`). So the source costs no item line. Checked 2026-12-07: the band build draws each box's
+title as a text row (`band.title`, `─ Your turn · note ───`, on `agent/your-turn` at `dcea7e3`, not yet on
+master), not with Textual's `border_title`. Up next draws its title the same way.
 
 **The nudge** takes the last item line (above the off-list line) when the condition holds: "Up next is empty while 2 agents are idle ·
 add a row near the top of ROADMAP.md's table". The "why" line uses a spare line, if there is one.
@@ -489,8 +489,10 @@ Decided by:
 ### Seam 3: the header
 
 Today the header is `agent-panel · <session id> · <repo> · N ships · K done` plus the Rex mark
-(` · rex stale 40s` or ` · no rex`), as one `Static` line with no narrowing logic (`app.py:149-153`,
-`rex_mark` at `app.py:31-40`). Two marks are coming: the follower heartbeat and this work's coal cue.
+(` · rex stale 40s` or ` · no rex`), as one `Static` line (`app.py:187-193`, `rex_mark` at `app.py:31-40`).
+Checked 2026-12-07 on master `2a4ea34`: `fit_header` (`app.py:55-79`) already narrows it, keeping the Rex and
+inbox marks and cutting the left part from the right, so the repo name goes before the session id. The drop
+order below replaces that. Two marks are coming: the follower heartbeat and this work's coal cue.
 Checked 2026-12-07 on master `2a4ea34`: the heartbeat mark reads `inbox ● watching` / `inbox ○ not watching`
 (`inbox_mark`, `app.py:43-52`).
 

@@ -203,10 +203,10 @@ What changed from the 2026-12-06 plan is listed in "Changes in this refresh" at 
    shared fakes first.
 5. **Up next's "titled top border"** (seam 2) carries an ASSUMPTION about Textual's `border_title`. The band
    build draws its titles as a text row instead (`band.title`, provisional). Up next does the same, so the
-   assumption is no longer needed.
+   assumption is no longer needed. (Fixed in the design on 2026-12-07.)
 6. **The header** (seam 3) is described as "one `Static` line with no narrowing logic". Master now has
    `fit_header`, which cuts the left part from the right. Nate's accepted drop order differs; Task 16 changes
-   it.
+   it. (The design's line was fixed on 2026-12-07.)
 7. **Idle for staleness** is "the newer of the transcript's last entry and Rex's record time" (seam 2). The
    band build's `tree.idle_for` counts Rex's time only when Rex decides the row (provisional). Up next uses
    `idle_for` as built, so both boxes agree.
@@ -247,7 +247,7 @@ What changed from the 2026-12-06 plan is listed in "Changes in this refresh" at 
   - `queue-notice-shown`: marker for the first-use notice.
 - **Item ids** follow the agent-name rule (lowercase letters, digits, dashes), plus `#<number>` for issue and
   PR cards and roadmap rows that use one.
-- **Linking cases are shared.** `tests/fixtures/ticket-tokens.txt` is read by the Lua link tests (Task 4) and
+- **Linking cases are shared** (Nate's decision 13). `tests/fixtures/ticket-tokens.txt` is read by the Lua link tests (Task 4) and
   the Python label tests (Task 13), so the two rules can't drift (seam 1, "one set of test cases shared").
 - **Merged by ancestry needs a branch that has moved.** A live branch counts only if its reflog has more than
   one entry and its tip is an ancestor of the target. A recorded tip counts only if `moved` was set.
@@ -262,21 +262,21 @@ What changed from the 2026-12-06 plan is listed in "Changes in this refresh" at 
 - **Refresh throttle:** a `gh` refresh is started at most once per 60 s, whether or not the last one worked.
 - **The panel's queue read rides the Rex refresh** (Task 14): asked only for a controller's main checkout,
   run at most every 10 s with its own 5 s bound, after the refresh has stored the Rex, beat and todo
-  results. A slow call can still delay the next Rex refresh by up to 5 s. See OPEN QUESTION 7.
+  results. A slow call can still delay the next Rex refresh by up to 5 s. Decided by Nate, 2026-12-07 (decision 7).
 - **Off-list** is computed in the panel from its own roots: a root that passes seam 5's structural filters
   and whose worktree is no item's `agent` and in no item's `matches` (finished and hidden items included).
 - **Stale** is `tree.idle_for(a, now) > 5 * 86400` (provisional). A ship with no activity time is never stale.
 - **A stale Your turn item** reads `▸ review & delete: deps-gems (idle 6d)` with no age column, so it sorts
-  after the dated items (Task 17). See OPEN QUESTION 8.
-- **The header's shrinking, beyond the design's drop order** (Task 16): the repo name is cut with `…` before it
+  after the dated items (Task 17). Decided by Nate, 2026-12-07 (decision 8).
+- **The header's shrinking, beyond the design's drop order** (Task 16; Nate's decision 10): the repo name is cut with `…` before it
   goes; once the left parts are gone, the healthy inbox mark becomes the dot alone; and when the warnings alone
   don't fit, `inbox ○ not watching` shortens to `inbox ○`, then `○` (as master's does today, `app.py:66-79`)
   before the rest is cut at the right. The design says only that warnings never drop and the line is cut at
   the right.
-- **A header with no marks** narrows the same way (an agent's panel too); today it is never narrowed.
+- **A header with no marks** (Nate's decision 10) narrows the same way (an agent's panel too); today it is never narrowed.
 - **The plain list's notes** (`feat-23 merged; mark it done in ROADMAP.md`, `feat-9 matches 2 agents; queue
   link one`) are their own lines after the rows, worded as the design words them (Task 4, `notes`).
-- **A roadmap row that leaves the table** (deleted, or moved to the Done table) leaves the list at once. The
+- **A roadmap row that leaves the table** (Nate's decision 12; deleted, or moved to the Done table) leaves the list at once. The
   departed-card rule (revision decision 2: a merged card stays while not deployed) is `gh-project`'s only.
 - **Stale refs reminder:** printed when `.git/FETCH_HEAD` exists and is over a day old and the repo uses
   `MERGE_TARGET=origin`, `DEPLOY_REF` or `DEPLOY_TAG_PATTERN`.
@@ -284,10 +284,11 @@ What changed from the 2026-12-06 plan is listed in "Changes in this refresh" at 
   gh-project ...` with no working `gh` records the source and warns, unless local items need migrating, in
   which case it dies and changes nothing.
 
-## OPEN QUESTIONS
+## OPEN QUESTIONS (spike only) and Nate's decisions
 
-Questions 1 to 6 are answered by Tasks 1 and 2 before anything depends on them. Questions 7 to 9 are for
-Nate; each has the plan's pick, which the tasks follow unless he says otherwise.
+Questions 1 to 6 stay open: Tasks 1 and 2 answer them before anything depends on them. Decisions 7 to 13 were
+open questions in the refresh; **Nate decided all seven on 2026-12-07, each as the plan's pick.** A builder
+follows them and does not stop to ask.
 
 - **OPEN QUESTION 1 (Task 1):** Whether a child started from a `rex do` script outlives it when the script ends
   through `os.exit` (`util.lua:108`) and the caller is `run_bounded` (pipe, new session). Two candidates:
@@ -301,25 +302,35 @@ Nate; each has the plan's pick, which the tasks follow unless he says otherwise.
 - **OPEN QUESTION 5 (Task 2):** The value shapes of `gh pr list --json` fields.
 - **OPEN QUESTION 6 (Task 2):** What `gh auth status` exits with when signed out, and how a missing `project`
   scope shows.
-- **OPEN QUESTION 7 (Nate):** The brief asks for the queue read to follow the heartbeat read's rules "on the
+- **Decision 7 (decided by Nate, 2026-12-07): the queue read rides the Rex refresh.** The brief asks for the queue read to follow the heartbeat read's rules "on the
   background refresh". Riding the same refresh means a slow `queue --json` (up to 5 s) delays the next Rex
-  read, which plays the blocked sound. **Pick:** ride the refresh as asked, but run the queue call last, after
-  the Rex, beat and todo results are stored, and at most every 10 s. The alternative is a second reader with
-  its own thread (the 2026-12-06 plan's `QueueStatus`).
-- **OPEN QUESTION 8 (Nate):** The design's Your turn item is `▸ review & delete: deps-gems (idle 6d)`, and Your
-  turn rows also right-align an age. **Pick:** keep the design's text and show no age column for these rows,
+  read, which plays the blocked sound. **Decision:** ride the refresh as asked, but run the queue call last, after
+  the Rex, beat and todo results are stored, and at most every 10 s. Not a second reader with its own thread.
+- **Decision 8 (decided by Nate, 2026-12-07): the stale Your turn row.** The design's Your turn item is `▸ review & delete: deps-gems (idle 6d)`, and Your
+  turn rows also right-align an age. **Decision:** keep the design's text and show no age column for these rows,
   so "6d" isn't printed twice; they sort after the dated items.
-- **OPEN QUESTION 9 (Nate):** `agent-session todo` must list stale off-list worktrees (band design), but Lua
-  doesn't read transcripts. **Pick:** Lua takes the newest `*.jsonl` file's modification time in the
+- **Decision 9 (decided by Nate, 2026-12-07): how `todo` measures idle.** `agent-session todo` must list stale off-list worktrees (band design), but Lua
+  doesn't read transcripts. **Decision:** Lua takes the newest `*.jsonl` file's modification time in the
   worktree's transcript dir (the panel's mapping, `session.py:25`) as the transcript's last entry, and Rex's
   root record `updated_at` when its state is `idle` or `done`. The panel already relies on the same fact: "the
   file's mtime matches it to within 0.1s on real transcripts" (`session.py:222`).
-- **ASSUMPTION (checked by hand in Task 19):** the detached refresh usually starts from the panel, which runs
+- **Decision 10 (decided by Nate, 2026-12-07): the header's shrinking beyond the design's drop order**, as in
+  "Decisions this plan makes": the repo name is cut with `…` before it goes; the healthy inbox mark then becomes
+  the dot alone; when the warnings alone don't fit, `inbox ○ not watching` shortens to `inbox ○`, then `○`,
+  before the right-hand cut; a header with no marks narrows the same way (an agent's panel too).
+- **Decision 11 (decided by Nate, 2026-12-07): a failed queue read** shows `queue not read` in Up next's title
+  and every ship on the off-list line, with no nudge and no `review & delete` (Task 15, `UNREAD`).
+- **Decision 12 (decided by Nate, 2026-12-07): a roadmap row moved to the Done table** (or deleted) leaves the
+  list at once; the departed-card rule stays `gh-project`'s only (Task 10).
+- **Decision 13 (decided by Nate, 2026-12-07): shared link and label cases** in one file,
+  `tests/fixtures/ticket-tokens.txt` (Tasks 4 and 13).
+- **ASSUMPTION (checked by the controller with Nate, Task 19 step 5):** the detached refresh usually starts from the panel, which runs
   in a Rex pane with Rex's own environment (`rex-lua-notes.md:216-217`). It assumes `gh` is on that PATH and
   signed in there. If not, Up next's title shows `gh not found` and `queue sync` from a shell still works.
-- **For Nate:** Task 2 step 1 reads one of Nate's real private GitHub Projects and a PR list once, by hand,
-  read-only, to capture samples, which are scrubbed to generic titles, ids, owners and numbers before they are
-  committed. Approved by Nate 2026-12-06.
+- **Live steps (who runs them):** two steps touch real systems, and **the controller runs each with Nate,
+  never a build agent**: Task 2 step 1 (reads one of Nate's private GitHub Projects and a PR list once,
+  read-only; approved by Nate 2026-12-06) and Task 19 step 5 (the check in the real Rex app). A build agent
+  that reaches one of them stops and reports. Raw samples stay outside the repo and are never committed.
 
 ---
 
@@ -397,8 +408,10 @@ The gate for Tasks 9, 11 and 12 (the gh-project source, PR lookups and setup). T
   - `tests.fakegh.pr(number, state, head_sha, **over) -> dict`, in the shape of `pr-list.json`.
   - `GRAPHQL_QUERY` and `PR_FIELDS` as the notes record them, for Tasks 9 and 11 to copy.
 
-- [ ] **Step 1 (needs Nate's go): capture real samples by hand.** Read-only, three commands, saved raw
-  to the scratch dir:
+- [ ] **Step 1 (live: the controller runs it with Nate, never a build agent): capture real samples.** A build
+  agent skips this step, writes Steps 2 to 7 against fixtures the controller hands it, and reports. Read-only,
+  three commands. The raw output goes to a scratch directory **outside the repo** (for example
+  `$TMPDIR/fleet-queue-samples/`) and is **never committed**:
   - `gh auth status; echo "exit $?"`
   - The project query below with `-f login=<owner> -F number=<number>` (the project Nate names), first with `first:5`, then once more
     with the returned cursor.
@@ -424,9 +437,12 @@ The gate for Tasks 9, 11 and 12 (the gh-project source, PR lookups and setup). T
   If a fragment is rejected, drop it and note the field type as unsupported. Try the same body under
   `organization(login:$login)` against any org project Nate names; with none to hand, record org owners
   as unverified and have Task 9 report `user` owners only.
-- [ ] **Step 2: Write the fixtures from the samples.** Keep the structure exactly. Replace every title
-  with a made-up one (`"DEF-127 : Sample defect"`, `"FEAT-255 : Sample feature"`, one with no
-  key, two with the same title, one archived, one with List=Backlog) and every id with `PVTI_test_<n>`.
+- [ ] **Step 2: Write the fixtures from the samples.** The committed fixtures keep only the structure: every
+  value is made up. Titles (`"FEAT-23 : Sample feature"`, `"DEF-41 : Sample defect"`, one with no key, two with
+  the same title, one archived, one with List=Backlog), node ids (`PVTI_test_<n>`), owners and logins
+  (`acme`, `octo`), project numbers (`acme/7`), URLs (`https://github.com/acme/app/pull/23`), PR and issue
+  numbers, SHAs (`0000…`/`1111…`) and dates. Before committing, grep the fixtures for the real owner, project
+  and any real title from the samples; none may appear.
   `tests/fixtures/gh/README.md` says when and how they were captured and answers Open Questions 4 to 6.
 - [ ] **Step 3: Write the failing tests** in `tests/test_fakegh.py`:
 
@@ -1760,7 +1776,7 @@ Names matter more than numbers: if a named function moved or changed shape, stop
      (its own due time per root; a failed read waits `BACKOFF_S`).
   3. It runs last in `_refresh`, after the Rex, beat and todo results are stored under the lock, so those
      results are never held back by it. The root stays busy until it ends, so a slow call delays the next Rex
-     refresh by up to its 5 s bound (OPEN QUESTION 7).
+     refresh by up to its 5 s bound (Nate's decision 7).
   4. Any exception, a non-zero exit, a timeout, output over `QUEUE_MAX_BYTES` or a failed parse means "no
      result", and the root is freed in a `finally` whatever happens.
   5. A refresh that wasn't asked for the queue, or whose queue read failed, keeps the last good view.
@@ -1878,7 +1894,7 @@ Design: seam 2, "Naming", "Feeding Up next"; band design "The band" (row budget)
     `labels.ship_labels(agents)` for the whole snapshot, so labels match the harbor's.
   - `upnext.budget(height, tree_h, yt_want, yt_min, un_want) -> tuple[int, int]`: the band's rows and Up next's
     rows (its title row included; 0 hides it).
-  - The fallback (design decision 3): when a controller's queue read has been tried and `snap.queue` is None
+  - The fallback (design decision 3; Nate's decision 11): when a controller's queue read has been tried and `snap.queue` is None
     (no good read in 60 s), the app renders `UNREAD`: the title note is `queue not read`, there are no items
     and no nudge, and the off-list line lists every root, without `review & delete` (staleness needs to know
     which ships have a row).
@@ -2126,10 +2142,10 @@ Design: seam 2, "Stale off-list worktrees"; band design, "The Your turn widget",
     stale off-list root; `[]` when `view` is None or `UNREAD`.
   - `your_turn_items(snap, now, stale: Sequence[tuple[str, float]] = ())` (`band.py`; it never imports
     `upnext`): each entry becomes `Item(ASK_MARK, f"review & delete: {name} (idle {fmt_age(idle)})", None)`
-    (OPEN QUESTION 8). `app.py` passes `upnext.stale_off_list(snap.queue, snap.agents, now)`.
+    (Nate's decision 8). `app.py` passes `upnext.stale_off_list(snap.queue, snap.agents, now)`.
   - `queue.stale_off_list(cfg, now) -> list of { name, idle_s }`: agent worktrees that no item links or
     matches, idle for more than 5 days, from the newest `*.jsonl` mtime in the worktree's transcript dir and the
-    Rex root record's `updated_at` when its state is `idle` or `done` (OPEN QUESTION 9).
+    Rex root record's `updated_at` when its state is `idle` or `done` (Nate's decision 9).
   - `agent-session todo` prints each after the controller's asks: `▸ review & delete: deps-gems (idle 6d)`;
     `--json` gains `"stale": [{"name", "idle_s"}]` after `items`.
 
@@ -2254,7 +2270,8 @@ Design: seam 2, "Stale off-list worktrees"; band design, "The Your turn widget",
     `QUEUE_META=project:Kind pr`).
 - [ ] **Step 4: Run** `prose-preflight` on each changed doc file and fix every HARD hit. Then the whole suite:
   `.venv/bin/pytest -q`. Expected: PASS, and the tripwire in `tests/rexserver.py:160-163` silent.
-- [ ] **Step 5: Manual check, with Nate, in the real Rex app (not a test):** in a repo with a `gh-project`
+- [ ] **Step 5: Live check: the controller runs it with Nate, in the real Rex app (not a test; never a build
+  agent, which skips this step and reports):** in a repo with a `gh-project`
   source, open the controller's panel, wait two minutes, and confirm `queue-source.json`'s `fetched_at` moved
   without anyone running `queue sync`. If it did not, record in `docs/agent-panel.md` that the panel's pane needs
   `gh` on its PATH. In a repo with a `roadmap-file` source, move a row up and confirm Up next follows within
@@ -2274,7 +2291,7 @@ Design: seam 2, "Stale off-list worktrees"; band design, "The Your turn widget",
   (Task 15's `available`). Controller practice: Task 19.
 - **Not built, by the design:** other source types, other providers, any write to GitHub or to a roadmap file,
   any fetch, the ship's log, rank pennants.
-- **Unverified and labelled:** OPEN QUESTIONS 1 to 9, the GraphQL query in Task 2, the `.venv` recipe, and every
+- **Unverified and labelled:** OPEN QUESTIONS 1 to 6 (decisions 7 to 13 are Nate's), the GraphQL query in Task 2, the `.venv` recipe, and every
   Phase B cite to `dcea7e3`.
 - **Type consistency checked:** `queue --json` field names (Task 5) against Task 14's consumed list;
   `UpNextView` (Task 14) against Tasks 15 to 17; `queue_model.links`/`tickets` (Task 4) against Tasks 6, 9 and
