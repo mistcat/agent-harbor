@@ -11,7 +11,11 @@ result None, and the panel then shows exactly what the transcripts say.
 The same refresh also reads the inbox follower's heartbeat file (<inbox>.heartbeat, see bin/agent-session-inbox),
 found through the read's `inbox` key: the last good read's, so a failed `__ships` call still re-reads it. One small
 file, read only, never on the drawing thread, and only for a root whose read asks for it (a controller's main).
-The pid in it is checked with signal 0, which sends nothing."""
+The pid in it is checked with signal 0, which sends nothing.
+
+On a controller's panel the refresh also reads the controller's asks, <state>/todo.json (written only by
+`agent-session todo`), found through the read's `state` key in the same way. A missing file is an empty list; a file
+that can't be read or parsed keeps the last good list."""
 import json
 import math
 import os
@@ -50,6 +54,7 @@ BEAT_SLACK_S = 15.0
 BEAT_CAP_S = 600.0
 BEAT_FUTURE_S = 5.0
 BEAT_MAX_BYTES = 4096
+TODO_MAX_BYTES = 1 << 20  # a todo.json past this (its details are free text) is a failed read
 
 
 def heartbeat_path(inbox) -> Path | None:
@@ -77,6 +82,47 @@ def read_heartbeat(path: Path) -> dict | None:
     if not (math.isfinite(beat["at"]) and math.isfinite(beat["interval"]) and beat["interval"] > 0):
         return None
     return beat
+
+
+def todo_path(state) -> Path | None:
+    """The controller's todo store in an agent-session state directory. None unless the path is absolute."""
+    if not isinstance(state, str) or not state.startswith("/") or not state.strip("/"):
+        return None
+    return Path(state.rstrip("/")) / "todo.json"
+
+
+def read_todo(path: Path) -> tuple[dict, ...] | None:
+    """Each item's {"id", "line", "added_at"} from a todo store, in file order: () when the file is missing, None when
+    it can't be read (not a regular file, past TODO_MAX_BYTES) or isn't a store `agent-session todo` writes."""
+    try:  # non-blocking, and regular files only, as for the heartbeat
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return ()
+    except OSError:
+        return None
+    try:
+        with os.fdopen(fd, "rb") as f:
+            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                return None
+            raw = f.read(TODO_MAX_BYTES + 1)
+    except OSError:
+        return None
+    if len(raw) > TODO_MAX_BYTES:
+        return None
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return None
+    items = data.get("items") if isinstance(data, dict) else None
+    if not isinstance(items, list):
+        return None
+    out = []
+    for item in items:
+        if not isinstance(item, dict) or not isinstance(item.get("id"), str) or not isinstance(item.get("line"), str):
+            return None
+        at = item.get("added_at")
+        out.append({"id": item["id"], "line": item["line"], "added_at": at if isinstance(at, str) else None})
+    return tuple(out)
 
 
 def pid_alive(pid: int) -> bool:
@@ -190,6 +236,7 @@ class RexStatus:
         self._due: dict[Path, float] = {}
         self._busy: set[Path] = set()
         self._beats: dict[Path, dict | None] = {}  # each root's last heartbeat read (None: no usable file)
+        self._todos: dict[Path, tuple[dict, ...]] = {}  # each root's last good todo list
         self._lock = threading.Lock()
 
     def fetch(self, root: Path) -> dict | None:
@@ -218,25 +265,39 @@ class RexStatus:
         except Exception:
             return None
 
-    def _refresh(self, root: Path, every: float, heartbeat: bool = False) -> None:
-        result = beat = None
+    def _todo(self, root: Path, result: dict | None) -> tuple[dict, ...] | None:
+        """The todo list in the state directory this read names (else the last good read's); None on any error."""
+        try:
+            with self._lock:
+                last = result if result is not None else self._results.get(root)
+            path = todo_path((last or {}).get("state"))
+            return read_todo(path) if path is not None else None
+        except Exception:
+            return None
+
+    def _refresh(self, root: Path, every: float, heartbeat: bool = False, todo: bool = False) -> None:
+        result = beat = items = None
         try:
             result = self.fetch(root)
             beat = self._beat(root, result) if heartbeat else None
+            items = self._todo(root, result) if todo else None
         finally:  # whatever happened, the root is free for its next refresh
             with self._lock:
                 now = self.clock()
                 if heartbeat:  # a read that wasn't asked for the beat (an --also-repo one) keeps the stored one
                     self._beats[root] = beat
+                if items is not None:  # a read not asked for the list, or one that failed, keeps the last good one
+                    self._todos[root] = items
                 if result is not None:  # a failed read keeps the last good one
                     self._results[root], self._read_at[root] = result, now
                 self._due[root] = now + (every if result is not None else BACKOFF_S)
                 self._busy.discard(root)
                 self._tried.add(root)
 
-    def read(self, root: Path, every: float = REFRESH_S, heartbeat: bool = False) -> dict | None:
+    def read(self, root: Path, every: float = REFRESH_S, heartbeat: bool = False, todo: bool = False) -> dict | None:
         """The last good `__ships` object; a refresh starts when `every` seconds have passed since the last one.
-        With `heartbeat`, that refresh also reads the inbox follower's heartbeat (see `heartbeat`)."""
+        With `heartbeat`, that refresh also reads the inbox follower's heartbeat (see `heartbeat`); with `todo`, the
+        controller's todo list (see `todo`)."""
         if not self.exe:
             return None
         with self._lock:
@@ -245,9 +306,9 @@ class RexStatus:
                 self._busy.add(root)
         if start:
             if self.background:
-                threading.Thread(target=self._refresh, args=(root, every, heartbeat), daemon=True).start()
+                threading.Thread(target=self._refresh, args=(root, every, heartbeat, todo), daemon=True).start()
             else:
-                self._refresh(root, every, heartbeat)
+                self._refresh(root, every, heartbeat, todo)
         with self._lock:
             age = self._age(root)
             return self._results.get(root) if age is not None and age <= STALE_S else None
@@ -277,3 +338,9 @@ class RexStatus:
         or None: no usable file, or that refresh wasn't asked to read it."""
         with self._lock:
             return self._beats.get(root)
+
+    def todo(self, root: Path) -> tuple[dict, ...] | None:
+        """The controller's todo list as the last good read for `root` found it ({"id", "line", "added_at"} each), or
+        None before one has been read."""
+        with self._lock:
+            return self._todos.get(root)

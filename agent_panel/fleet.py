@@ -266,7 +266,7 @@ class Fleet:
             self._rescan()
         # Only a controller's panel needs Rex often (it plays the fleet sounds); an agent's shows flags only.
         every = REFRESH_S if self.controller else AGENT_REFRESH_S
-        read = (self.rex.read(self._main, every, heartbeat=self.controller)
+        read = (self.rex.read(self._main, every, heartbeat=self.controller, todo=self.controller)
                 if self.rex is not None and self._main is not None else None)
         # Each --also-repo is asked in its own main checkout, and its ships are matched in that read only.
         also = {m: self.rex.read(m, every) for m in self._also_mains} if self.rex is not None else {}
@@ -322,4 +322,5 @@ class Fleet:
             watching = inbox_watching(self.rex.heartbeat(self._main), now)
         return replace(snap, agents=agents, controller=self.controller, landed=landed, rex_age=age,
                        rex_expected=expected, rex_fresh_s=state_fresh_s(every) if age is not None else None,
-                       inbox_watching=watching)
+                       inbox_watching=watching,
+                       todo=self.rex.todo(self._main) if self.controller and self.rex is not None else None)
