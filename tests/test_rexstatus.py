@@ -745,3 +745,25 @@ def test_an_old_working_record_runs_a_ship_whose_turn_is_open(tmp_path):
                            transcript_entries=[tool_use("t1")])
     a = fleet.poll(now=T0 + 40 * 60).agents[0]
     assert (a.status, a.state_from) == ("running", "rex")
+
+
+def test_no_rex_mark_before_the_first_read_is_tried(tmp_path):
+    """The first paints come before the background read has finished: that isn't Rex being gone."""
+    import threading
+    root, _ = repo_with_worktrees(tmp_path)
+    cfg = tmp_path / "cfg"
+    flotilla(cfg, root, "ctrl")
+    go = threading.Event()
+
+    def slow_fail(argv, **kw):
+        go.wait(5)
+        return subprocess.CompletedProcess(argv, 1, "", None)
+
+    rex = RexStatus(runner=slow_fail, exe=EXE)
+    fleet = Fleet(root, cfg, rex=rex, in_rex=True)
+    assert fleet.poll().rex_expected is False  # the read is still under way
+    go.set()
+    deadline = time.monotonic() + 3
+    while not rex.tried(root) and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert fleet.poll().rex_expected is True  # tried and failed: now "no rex" is true

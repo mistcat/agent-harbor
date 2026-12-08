@@ -122,6 +122,7 @@ class RexStatus:
         self.clock = clock
         self._results: dict[Path, dict] = {}  # each root's last good read
         self._read_at: dict[Path, float] = {}  # and when it was made
+        self._tried: set[Path] = set()  # roots with at least one finished read, good or failed
         self._due: dict[Path, float] = {}
         self._busy: set[Path] = set()
         self._lock = threading.Lock()
@@ -146,6 +147,7 @@ class RexStatus:
                 self._results[root], self._read_at[root] = result, now
             self._due[root] = now + (every if result is not None else BACKOFF_S)
             self._busy.discard(root)
+            self._tried.add(root)
 
     def read(self, root: Path, every: float = REFRESH_S) -> dict | None:
         """The last good `__ships` object; a refresh starts when `every` seconds have passed since the last one."""
@@ -172,6 +174,11 @@ class RexStatus:
     def _age(self, root: Path) -> float | None:
         at = self._read_at.get(root)
         return None if at is None else self.clock() - at
+
+    def tried(self, root: Path) -> bool:
+        """Whether a read for `root` has finished, good or failed."""
+        with self._lock:
+            return root in self._tried
 
     def age(self, root: Path) -> float | None:
         """Seconds since the last good read for `root`, or None if there has been none."""
