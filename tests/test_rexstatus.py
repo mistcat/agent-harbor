@@ -39,6 +39,12 @@ class FakeRunner:
         return subprocess.CompletedProcess(argv, self.code, self.out, None)
 
 
+def statuses(rex, root):
+    """{ship path: root status record} from a RexStatus read, or None: what these tests compare."""
+    data = rex.read(root)
+    return None if data is None else {s["path"]: s["status"] for s in data["ships"] if isinstance(s.get("status"), dict)}
+
+
 def blocked(kind="question", msg="Which branch?", at="2026-12-03T10:00:00Z"):
     return {"state": "blocked", "kind": kind, "msg": msg, "updated_at": at}
 
@@ -48,7 +54,7 @@ def blocked(kind="question", msg="Which branch?", at="2026-12-03T10:00:00Z"):
 def test_runs_ships_json_without_autostart_bounded_and_quiet(tmp_path):
     run = FakeRunner(ships_json(tmp_path, {}, {"controller": blocked()}))
     rex = RexStatus(runner=run, exe=EXE, background=False)
-    got = rex.statuses(tmp_path)
+    got = statuses(rex, tmp_path)
     assert got == {str(tmp_path): blocked()}
     (argv, kw), = run.calls
     assert argv == [EXE, "__ships", "--json"]
@@ -63,18 +69,18 @@ def test_one_call_per_refresh_interval(tmp_path):
     clock = [100.0]
     rex = RexStatus(runner=run, exe=EXE, background=False, clock=lambda: clock[0])
     for _ in range(5):
-        rex.statuses(tmp_path)
+        statuses(rex, tmp_path)
     assert len(run.calls) == 1  # polls in between read the cached result
     clock[0] += 5
-    rex.statuses(tmp_path)
+    statuses(rex, tmp_path)
     assert len(run.calls) == 2
 
 
 def test_any_failure_is_none(tmp_path):
     for run in (FakeRunner(code=1), FakeRunner("not json"), FakeRunner('{"ships": 3}'),
                 FakeRunner(exc=subprocess.TimeoutExpired(["x"], 2)), FakeRunner(exc=OSError("gone"))):
-        assert RexStatus(runner=run, exe=EXE, background=False).statuses(tmp_path) is None
-    assert RexStatus(runner=FakeRunner(), exe=None, background=False).statuses(tmp_path) is None
+        assert RexStatus(runner=run, exe=EXE, background=False).read(tmp_path) is None
+    assert RexStatus(runner=FakeRunner(), exe=None, background=False).read(tmp_path) is None
 
 
 def test_background_refresh_never_blocks_the_caller(tmp_path):
@@ -84,12 +90,12 @@ def test_background_refresh_never_blocks_the_caller(tmp_path):
 
     rex = RexStatus(runner=slow, exe=EXE)
     t = time.monotonic()
-    assert rex.statuses(tmp_path) is None  # nothing fetched yet: transcript-only for now
+    assert rex.read(tmp_path) is None  # nothing fetched yet: transcript-only for now
     assert time.monotonic() - t < 0.1
     deadline = time.monotonic() + 3
-    while rex.statuses(tmp_path) is None and time.monotonic() < deadline:
+    while rex.read(tmp_path) is None and time.monotonic() < deadline:
         time.sleep(0.02)
-    assert rex.statuses(tmp_path) == {str(tmp_path): blocked()}
+    assert statuses(rex, tmp_path) == {str(tmp_path): blocked()}
 
 
 # ---- The fleet's statuses ----
@@ -221,18 +227,18 @@ def test_failed_read_keeps_the_last_good_result_until_stale(tmp_path):
     run = SeqRunner(good, None, subprocess.TimeoutExpired(["x"], 2), None)
     clock = [100.0]
     rex = RexStatus(runner=run, exe=EXE, background=False, clock=lambda: clock[0])
-    assert rex.statuses(tmp_path) == {str(tmp_path): blocked()}
+    assert statuses(rex, tmp_path) == {str(tmp_path): blocked()}
     clock[0] += REFRESH_S
-    assert rex.statuses(tmp_path) == {str(tmp_path): blocked()}  # failed: the last good one stands
+    assert statuses(rex, tmp_path) == {str(tmp_path): blocked()}  # failed: the last good one stands
     assert rex.age(tmp_path) == REFRESH_S
     clock[0] += BACKOFF_S - 0.1
-    rex.statuses(tmp_path)
+    statuses(rex, tmp_path)
     assert run.calls == 2  # the backoff still holds the next call off
     clock[0] += 0.1
-    assert rex.statuses(tmp_path) == {str(tmp_path): blocked()}  # timed out: still the last good one
+    assert statuses(rex, tmp_path) == {str(tmp_path): blocked()}  # timed out: still the last good one
     assert run.calls == 3
     clock[0] = 100.0 + STALE_S + 0.1
-    assert rex.statuses(tmp_path) is None  # too old to trust: transcript-only again
+    assert rex.read(tmp_path) is None  # too old to trust: transcript-only again
     assert rex.age(tmp_path) > STALE_S
 
 

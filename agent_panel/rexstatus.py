@@ -102,16 +102,11 @@ def claude_record(ship: dict) -> dict | None:
     return st if name is None or os.path.basename(str(name)) == CLAUDE_OWNER else None
 
 
-def _statuses(data: dict) -> dict[str, dict]:
-    """Each ship's path -> its root status record ({state, kind, msg, updated_at}), for ships that have one."""
-    return {str(s["path"]): s["status"] for s in data["ships"] if isinstance(s.get("status"), dict) and s.get("path")}
-
-
 class RexStatus:
     """`read(root)` -> the whole `__ships` object for the repo whose main checkout is `root`: the last good read,
-    or None before there was one or once it is older than STALE_S (`age(root)` says how old it is).
-    `statuses(root)` -> {ship path: status record}, derived from it. Both return the last result at once; a
-    refresh, when due, runs in a background thread (or inline with background=False, for tests)."""
+    or None before there was one or once it is older than STALE_S (`age(root)` says how old it is). It returns the
+    last result at once; a refresh, when due, runs in a background thread (or inline with background=False, for
+    tests). Each ship's status record is read through `claude_record`."""
 
     def __init__(self, runner: Callable[..., subprocess.CompletedProcess] = run_bounded, exe: str | None = "",
                  background: bool = True, clock: Callable[[], float] = time.monotonic, env: dict | None = None):
@@ -165,11 +160,6 @@ class RexStatus:
         with self._lock:
             age = self._age(root)
             return self._results.get(root) if age is not None and age <= STALE_S else None
-
-    def statuses(self, root: Path, every: float = REFRESH_S) -> dict[str, dict] | None:
-        """{ship path: root status record} from `read`, under the same rules."""
-        data = self.read(root, every)
-        return None if data is None else _statuses(data)
 
     def _age(self, root: Path) -> float | None:
         at = self._read_at.get(root)
