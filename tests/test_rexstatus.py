@@ -678,20 +678,21 @@ def test_an_agents_panel_keeps_rex_state_through_one_missed_refresh(tmp_path):
 
 
 
-def test_a_record_counts_only_when_claude_owns_it():
-    """The live check saw every real Claude record owned by a process named `claude`. The fakes' owner is their
-    interpreter, so this is tested on hand-made records (and end to end in tests/test_ships.py with a fake run as
-    `claude`)."""
+def test_the_app_decides_and_the_owner_is_the_fallback():
+    """effective_app (else app) decides. The owner (the foreground process when the report arrived) is only asked when
+    neither app key is there: other installs run Claude Code as `node`, or behind a LAUNCH_WRAPPER process."""
     from agent_panel.rexstatus import claude_record
-    assert claude_record({"status": claude("done", owner={"pid": 7, "name": "claude"})})
-    assert claude_record({"status": claude("done")})  # no owner: Rex left it out
-    assert claude_record({"status": claude("done", owner=None)})
-    assert claude_record({"status": claude("done", owner={"pid": 7, "name": "python3.15"})}) is None
-    assert claude_record({"status": {"state": "blocked", "owner": {"pid": 7, "name": "bash"}}}) is None
+    node = {"pid": 7, "name": "node"}
+    assert claude_record({"status": claude("done", owner=node)})  # claude-code, run by node
+    assert claude_record({"status": claude("done", effective_app="cargo", owner={"pid": 7, "name": "claude"})}) is None
+    assert claude_record({"status": {"state": "done", "app": "cargo", "owner": node}}) is None
+    assert claude_record({"status": {"state": "done", "owner": {"pid": 7, "name": "claude"}}})
+    assert claude_record({"status": {"state": "done", "owner": node}}) is None
+    assert claude_record({"status": {"state": "done"}})  # neither app keys nor owner: a server that sends none
 
 
 def test_a_record_another_program_left_doesnt_drive_the_ship(tmp_path):
-    fleet, _, _ = fleet_with(tmp_path, {"alpha": claude("done", owner={"pid": 9, "name": "cargo"})})
+    fleet, _, _ = fleet_with(tmp_path, {"alpha": {"state": "done", "owner": {"pid": 9, "name": "cargo"}}})
     a = roots(fleet.poll())["alpha"]
     assert (a.status, a.state_from, a.rex_state) == ("running", "transcript", None)
 
