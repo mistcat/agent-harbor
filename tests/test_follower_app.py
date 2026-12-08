@@ -1,0 +1,119 @@
+"""The inbox follower's unfurl logic on its own: a copy of bin/agent-session-inbox beside a fake `agent-session`.
+
+The fake answers `__ships --json` with whatever ships.json holds (the test rewrites it between polls) and
+logs each `__app <action> <session id>` call as a `start` and an `end` line, after an optional delay
+(`delay`, seconds) and with exit codes taken one per call from `rc-<action>` (0 once that is used up).
+No Rex server is involved.
+"""
+import json
+import os
+import queue
+import shutil
+import signal
+import subprocess
+import threading
+import time
+from pathlib import Path
+
+import pytest
+
+INBOX_SCRIPT = Path(__file__).resolve().parent.parent / "bin" / "agent-session-inbox"
+
+FAKE_LAUNCHER = r"""#!/bin/sh
+d="$(cd "$(dirname "$0")" && pwd)"
+case "$1" in
+  __ships) cat "$d/ships.json" ;;
+  __app)
+    echo "start $2 $3" >>"$d/app.log"
+    [ -s "$d/delay" ] && sleep "$(cat "$d/delay")"
+    rc=0
+    f="$d/rc-$2"
+    if [ -s "$f" ]; then rc="$(head -n 1 "$f")"; tail -n +2 "$f" >"$f.t"; mv "$f.t" "$f"; fi
+    echo "end $2 $3" >>"$d/app.log"
+    exit "$rc" ;;
+  *) exit 2 ;;
+esac
+"""
+
+
+class Rig:
+    def __init__(self, tmp):
+        self.dir = tmp / "bin"
+        self.dir.mkdir()
+        shutil.copy(INBOX_SCRIPT, self.dir / "agent-session-inbox")
+        (self.dir / "agent-session").write_text(FAKE_LAUNCHER)
+        (self.dir / "agent-session").chmod(0o755)
+        self.state = tmp / "state"
+        self.state.mkdir()
+        self.inbox = tmp / "inbox"
+        self.inbox.mkdir()
+        self.set_ships([])
+        self.proc = None
+        self.lines = queue.Queue()
+
+    def set_ships(self, ships):
+        tmp = self.dir / "ships.json.tmp"
+        tmp.write_text(json.dumps({"state": str(self.state), "ships": ships}))
+        tmp.rename(self.dir / "ships.json")
+
+    def log(self):
+        p = self.dir / "app.log"
+        return p.read_text().splitlines() if p.exists() else []
+
+    def wait_log(self, check, timeout=10):
+        end = time.monotonic() + timeout
+        while not check(self.log()):
+            assert time.monotonic() < end, self.log()
+            time.sleep(0.05)
+        return self.log()
+
+    def start(self, collapse="unset"):
+        env = {k: v for k, v in os.environ.items() if not k.startswith("AGENT_SESSION_")}
+        if collapse != "unset":
+            env["AGENT_SESSION_COLLAPSE_AGENTS"] = collapse
+        self.proc = subprocess.Popen([str(self.dir / "agent-session-inbox"), str(self.inbox), "--follow",
+                                      "--interval", "0.2"], env=env, stdout=subprocess.PIPE,
+                                     stderr=subprocess.PIPE, text=True)
+        threading.Thread(target=lambda: [self.lines.put(l) for l in self.proc.stdout], daemon=True).start()
+
+    def output(self):
+        out = []
+        while not self.lines.empty():
+            out.append(self.lines.get())
+        return "".join(out)
+
+    def stop(self):
+        self.proc.send_signal(signal.SIGTERM)
+        return self.proc.wait(timeout=5)
+
+
+@pytest.fixture
+def rig(tmp_path):
+    r = Rig(tmp_path)
+    yield r
+    if r.proc and r.proc.poll() is None:
+        r.proc.kill()
+        r.proc.wait()
+
+
+def ship(name, sid, state="blocked", updated="2026-12-07T10:00:00Z"):
+    status = {"state": state, "kind": "question", "msg": "Go?"}
+    if updated is not None:
+        status["updated_at"] = updated
+    return {"name": name, "role": "agent", "open": True, "session_id": sid, "status": status}
+
+
+def reports(rig):
+    return sorted(p.name for p in [*rig.inbox.glob("a*"), *(rig.inbox / "read").glob("a*")])
+
+
+# ---- 1: a blocked agent with no updated_at is handled as before the unfurl work -----------------------
+
+def test_blocked_agent_without_updated_at_gets_no_report_and_no_expand(rig):
+    rig.set_ships([ship("a1", "session:s1", updated=None)])
+    rig.start()
+    time.sleep(1.5)
+    assert reports(rig) == []
+    assert not (rig.state / "blocked" / "a1").exists()
+    assert rig.log() == []
+    assert rig.stop() == 0

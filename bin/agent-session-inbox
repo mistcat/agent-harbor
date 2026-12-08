@@ -194,11 +194,13 @@ report_blocked() { # one pass: an inbox report for each agent newly blocked in R
   ships="$REPLY"
   state="$(jq -r '.state // empty' <<<"$ships" 2>/dev/null)" || return 0
   [[ "$state" == /* ]] || return 0
-  # One line per blocked agent: name, updated_at (the episode's identity) and session ID.
+  # One line per blocked agent: name, updated_at (the episode's identity) and session ID, split by
+  # the unit separator (\x1f): not whitespace to `read`, so an empty field stays empty in its place.
   # A parse failure skips the pass, so it never reads as "nobody blocked" and clears the markers.
   listing="$(jq -r '.ships[] | select(.role == "agent" and .open == true and .status.state? == "blocked")
-                    | [.name, (.status.updated_at // "" | tostring), (.session_id // "")] | @tsv' <<<"$ships" 2>/dev/null)" || return 0
-  while IFS=$'\t' read -r name updated sid; do
+                    | [.name, .status.updated_at, .session_id]
+                    | map(. // "" | tostring | gsub("[\u001f\n\r]"; " ")) | join("\u001f")' <<<"$ships" 2>/dev/null)" || return 0
+  while IFS=$'\x1f' read -r name updated sid; do
     [[ -n "$name" ]] || continue
     blocked_now+="$name"$'\n'
     # new's names only (as the Stop hook checks), and only records Rex dated (it always does).
