@@ -24,7 +24,7 @@ pile; the tool tells you when to throw more on, and teaches the habit of loading
 3. With no queue loaded, the panel still shows useful order from git alone (agent branches, what stacks on
    what, merged/deployed marks).
 4. The panel nudges: it says when Up next is empty or running low while agents are idle ("Up next is empty
-   while 2 agents are idle"), then how to feed it.
+   while 2 agents are idle"), then how to feed it, with one line on why that helps.
 5. The controller may only suggest changes; suggestions are visible but have no effect until the user applies
    them.
 6. A first-time setup asks the user how they deploy and where their order lives, explains the options, then
@@ -62,7 +62,8 @@ pile; the tool tells you when to throw more on, and teaches the habit of loading
   the tool explains the deploy options (branch, tag, or manual/none) and records the user's choice in
   `.agent-session/config`.
 - **Nudges teach the habit:** an empty or low queue while agents are idle produces a short panel message with
-  the exact next step for this repo's source (wording in "Revision 2026-12-07").
+  the exact next step for this repo's source and one line on why (idle agents always know what's next; merge
+  order stays visible). Wording in "Revision 2026-12-07".
 
 ## Design
 
@@ -261,8 +262,8 @@ All are off by default, read-only, and best effort: a provider that isn't config
 reachable simply adds nothing.
 
 - **Config:** `QUEUE_META=<provider> [<provider> ...]`, one word per provider, each with optional settings after
-  a colon. An unknown provider is an invalid value, so config loading dies (unknown *keys* only warn;
-  invalid values die, as `config.lua:88-90` does for `MERGE_TARGET`). A provider that fails at runtime is no
+  a colon. An unknown provider is an invalid value, so config loading dies (unknown *keys* only warn,
+  `config.lua:115`; invalid values die, as `config.lua:88-90` does for `MERGE_TARGET`). A provider that fails at runtime is no
   error.
 - **Providers built now (both GitHub, through `gh`):**
   - `project:<Field>,<Field>...`: the named fields of each item's GitHub Project card (single-select, text,
@@ -310,7 +311,8 @@ verified.
 - **My calls:** the low form reads "Up next has 1 item left while 2 agents are idle". The "how to feed it"
   half, per source: `agent-session queue add "<title>"` (local); "move a card into List=Focus in acme/7"
   (gh-project); "add a row under ## Up next in ROADMAP.md" (roadmap-file); `agent-session queue setup` (nothing
-  set up yet). The header's low-fuel cue keeps the word `coal` (`coal: low`, `coal: empty`), because it is
+  set up yet). The "why" line (Decisions, "Nudges teach the habit") shows in the plain `queue` list and in the
+  first-run explanation, and in the band only when it has a spare row. The header's low-fuel cue keeps the word `coal` (`coal: low`, `coal: empty`), because it is
   short and is the boiler image; it shows only when the band is hidden (seam 3).
 
 ### Feeding Up next
@@ -322,7 +324,7 @@ verified.
   - **Neither:** the local queue, kept by `agent-session queue add`.
   An empty Up next says which of these to set up, instead of showing nothing. A starter file lives in
   `examples/`.
-- **My calls:** setup asks "Where does this repo's order live?" with those three answers, and offers
+- **My calls:** setup asks where the repo's order lives, with those three answers, and offers
   roadmap-file first when the repo has no GitHub remote or `gh` doesn't work. Non-interactive:
   `--source "gh-project acme/7 List=Focus"`, `--source "roadmap-file ROADMAP.md"`, or `--source local`.
   An empty Up next with nothing set up shows one line, "Feed Up next: a GitHub Project, ROADMAP.md, or queue
@@ -341,6 +343,10 @@ and dashes (`worktree.lua:13-15`). Item ids are compared lowercased.
 - An id `#<number>` matches when the name has some token of letters immediately followed by the token
   `<number>`. So `#23` matches `feat-23-csv-export`.
 - Any other id (a slug from a title) matches only a name equal to it.
+- **Issue cards get `#<number>` ids.** With `gh-project`, an id is derived from the card title ("Revision
+  2026-12-06"). An issue card titled "CSV export" would get the slug `csv-export`, which never links to the
+  README's `feat-23-csv-export`. So a card that is an issue or a pull request takes the id `#<number>`, unless
+  its title starts with a ticket key, which wins. Draft cards keep the title rule.
 - Numbers compare as written: `feat-005` and `feat-5` are different ids.
 
 | Item id   | Agent name             | Links  | Why                                   |
@@ -361,8 +367,9 @@ and dashes (`worktree.lua:13-15`). Item ids are compared lowercased.
   drives merged and stacked state. Never the controller or the main checkout. `--also-repo` worktrees never
   link (the queue is per repo).
 - **Where:** linking happens in Lua (`queue.lua`), which knows the worktrees. `queue --json` gives each item
-  its linked `agent`; the panel joins on `item.agent == a.worktree` for a non-controller ship root
-  (`fleet.py:89` sets `worktree` to the folder name; the folder is the agent name, `worktree.lua:220`).
+  its linked `agent`; the panel joins on `item.agent == a.worktree` for a ship root that passes seam 5's
+  filters (not the controller, not the flagship, not an `--also-repo` ship). `fleet.py:89` sets `worktree` to
+  the folder name; the folder is the agent name (`worktree.lua:220`).
 - **`TICKET` is generalized as part of this work.** Today `TICKET = re.compile(r"(?:def|feat)-\d+(?=-|$)",
   re.IGNORECASE)` (`harbor.py:31`) knows only `def-` and `feat-`, and `_ship_word` uses it as a prefix match
   for boat labels (`harbor.py:149-155`). It becomes any `<letters>-<digits>` followed by `-` or the end. One
@@ -373,7 +380,8 @@ and dashes (`worktree.lua:13-15`). Item ids are compared lowercased.
 Decided by:
 - **Nate:** whole-token matching (`#2` never matches `feat-23`); `TICKET` generalized to any `<word>-<number>`
   id and `#<number>` (the Up next note).
-- **My calls:** the token rule and the table above; numbers compared as written; no link when two agents
+- **My calls:** the token rule and the table above; `#<number>` ids for issue and PR cards (changes the
+  2026-12-06 id rule); numbers compared as written; no link when two agents
   match; closed sessions still link; the Python label rule and the Lua link rule share one set of test cases,
   so they can't drift.
 
@@ -404,9 +412,14 @@ updates itself, as `tree.render_tree` does for the table (`tree.py:152-190`, `ap
 2. Item rows in queue order: rank, id, title, tags, then the linked ship's short label and its state mark
    (the table's marks, `tree.py:87-96`: spinner, `⚑`, `·`, `✗`). An item with no ship says `nobody on it`,
    dim. A waiting item says `after feat-23`, dim. Merged and deployed items (24 h, builder decision 5) end in
-   `✓ merged` or `⚓ deployed`. Suggestions are dim with a `?` and their op. With an empty queue, the
-   git-fallback rows, marked inferred.
+   `✓ merged` or `⚓ deployed`. Suggestions are dim with a `?` and their op. Unlinked agent worktrees follow
+   as inferred rows (builder decision 5), and with an empty queue they are the only rows.
 3. One last line, only when there is something to say: the nudge, else `+k more`.
+
+**Sharing the item rows** (at most 6): queued items that aren't merged come first, in order. If there are
+suggestions, one row is kept for them: each suggestion gets its own row while rows last (at most 3, builder
+decision 7), else one dim line `? 2 suggestions`. Merged and deployed rows (at most 3) and then inferred rows
+take what is left. Everything that doesn't fit is counted in `+k more`.
 
 **A row's squeeze order** (first to go): the description, the metadata tags, the epic tag, then the title is
 cut with `…`. Rank, id and the ship mark always stay.
@@ -441,13 +454,14 @@ second lines, two subagents):
 | 20        | 12    | 7                  | hidden (7 rows < 8) |
 
 Decided by:
-- **Nate:** Textual widgets; a `Horizontal`; a breakpoint at about 90 columns; a titled top border only; pure
+- **Nate:** Textual widgets; a `Horizontal`; a titled top border only; pure
   render functions; Up next on the left and the ship's log on the right (sky brief, `2026-12-07-panel-sky-brief.md:25-26`,
   `:54`).
 - **Controller's calls:** the 90-column breakpoint and the squeeze order (stack when narrow, Up next on top;
   when rows are short, hide the log first and keep Up next). The sky brief records these as decided with Nate
   (`panel-sky-brief.md:55-56`); the queue brief calls them the controller's. Listed for Nate to confirm.
-- **My calls:** the three pure functions; `BAND_MIN`, `BAND_MAX` and the priority above (the band outranks the
+- **My calls:** the three pure functions; how the item rows are shared; `BAND_MIN`, `BAND_MAX` and the
+  priority above (the band outranks the
   table's second lines but never its rows, nor the harbor's minimum while the harbor can show); a row's
   squeeze order; the description on the title's line, never its own row; showing the ship's mark, not
   repeating the table's second line in Up next.
@@ -613,6 +627,12 @@ Derived state (linking); Panel (now a pointer to seam 2); Controller practice (d
 considered 2; builder decisions 1, 2, 4 and 9; "Revision 2026-12-06" (config types, auto-link, panel, the
 `rex.exec` timeout correction, `MERGE_TARGET` cites, unknown providers). The `Builder's discretion` section
 no longer leaves panel visuals open where the seams settle them.
+
+My calls in those earlier sections (to be confirmed): an item's branch is its worktree's checked-out branch, not
+always `agent/<agent>` (Data); the 2026-12-06 "Reading" bullet now defers to builder check 1 instead of
+describing an inline 4 s refresh, which the two contradicted; builder check 3 matches by id from any source,
+not only cards; `QUEUE_META=project` shares the read only with `QUEUE_SOURCE=gh-project`; `queue sync` is
+listed in Commands, where the 2026-12-06 revision had added it only in prose.
 
 ## Builder's discretion
 
