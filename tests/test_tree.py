@@ -158,8 +158,10 @@ def test_detail_lines_drop_when_narrow_or_short():
               ag("x/main", None, 0, "x", ship="x", rex_open=False)]
     assert len(tree(agents)) == 5
     assert len(tree(agents, width=39)) == 3
-    short = tree(agents, max_lines=4)
-    assert len(short) == 3 and not any("↳" in l for l in short)
+    short = tree(agents, max_lines=4)  # one detail line too many: the last one goes, the first stays
+    assert len(short) == 4 and short[1] == "   ↳ busy" and "session closed" not in "\n".join(short)
+    assert len(tree(agents, max_lines=3)) == 3 and not any("↳" in l for l in tree(agents, max_lines=3))
+    assert len(tree(agents, max_lines=2)) == 3  # the rows themselves are never dropped
     assert len(tree(agents, max_lines=5)) == 5
     assert len(render_tree(agents, 60, 0, None).plain.split("\n")) == 3  # no `now`: no detail lines
 

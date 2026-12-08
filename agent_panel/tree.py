@@ -152,7 +152,8 @@ def _advisor_line(main: Agent, advisor_model: str | None) -> Text:
 def render_tree(agents: list[Agent], width: int, frame: int, advisor_model: str | None, now: float | None = None,
                 max_lines: int | None = None) -> Text:
     """The tree. Given `now`, each ship's root with something to say gets a dim second line, unless the width is
-    under DETAIL_MIN_WIDTH or the tree with them would run past `max_lines` (then they all go, first)."""
+    under DETAIL_MIN_WIDTH. When the tree would run past `max_lines`, second lines go first, from the bottom up,
+    until it fits (the rows themselves always stay)."""
     width = max(width, 8)
     main = next((a for a in agents if a.flagship), None)
     # The advisor line closes the flagship's flotilla, before any other ship's rows.
@@ -173,8 +174,14 @@ def render_tree(agents: list[Agent], width: int, frame: int, advisor_model: str 
                 lines.append((_detail_line(parts, width), True))
         if i == after and main and main.advisor_calls:
             lines.append((_advisor_line(main, advisor_model), False))
-    if max_lines is not None and len(lines) > max_lines:
-        lines = [x for x in lines if not x[1]]
+    if max_lines is not None:
+        extra = len(lines) - max_lines
+        for i in range(len(lines) - 1, -1, -1):
+            if extra <= 0:
+                break
+            if lines[i][1]:
+                del lines[i]
+                extra -= 1
     out = Text(no_wrap=True)
     for line, _ in lines:
         out.append_text(line)

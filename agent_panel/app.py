@@ -24,6 +24,11 @@ def fps_for(agents: list[Agent]) -> float:
 
 
 
+def tree_max_lines(height: int) -> int | None:
+    """The tree's share of a pane `height` rows tall; None (no limit) before layout, while the size is still 0."""
+    return int(height * TREE_MAX_FRAC) if height > 0 else None
+
+
 def rex_mark(snap: Snapshot) -> str:
     """The header's Rex health: stale once the last good read no longer decides state (Snapshot.rex_fresh_s, else
     REX_LATE_S), "no rex" when one is expected and missing."""
@@ -148,7 +153,7 @@ class AgentPanelApp(App):
         self._show(header, Text(f"agent-panel{sid} · {self.waiting_dir.name}{fleet}{done}{rex_mark(snap)}"))
         width = tree.size.width or self.size.width
         rendered = render_tree(agents, width, self.frame, snap.advisor_model, now=time.time(),
-                               max_lines=int(self.size.height * TREE_MAX_FRAC))
+                               max_lines=tree_max_lines(self.size.height))
         self._show(tree, rendered)
         self.paint_harbor(agents, rendered.plain.count("\n") + 1)
 

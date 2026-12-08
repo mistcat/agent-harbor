@@ -171,3 +171,10 @@ def test_header_marks_stale_and_missing_rex():
     from agent_panel.session import Snapshot as S
     assert rex_mark(S("x", [], 0, None, rex_age=20.0, rex_expected=True, rex_fresh_s=24.0)) == ""
     assert rex_mark(S("x", [], 0, None, rex_age=25.0, rex_expected=True, rex_fresh_s=24.0)) == " · rex stale 25s"
+
+
+def test_tree_line_budget_is_unlimited_before_layout():
+    """Before layout the app's size is 0: that is "unknown", not "no room" (second lines would all be dropped)."""
+    from agent_panel.app import TREE_MAX_FRAC, tree_max_lines
+    assert tree_max_lines(0) is None
+    assert tree_max_lines(30) == int(30 * TREE_MAX_FRAC)
