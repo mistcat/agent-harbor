@@ -93,6 +93,22 @@ end
 -- record and the last refresh record (gh-project).
 function M.source_cards(cfg, now)
   local src = cfg.queue_source
+  if src.type == "roadmap-file" then
+    -- Read fresh on every call, in the main checkout. A file with an error gives no cards (never an empty list,
+    -- which would read as every row leaving). An After id that isn't a row is dropped.
+    local r = require("agent_session.roadmap").read(cfg, src)
+    if r.error then return nil, r.error, nil, nil, r end
+    local rows = {}
+    for _, c in ipairs(r.cards) do rows[c.id] = true end
+    for _, c in ipairs(r.cards) do
+      local after = {}
+      for _, a in ipairs(c.after or {}) do
+        if rows[a] then after[#after + 1] = a end
+      end
+      c.after = after
+    end
+    return r.cards, nil, nil, nil, r
+  end
   local qs = require("agent_session.queue_source")
   local cache, err, rec = qs.cache(cfg, now)
   if not cache then return nil, err, nil, rec end
@@ -256,6 +272,7 @@ end
 
 function WRITES.after(cfg, argv)
   local f = M.parse_op("after", argv, 3)
+  if cfg.queue_source and cfg.queue_source.type == "roadmap-file" then util.die(model.refusal(cfg.queue_source)) end
   return change(cfg, function(q)
     model.after(q, f.id, f.other)
     return f.id .. " now waits for " .. f.other .. "."
@@ -264,6 +281,9 @@ end
 
 function WRITES.done(cfg, argv)
   local f = M.parse_op("done", argv, 3)
+  if cfg.queue_source and cfg.queue_source.type == "roadmap-file" then
+    util.die("mark it done in " .. cfg.queue_source.name)
+  end
   return change(cfg, function(q)
     model.done(q, f.id, f.deployed, os.time())
     return "Marked " .. f.id .. " done" .. (f.deployed and " and deployed" or "") .. "."
@@ -357,7 +377,9 @@ end
 -- Prints nothing; `done` calls it in a pcall, so a broken queue file never changes what `done` does.
 function M.mark_merged(cfg, agent, sha)
   if cfg.queue_source then
-    if util.read(M.path(cfg, "queue-source.json")) == nil then return end
+    local cache = cfg.queue_source.type == "gh-project" and M.path(cfg, "queue-source.json")
+                  or (cfg.root .. "/" .. cfg.queue_source.path)
+    if util.read(cache) == nil then return end
   elseif util.read(M.path(cfg, "queue.json")) == nil then
     return
   end
@@ -561,21 +583,28 @@ end
 -- built from its overlay entry, until derive says whether it is merged (revision decision 2).
 function M.source_items(cfg, q, seen, now)
   local src = cfg.queue_source
-  local qs = require("agent_session.queue_source")
-  local cards, err, cache, rec = M.source_cards(cfg, now)
-  local gh = qs.gh()
-  if not gh then
-    err = "gh not found"
+  local cards, err, cache, rec, file = M.source_cards(cfg, now)
+  local info
+  if src.type == "roadmap-file" then
+    local mtime = file and file.mtime
+    info = { type = src.type, spec = src.spec, name = src.path, file = src.path, heading = src.heading or "Roadmap",
+             fetched_at = mtime, age = mtime and math.max(now - mtime, 0), stale = false, error = err,
+             warnings = file and file.warnings or {}, cached = cards ~= nil }
   else
-    qs.kick(cfg, cache, rec, now)
+    local qs = require("agent_session.queue_source")
+    if not qs.gh() then
+      err = "gh not found"
+    else
+      qs.kick(cfg, cache, rec, now)
+    end
+    info = { type = src.type, spec = src.spec, name = "GitHub Project " .. src.owner .. "/" .. src.number,
+             project = src.owner .. "/" .. src.number, filter = src.field and (src.field .. "=" .. src.value),
+             fetched_at = cache and cache.fetched_at, age = cache and cache.age,
+             stale = cache and cache.stale or false, error = err, warnings = {}, cached = cache ~= nil }
   end
-  local info = { type = src.type, spec = src.spec, name = "GitHub Project " .. src.owner .. "/" .. src.number,
-                 project = src.owner .. "/" .. src.number, filter = src.field and (src.field .. "=" .. src.value),
-                 fetched_at = cache and cache.fetched_at, age = cache and cache.age,
-                 stale = cache and cache.stale or false,
-                 error = err, warnings = {}, cached = cache ~= nil }
   if not cards then return {}, info end
   local items = model.from_source(cards, q.items, seen, now)
+  if src.type ~= "gh-project" then return items, info end         -- a row that left is gone at once (decision 12)
   local present = {}
   for _, it in ipairs(items) do present[it.key] = true end
   for _, o in ipairs(q.items) do
@@ -666,6 +695,12 @@ local function epics_json(epics)
   return util.json_object(pairs_list)
 end
 
+local function warnings_json(list)
+  local out = {}
+  for i, w in ipairs(list or {}) do out[i] = util.json_object({ { "line", w.line }, { "reason", w.reason } }) end
+  return out
+end
+
 local function print_json(cfg, v)
   local items = {}
   for i, it in ipairs(v.items) do items[i] = item_json(it) end
@@ -681,7 +716,7 @@ local function print_json(cfg, v)
     local x = v.source
     source = util.json_object({ { "type", x.type }, { "spec", x.spec }, { "name", x.name }, { "project", x.project },
       { "filter", x.filter }, { "file", x.file }, { "heading", x.heading }, { "fetched_at", x.fetched_at },
-      { "age", x.age }, { "stale", bool(x.stale) }, { "error", x.error }, { "warnings", x.warnings or {} } })
+      { "age", x.age }, { "stale", bool(x.stale) }, { "error", x.error }, { "warnings", warnings_json(x.warnings) } })
   end
   io.stdout:write(util.json(util.json_object({
     { "version", 1 }, { "now", v.now }, { "exists", v.exists }, { "setup_done", cfg.deploy_mode ~= nil },
@@ -691,7 +726,6 @@ end
 
 -- The plain list's first line with a source: what it is, or that it is stale, or why there is nothing.
 local function source_line(cfg, x)
-  if not x then return nil end
   if not x.cached then
     return "source: " .. cfg.queue_source.name .. " unavailable (" .. (x.error or "not read yet") .. ")"
   end
@@ -703,17 +737,31 @@ local function source_line(cfg, x)
   return "source: " .. x.spec
 end
 
+local function source_lines(cfg, x)
+  if not x then return {} end
+  if x.type == "roadmap-file" then
+    if x.error then return { "source: " .. x.name .. ", " .. x.error .. " (agent-session queue setup)" } end
+    local out = { "source: " .. x.name .. (x.age and (", edited " .. require("agent_session.todo").fmt_age(x.age)
+                                                      .. " ago") or "") }
+    for _, w in ipairs(x.warnings or {}) do
+      out[#out + 1] = x.name .. ":" .. tostring(w.line) .. ": skipped (" .. tostring(w.reason) .. ")"
+    end
+    return out
+  end
+  return { source_line(cfg, x) }
+end
+
 local function print_list(cfg, v)
   local out = {}
-  local head = source_line(cfg, v.source)
-  if head then out[#out + 1] = head end
+  for _, line in ipairs(source_lines(cfg, v.source)) do out[#out + 1] = line end
   for _, it in ipairs(v.items) do
     if not it.hidden then out[#out + 1] = model.row(it) end
   end
   if #v.items == 0 and not v.source then
     out[#out + 1] = 'queue is empty; add work with: agent-session queue add "<title>"'
   end
-  for _, note in ipairs(model.notes(v.items)) do out[#out + 1] = note end
+  local roadmap = v.source and v.source.type == "roadmap-file" and v.source.name or nil
+  for _, note in ipairs(model.notes(v.items, roadmap)) do out[#out + 1] = note end
   for _, sug in ipairs(v.suggestions) do out[#out + 1] = "?  " .. sug.sid .. "  " .. model.suggestion_text(sug) end
   if v.stale_refs then out[#out + 1] = "refs may be stale (last fetch over a day ago); run: git fetch" end
   if #out > 0 then io.stdout:write(table.concat(out, "\n"), "\n") end
