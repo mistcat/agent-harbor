@@ -97,6 +97,29 @@ def test_merged_pr_is_final_while_its_head_is_the_tip_and_open_ones_recheck_ever
     assert (len(pr_calls(world, "agent/a1")), len(pr_calls(world, "agent/a2"))) == (1, 2)
 
 
+def test_a_merged_pr_with_another_head_is_rechecked_hourly_until_the_tip_moves(world):
+    conf(world, "MERGE_CHECK=gh\n")
+    new(world, "a1")
+    q(world, "add", "One", "--agent", "a1")
+    commit(world, "a1")
+    qjson(world)
+    refresh_settled(world)
+    (world.fakes.dir / "gh.log").unlink(missing_ok=True)
+    fakegh.install(world, prs={"agent/a1": [fakegh.pr(7, "MERGED", "9" * 40)]})
+    assert q(world, "sync").stdout == "pr: 1 branches checked\n"
+    for _ in range(3):
+        backdate_pr(world, "agent/a1", 301)
+        assert q(world, "sync").stdout == "pr: 0 branches checked\n"
+    assert len(pr_calls(world, "agent/a1")) == 1
+    backdate_pr(world, "agent/a1", 3600)                       # past the hour: checked again
+    assert q(world, "sync").stdout == "pr: 1 branches checked\n"
+    assert q(world, "sync").stdout == "pr: 0 branches checked\n"
+    commit(world, "a1")                                        # the tip moves to new work: the 300 s rule again
+    backdate_pr(world, "agent/a1", 301)
+    assert q(world, "sync").stdout == "pr: 1 branches checked\n"
+    assert len(pr_calls(world, "agent/a1")) == 3
+
+
 def test_a_reused_branch_gets_its_new_pr_looked_up(world):
     conf(world, "MERGE_TARGET=origin\nMERGE_CHECK=gh\n")
     new(world, "a1")
@@ -111,7 +134,7 @@ def test_a_reused_branch_gets_its_new_pr_looked_up(world):
     squash = squash_onto_origin(world, "a1")
     fakegh.install(world, prs={"agent/a1": [fakegh.pr(7, "MERGED", "0" * 40),
                                             fakegh.pr(8, "MERGED", tip, mergeCommit={"oid": squash})]})
-    backdate_pr(world, "agent/a1", 301)
+    backdate_pr(world, "agent/a1", 3601)   # an old merged PR, the tip unchanged: the hourly recheck
     assert q(world, "sync").stdout == "pr: 1 branches checked\n"
     item = qjson(world)["items"][0]
     assert (item["merged"], item["meta"]["pr"]["number"]) == (True, 8)   # the PR whose head is the tip wins
