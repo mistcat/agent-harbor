@@ -123,3 +123,27 @@ def test_wide_labels_take_only_the_columns_they_need():
     boats, _ = layout(ags, 100, 17, {})
     assert sum(b.lane == 1 for b in boats.values()) == 7
     no_overlap(ags, boats, 100, 17, 0)
+
+
+@pytest.mark.parametrize("a_x,b_x", [(12.0, 19.0), (20.0, 13.0), (0.0, 7.0)])
+def test_parked_boats_slide_rather_than_jump_when_a_label_widens(a_x, b_x):
+    # Two parked ships side by side in lane 2. A sibling launches, "deps" widens to "deps-gems" and no longer clears
+    # its neighbour: the boats slide along their own lane instead of either moving to lane 1, which has room.
+    from agent_panel.boats import tier
+    from agent_panel.harbor import Boat
+    from tests.test_tree import ag
+    ags = [ag("main", None, 0, "main", status="running"),
+           ag("deps-gems/main", None, 0, "deps-gems", status="idle", ship="deps-gems"),
+           ag("tools-x/main", None, 0, "tools-x", status="idle", ship="tools-x")]
+    t = tier(ags[1].burn)
+    prev = {"main": Boat("main", 0.0, 0, 1, tier(ags[0].burn), True, "Captain", True),
+            "deps-gems/main": Boat("deps-gems/main", a_x, 2, 1, t, False, "deps", True),
+            "tools-x/main": Boat("tools-x/main", b_x, 2, 1, t, False, "tools", True)}
+    boats, _ = layout(ags, 100, 30, prev)
+    assert (boats["deps-gems/main"].x, boats["tools-x/main"].x) == (a_x, b_x)  # nothing changed yet
+    joined = ags + [ag("deps-rails/main", None, 0, "deps-rails", status="running", ship="deps-rails")]
+    boats, over = layout(joined, 100, 30, boats)
+    assert boats["deps-gems/main"].label == "deps-gems" and over == 0
+    for k, x in (("deps-gems/main", a_x), ("tools-x/main", b_x)):
+        assert boats[k].lane == 2 and abs(boats[k].x - x) <= 5, {k: (b.x, b.lane) for k, b in boats.items()}
+    no_overlap(joined, boats, 100, 30, 0)

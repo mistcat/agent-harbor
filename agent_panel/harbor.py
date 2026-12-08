@@ -181,6 +181,17 @@ def _spots(lane: int, w: int, width: int, others) -> list[float]:
     return sorted(xs)
 
 
+def _slide(b: Boat, others, width: int) -> float | None:
+    """The nearest place in b's own lane, a cell at a time, left before right, where b clears `others`."""
+    w = _width(b)
+    room = lane_width(b.lane, width) - w
+    for d in range(1, max(room, 0) + 1):
+        for x in (b.x - d, b.x + d):
+            if 0 <= x <= room and _clear(x, w, b.lane, others):
+                return x
+    return None
+
+
 def layout(agents: list[Agent], width: int, height: int, prev: dict[str, Boat]) -> tuple[dict[str, Boat], int]:
     """Place one boat per sailing agent, keeping earlier positions. Finished subagents dock instead (see
     `docked`). Lane 0 is the flagship's (and the dock's) unless it is the only lane. No two boats in a lane
@@ -227,6 +238,11 @@ def layout(agents: list[Agent], width: int, height: int, prev: dict[str, Boat]) 
         later = [olds[a.id] for g in tiers[n + 1:] for a in g if a.id in olds]
         for a in group:
             if a.id in boats:
+                continue
+            old = olds.get(a.id)
+            x = _slide(old, [*boats.values(), *later], width) if old else None
+            if x is not None:  # a label that widened as ships came or went: along its own lane, not a jump
+                boats[a.id] = Boat(a.id, x, old.lane, old.direction, old.tier, old.flagship, old.label, old.labelled)
                 continue
             t = tier(a.burn)
             order = allowed(a)  # lowest lane first
