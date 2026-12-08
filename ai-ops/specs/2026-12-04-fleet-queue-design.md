@@ -1,7 +1,7 @@
 # Fleet queue: what's next, and in what order it lands
 
 Date: 2026-12-04, revised 2026-12-06 and 2026-12-07 (see "Revision 2026-12-06" and "Revision 2026-12-07").
-Status: approved 2026-12-06; the 2026-12-07 revision is written up for review. Builds on the Rex-native rewrite
+Status: approved 2026-12-06; the 2026-12-07 revision approved by Nate on 2026-12-07. Builds on the Rex-native rewrite
 (Lua subcommands under `agent_panel/lua/agent_session/`, `agent-session __ships --json`, agent-panel's tree and
 harbor) and on panel-rex Phase 1, which is merged (`ROADMAP.md:5`).
 
@@ -106,8 +106,8 @@ those in their own state files, never in `queue.json`.)
 The panel shows the queue as **Up next**: its own full-width row of Textual widgets directly above the band
 (Your turn and the ship's log, `ai-ops/specs/2026-12-07-panel-band-your-turn-design.md`), on the controller's
 panel only. Up next, its row budget and the header are specified in "Revision 2026-12-07" (seams 2 and 3), which
-replaces the hand-sized "Queue" block first designed here. Unchanged from the first design: git-fallback rows are
-marked inferred; in the harbor, a coal barge or pile whose size reflects unstarted items (builder's visual call,
+replaces the hand-sized "Queue" block first designed here. Agent worktrees linked to no item show on an
+`off-list` line (seam 2). Unchanged from the first design: in the harbor, a coal barge or pile whose size reflects unstarted items (builder's visual call,
 pirate theme, small); first run with no queue at all shows a one-time explanation with the command. The panel
 reads the queue via `agent-session queue --json` (same bounded, non-autostarting call pattern as `__ships`), never
 by reading files directly.
@@ -422,8 +422,19 @@ the band.
 - **Only open items that aren't merged show.** A finished row (seam 4) never shows. An item whose branch is
   merged leaves Up next, since it is no longer next; the ship's log already says `⚓ merged` (band design
   `:166`), and the plain `queue` list keeps the merged and deployed rows (builder decision 5).
-- **Inferred rows** (agent worktrees linked to no item) show only when the queue is empty: they are the git
-  fallback (Goal 3). With items, they appear only in the plain list, after the items (builder decision 5).
+- **Off-list ships always show**, as one compact line at the bottom of Up next: agent worktrees linked to no
+  item, each with its state mark in the same style as a linked ship's, e.g. `off-list: label-clash ◐ ·
+  follower-heartbeat ·`. With an empty queue this line is the whole git fallback (Goal 3); the ancestry order
+  and "stacks on" stay in the plain `queue` list (builder decision 5). The line is cut with `…` when it is too
+  long. It takes Up next's last line; when Up next is down to 1 line, the items keep it and the off-list line
+  goes.
+- **Stale off-list worktrees** are marked `review & delete` on that line: `off-list: deps-gems review & delete`.
+  Stale means no roadmap row (no linked item) and idle for more than **5 days**, so a weekend or a holiday
+  doesn't trip it. Idle is measured from the ship's last activity: the newer of its transcript's last entry
+  (`FileStats.last_entry_at`, `transcript.py:62`, which the panel-band build carries onto the root `Agent`,
+  `panel-band-your-turn-design.md:225-227`) and Rex's record time (`rex_since`, `model.py:34`). A ship with
+  neither is never stale. Each stale worktree is also a **Your turn** item, `▸ review & delete: deps-gems (idle
+  6d)`; the panel-band design is being amended by the controller to add that source.
 - **Tags** (the epic, the metadata tags) show after the title only when an item has a line to itself and they
   fit. The description never shows in Up next; it is for the controller (`queue --json`).
 
@@ -434,7 +445,7 @@ count (`· 2 suggestions`). So the source costs no item line. ASSUMPTION: Textua
 top-only border work on the pinned version (`pyproject.toml:6` requires `textual>=8.2.8`; not opened here). The
 band design relies on the same.
 
-**The nudge** takes Up next's last line when the condition holds: "Up next is empty while 2 agents are idle ·
+**The nudge** takes the last item line (above the off-list line) when the condition holds: "Up next is empty while 2 agents are idle ·
 add a row near the top of ROADMAP.md's table". The "why" line uses a spare line, if there is one.
 
 **The widget.** Up next is its own widget, `UpNext`, in its own module (e.g. `agent_panel/upnext.py`). All logic
@@ -465,9 +476,14 @@ Decided by:
   functions.
 - **Controller's calls** (in the band design, to confirm there): the band's 90-column breakpoint and stacking,
   and the budget's order beyond what Nate stated. This seam follows them.
-- **My calls:** the title carrying the source, its age and the suggestion count; the border row counted with the
-  first line; only open, unmerged items in Up next; inferred rows only when the queue is empty; `no ship`,
-  `after …` and `2 ships`; tags only on a line of one item; the nudge on the last line; the three pure functions.
+- **Nate's decision (2026-12-07, final answers):** the border title carries the source, its age and the
+  suggestion count; a merged item leaves Up next at once, and the plain list says "merged; mark it done in
+  ROADMAP.md"; off-list agent worktrees always show, on one compact line at the bottom, with their states;
+  off-list worktrees with no roadmap row and idle for more than 5 days are marked `review & delete` there and
+  are also Your turn items, idle measured from the newer of the transcript's last entry and Rex's record time.
+- **My calls:** the border row counted with the first line; `no ship`, `after …` and `2 ships`; tags only on a
+  line of one item; the nudge on the last item line; the off-list line yielding to items at 1 line and being cut
+  with `…`; a ship with no activity time never stale; the three pure functions.
 
 ### Seam 3: the header
 
@@ -508,7 +524,7 @@ sections are free prose and are never parsed.
 |---------|---------------------|-----------|------|---------|---------------------------|
 | feat-23 | CSV export          |           | csv  |         | Export the report as CSV. |
 | def-41  | Login redirect loop |           |      |         | See docs/def-41.md.       |
-| feat-19 | Bulk import         | developed | csv  |         | Waiting on review.        |
+| feat-19 | Bulk import         | done      | csv  |         | Waiting on the release.   |
 | feat-27 | Dark mode           |           | ui   | feat-23 | Needs the new tokens.     |
 
 ## Done
@@ -523,10 +539,11 @@ Here Up next reads feat-23, def-41, feat-27. feat-19 is finished, and the Done t
 - **`ID`:** `feat-23`, `def-41` or `#23`, never reused. It links to agents by seam 1.
 - **`Title`:** the item's title.
 - **`Status`:** optional. A person or the controller writes it, never the panel or the queue. It records the
-  item's lifecycle, such as `done` or `developed`. It is not the fleet's live state (running, blocked, idle),
-  which still comes from the fleet. **A row is finished**, so not open, when the cell's first word is one of
-  `done`, `developed`, `merged`, `shipped`, `deployed`, `released` or `closed`, compared ignoring case and
-  trailing punctuation (`Done.` and `done 2026-12-07` count). Anything else, or an empty cell, is open.
+  item's lifecycle, such as `in review` or `done`. It is not the fleet's live state (running, blocked, idle),
+  which still comes from the fleet. **A row is finished**, so not open, only when the cell's first word is
+  `done`, compared ignoring case and trailing punctuation (`Done.` and `done 2026-12-07` count). Anything else,
+  or an empty cell, is open. Other finished words could become a setting later, if a project needs them; not
+  now.
   Finished rows never show in Up next; the plain `queue` list shows them as finished.
 - **A finished row may instead move to a separate Done section or table.** The source reads only the first table
   under its heading, so a later table is ignored. Both ways work.
@@ -595,11 +612,10 @@ Decided by:
   commit) on finished rows, filled by the controller and carried by `queue --json`; the numbered-list fallback
   stays; `After` stays, as "waits
   for"; setup prints the table instead of writing it. This replaces "no Status column" and "a finished row is
-  deleted".
+  deleted". Final answers: only `done` (first word, ignoring case) marks a row finished; "epic done" is worked
+  out from finished rows; a merged open row leaves Up next with the "mark it done" hint.
 - **Controller's calls:** none left; the earlier ones were replaced or confirmed by Nate.
-- **My calls:** the default heading `Roadmap` at any level, with an optional heading word; the finished set
-  beyond Nate's four (`deployed`, `released`, `closed`) and the first-word comparison; a merged open row leaving
-  Up next, with the list's "mark it done" hint; `queue done` and `queue after` refusing; reading in the main
+- **My calls:** the default heading `Roadmap` at any level, with an optional heading word; `queue done` and `queue after` refusing; reading in the main
   checkout; no cache; mtime as "edited"; the overlay keyed by id; the malformed-input rules.
 
 ### Seam 5: the Phase 1 contract, checked against the merged code
