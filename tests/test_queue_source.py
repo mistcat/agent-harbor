@@ -434,15 +434,18 @@ def test_setup_with_the_same_board_written_differently_keeps_the_overlay(world, 
 
 def test_setup_with_the_same_board_written_differently_and_gh_failing_only_warns(world):
     before = departed_done_card(world)
+    shown = [(i["id"], i["agent"]) for i in qjson(world)["items"]]
     fakegh.install(world)                                                # exits 97
     r = q(world, "setup", "--manual", "--source", "gh-project Acme/7 List=Focus")
     assert r.returncode == 0 and "dropped" not in r.stdout, r.stdout + r.stderr
     assert json.loads(state_file(world, "queue.json").read_text())["items"] == before
-    qjson(world)
+    assert [(i["id"], i["agent"]) for i in qjson(world)["items"]] == shown     # the cards still show
+    assert q(world, "link", "loose-card", "a8").returncode == 0                # a write before the next refresh
     fakegh.install(world, pages=two_pages(CARDS[1:]))
     assert q(world, "sync").returncode == 0
     qjson(world)
-    assert json.loads(state_file(world, "queue.json").read_text())["items"] == before
+    after = json.loads(state_file(world, "queue.json").read_text())["items"]
+    assert [o for o in after if o["key"] == "PVTI_test_1"] == [o for o in before if o["key"] == "PVTI_test_1"]
 
 
 def test_setup_with_the_same_roadmap_and_its_default_heading_written_out_keeps_the_overlay(world):

@@ -171,7 +171,8 @@ end
 local REVIEWS = { APPROVED = "approved", CHANGES_REQUESTED = "changes requested" }
 
 -- One branch's PR, as the queue keeps it: of several, the one whose head is the branch's tip wins, then an open
--- one, then a merged one, then the newest (an old merged PR on a reused branch never stands in for the open one). A branch with none gives { fetched_at } alone. nil and why when gh fails.
+-- one, then a merged one, then the newest (an old merged PR on a reused branch never stands in for the open
+-- one). A branch with none gives { fetched_at } alone. nil and why when gh fails.
 function M.fetch_pr(cfg, branch, tip)
   local gh = M.gh()
   if not gh then return nil, "gh not found" end
@@ -382,6 +383,16 @@ function M.refresh(cfg, wait_s)
   end)
 end
 
+-- Whether the cache's recorded spec names src, however either was written (so a re-setup that spells the same
+-- board differently keeps showing its cards until the next refresh).
+local function cached_for(spec, src)
+  if spec == src.spec then return true end
+  if type(spec) ~= "string" then return false end
+  local config = require("agent_session.config")
+  local ok, old = pcall(config.validate, "QUEUE_SOURCE", spec)
+  return ok and config.same_source(old, src)
+end
+
 -- The cache: { cards, fetched_at, age, stale, error } or nil when there is none (or it holds another source).
 -- error is the last refresh's, else nil.
 function M.cache(cfg, now)
@@ -389,7 +400,7 @@ function M.cache(cfg, now)
   local rec = read_json(path(cfg, "queue-refresh.json"))
   local err = rec and type(rec.errors) == "table" and rec.errors.source or nil
   local data = read_json(path(cfg, "queue-source.json"))
-  if not data or data.source ~= src.spec or type(data.cards) ~= "table" or type(data.fetched_at) ~= "number" then
+  if not data or not cached_for(data.source, src) or type(data.cards) ~= "table" or type(data.fetched_at) ~= "number" then
     return nil, err, rec
   end
   for _, c in ipairs(data.cards) do
