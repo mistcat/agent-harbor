@@ -79,7 +79,10 @@ local function ask_text(question, default)
   local line = io.read("*l")
   if line == nil then util.die("queue setup: no answer") end
   line = line:match("^%s*(.-)%s*$")
-  if line == "" then return default end
+  if line == "" then
+    if default == nil then util.die("queue setup: no answer to \"" .. question .. "\"; nothing was written") end
+    return default
+  end
   return line
 end
 

@@ -160,3 +160,16 @@ def test_the_starter_roadmap_parses():
     from pathlib import Path
     text = (Path(__file__).resolve().parent.parent / "examples" / "ROADMAP.md").read_text()
     assert "| ID | Title | Status | Done in | Epic | After | Description |" in text and "## Done" in text
+
+
+def test_an_empty_answer_is_one_line_and_writes_nothing(world):
+    master, slave = pty.openpty()
+    try:
+        os.write(master, b"3\n1\n2\n\n")                  # manual, git, a GitHub Project, then no owner
+        r = subprocess.run([str(SESSION), "queue", "setup"], cwd=world.repo, env=world.env, stdin=slave,
+                           capture_output=True, text=True, timeout=30)
+    finally:
+        os.close(slave)
+        os.close(master)
+    assert r.returncode == 1 and r.stderr.count("\n") == 1 and r.stderr.startswith("agent-session: queue setup: ")
+    assert config_text(world) == ""
