@@ -184,6 +184,15 @@ function TestShips:test_child_records_are_passed_through()
     .. '"owner":null}]')
 end
 
+function TestShips:test_the_root_records_empty_id_is_null()
+  -- Rex gives the root record id "" (the live check): records print it as null, as the notes document.
+  local out = self:run_ships({ attach_all = "ok", records = { ["sid-a1"] = {
+    { id = "", state = "done", updated_at = "t" }, { id = "m1", state = "working", updated_at = "u" } } } })
+  lu.assertStrContains(out, '"records":[{"id":null,"state":"done"')
+  lu.assertStrContains(out, '{"id":"m1","state":"working"')
+  lu.assertStrContains(out, '"status":{"state":"done"')
+end
+
 function TestShips:test_a_child_record_alone_leaves_status_null()
   local out = self:run_ships({ attach_all = "ok", records = { ["sid-a1"] = {
     { id = "sub/x", state = "working", updated_at = "u" } } } })

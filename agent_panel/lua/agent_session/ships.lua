@@ -31,7 +31,11 @@ end
 -- One record as JSON fields, in STATUS_KEYS order (with its id first when with_id).
 local function record_object(rec, with_id)
   local fields = {}
-  if with_id then fields[1] = { "id", rec.id } end
+  if with_id then
+    local id = rec.id
+    if id == "" then id = nil end  -- Rex gives the root record id ""; it prints as null
+    fields[1] = { "id", id }
+  end
   for _, k in ipairs(STATUS_KEYS) do
     local v = rec[k]
     if k == "owner" then v = owner_of(v) end
