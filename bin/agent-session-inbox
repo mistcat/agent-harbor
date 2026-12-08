@@ -179,7 +179,8 @@ job_for() { # job_for <session id>: whether a call for it is in flight
   [[ "$jobs" == *$'\n'"$1"$'\t'* ]]
 }
 
-unfurl() { # unfurl <blocked session IDs, one per line>: expand the newly blocked, collapse the owned that aren't
+unfurl() { # unfurl <sessions to unfurl> <every blocked session> (IDs, one per line): expand the newly
+           # blocked, collapse the owned that aren't blocked any more
   local sid rest=$'\n' keep=$'\n' line
   reap_jobs
   while IFS= read -r sid; do
@@ -191,12 +192,12 @@ unfurl() { # unfurl <blocked session IDs, one per line>: expand the newly blocke
   done <<<"$1"
   while IFS= read -r sid; do
     [[ -n "$sid" ]] || continue
-    if [[ "$1" == *$'\n'"$sid"$'\n'* ]] || job_for "$sid"; then rest+="$sid"$'\n'; else app_action collapse "$sid"; fi
+    if [[ "$2" == *$'\n'"$sid"$'\n'* ]] || job_for "$sid"; then rest+="$sid"$'\n'; else app_action collapse "$sid"; fi
   done <<<"$owned"
   owned="$rest"
   # A session not blocked any more starts its next episode with no failed tries.
   while IFS= read -r line; do
-    if [[ -n "$line" && "$1" == *$'\n'"${line%%$'\t'*}"$'\n'* ]]; then keep+="$line"$'\n'; fi
+    if [[ -n "$line" && "$2" == *$'\n'"${line%%$'\t'*}"$'\n'* ]]; then keep+="$line"$'\n'; fi
   done <<<"$tries"
   tries="$keep"
 }
@@ -260,7 +261,7 @@ get_ships() { # get_ships: REPLY = `agent-session __ships --json`, or fail (erro
 }
 
 report_blocked() { # one pass: an inbox report for each agent newly blocked in Rex (see the header)
-  local ships state listing name updated sid dedupe seen f blocked_now=$'\n' blocked_sids=$'\n'
+  local ships state listing name updated sid dedupe seen f blocked_now=$'\n' blocked_sids=$'\n' all_blocked=$'\n'
   get_ships || return 0
   ships="$REPLY"
   state="$(jq -r '.state // empty' <<<"$ships" 2>/dev/null)" || return 0
@@ -272,6 +273,9 @@ report_blocked() { # one pass: an inbox report for each agent newly blocked in R
                     | [.name, .status.updated_at, .session_id]
                     | map(. // "" | tostring | gsub("[\u001f\n\r]"; " ")) | join("\u001f")' <<<"$ships" 2>/dev/null)" || return 0
   while IFS=$'\x1f' read -r name updated sid; do
+    # Every blocked ship's session counts as still blocked (never folded away while it waits); the
+    # filters below only decide the report, and which sessions get unfurled.
+    [[ -z "$sid" ]] || all_blocked+="$sid"$'\n'
     [[ -n "$name" ]] || continue
     blocked_now+="$name"$'\n'
     # new's names only (as the Stop hook checks), and only records Rex dated (it always does).
@@ -287,7 +291,7 @@ report_blocked() { # one pass: an inbox report for each agent newly blocked in R
   done <<<"$listing"
   # Unfurl each newly blocked agent's session, and fold away the ones this follower unfurled that
   # aren't blocked any more (by session ID).
-  [[ "$COLLAPSE" != 1 ]] || unfurl "$blocked_sids"
+  [[ "$COLLAPSE" != 1 ]] || unfurl "$blocked_sids" "$all_blocked"
   # An agent not blocked this pass (working, idle, closed or gone) has ended its episode: forget it, so
   # the same question asked again is a new one.
   for f in "$state/blocked"/*; do

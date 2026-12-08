@@ -207,3 +207,20 @@ def test_expand_waits_for_a_slow_collapse_of_the_same_session(rig):
     assert log == ["start expand session:s1", "end expand session:s1", "start collapse session:s1",
                    "end collapse session:s1", "start expand session:s1", "end expand session:s1"]
     assert rig.stop() == 0
+
+
+# ---- still blocked means not collapsed, whatever the report filters say ---------------------------
+
+@pytest.mark.parametrize("still", [ship("a1", "session:s1", updated=None), ship("Not_A_Name", "session:s1")],
+                         ids=["no-updated_at", "bad-name"])
+def test_an_owned_session_still_blocked_is_not_collapsed(rig, still):
+    rig.set_ships([ship("a1", "session:s1")])
+    rig.start("1")
+    rig.wait_log(lambda log: "end expand session:s1" in log)
+    rig.set_ships([still])
+    time.sleep(1.5)
+    assert rig.log() == ["start expand session:s1", "end expand session:s1"]
+    rig.set_ships([ship("a1", "session:s1", state="working")])
+    rig.wait_log(lambda log: "end collapse session:s1" in log)  # it does fold once it is really unblocked
+    assert rig.stop() == 0
+
