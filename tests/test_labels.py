@@ -112,3 +112,14 @@ def test_wide_labels_never_overlap_even_when_a_sibling_joins(width):
         boats, _ = layout(left, width, height, boats)
         step(boats, left, 0.1, width)
         no_overlap(left, boats, width, height, frame)
+
+
+def test_wide_labels_take_only_the_columns_they_need():
+    # Eleven-wide labels in a 100-wide lane: each boat needs 11 columns and a gap of 2, so 7 fit, not 5 slots of 20.
+    from tests.test_tree import ag
+    names = [f"deps-{c}bcdefghij" for c in "abcdefghijkl"]
+    ags = [ag("main", None, 0, "main", status="running")] + [ag(f"{n}/main", None, 0, n, ship=n) for n in names]
+    assert {len(v) for k, v in ship_labels(ags).items() if k} == {CLASH_LABEL_MAX}
+    boats, _ = layout(ags, 100, 17, {})
+    assert sum(b.lane == 1 for b in boats.values()) == 7
+    no_overlap(ags, boats, 100, 17, 0)

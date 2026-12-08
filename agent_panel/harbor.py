@@ -1,4 +1,5 @@
 """Pure harbor layout and rendering: agents -> boats -> Rich Text."""
+import math
 from dataclasses import dataclass
 
 from rich.cells import cell_len
@@ -172,6 +173,14 @@ def _blocked(b: Boat, x: float, w: int, boats) -> bool:
                for o in boats)
 
 
+def _spots(lane: int, w: int, width: int, others) -> list[float]:
+    """Where a new boat of width w may go in a lane, left first: the slots, and the first whole cell clear of each
+    boat already there, so a wide boat takes only the columns it needs rather than two whole slots."""
+    xs = {float(s * SLOT_W) for s in range(lane_width(lane, width) // SLOT_W + 1)}
+    xs |= {float(math.floor(o.x + _width(o) + 1) + 1) for o in others if o.lane == lane}
+    return sorted(xs)
+
+
 def layout(agents: list[Agent], width: int, height: int, prev: dict[str, Boat]) -> tuple[dict[str, Boat], int]:
     """Place one boat per sailing agent, keeping earlier positions. Finished subagents dock instead (see
     `docked`). Lane 0 is the flagship's (and the dock's) unless it is the only lane. No two boats in a lane
@@ -231,8 +240,8 @@ def layout(agents: list[Agent], width: int, height: int, prev: dict[str, Boat]) 
             w = footprint(a.flagship, t, label)
             spot = None
             for others in ([*boats.values(), *later], list(boats.values())):
-                spot = next(((lane, float(s * SLOT_W)) for lane in order for s in range(lane_width(lane, width) // SLOT_W + 1)
-                             if s * SLOT_W + w <= lane_width(lane, width) and _clear(s * SLOT_W, w, lane, others)), None)
+                spot = next(((lane, x) for lane in order for x in _spots(lane, w, width, others)
+                             if x + w <= lane_width(lane, width) and _clear(x, w, lane, others)), None)
                 if spot is not None:
                     break
             if spot is not None:

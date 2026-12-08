@@ -643,11 +643,11 @@ def test_lanes_keep_a_row_of_clear_water_between_them():
 
 
 def test_a_new_running_boat_displaces_an_idle_ship_from_an_earlier_frame():
-    # One lane, 30 columns: room for the flagship and one more boat.
+    # One lane, 24 columns: room for the flagship and one more boat.
     fleet = [ag("main", None, 0, "main", "opus 5.5", status="idle"),
              ag("w0/main", None, 0, "w0", status="idle", ship="w0"), ag("run", "main", 1)]
     prev = {"main": Boat("main", 0.0, 0, 1, tier(1000), True), "w0/main": Boat("w0/main", 20.0, 0, 1, tier(1000))}
-    boats, over = layout(fleet, 30, 8, prev)
+    boats, over = layout(fleet, 24, 8, prev)
     assert set(boats) == {"main", "run"} and over == 1
 
 
