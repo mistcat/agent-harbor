@@ -33,6 +33,15 @@ Config keys. A value with no default listed behaves as if the key were absent.
 | `BRIEF_DIR` | Where a brief writes its report: a relative path in the main checkout, no `..` | `docs/briefs` |
 | `LAUNCH_WRAPPER` | Words put before every pane command (Claude, Tests, Shell, Server) and before every hook. A leading `~/` is expanded. The first word is resolved to an absolute path at launch, and `new` dies if it isn't found. Needs the opt-in. A restored agent loses the wrapper, as it loses the Claude profile | none |
 | `LS_VALUES` | Extra `ls` columns from setup's values: space-separated `label:KEY` entries, e.g. `port:AGENT_SESSION_PORT` | none |
+| `DEPLOY_MODE` | `branch`, `tag` or `manual`: how the queue tells a merged item is deployed. `queue setup` records it, so setup isn't asked again | none (the first `queue` use prints a notice) |
+| `DEPLOY_REF` | A local ref (e.g. `production`): a merged item whose landed commit is an ancestor of it is deployed. Letters, digits, `.`, `_`, `/`, `-`, not starting with `-` | none |
+| `DEPLOY_TAG_PATTERN` | A tag glob without spaces (e.g. `v*`): a merged item is deployed once a matching tag contains it. With `DEPLOY_REF` too, either one counts | none |
+| `MERGE_CHECK` | `git`, `gh` or `manual`: how the queue tells an item is merged. `git` reads ancestry; `gh` also asks GitHub for a merged PR (for squash merges); `manual` trusts only `done` and `queue done` | `git` |
+| `QUEUE_NUDGE` | `0` or `1`: the panel's nudge when the queue runs low | `1` |
+| `QUEUE_LOW` | A whole number: nudge when this many or fewer unstarted items are left while an agent is idle | `1` |
+| `QUEUE_SOURCE` | Where the queue's order comes from: `gh-project <owner>/<number> [<field>=<value>]` (a GitHub Project, optionally only the cards whose field has that value) or `roadmap-file <path> ["<heading>"]` (a table under that heading in a Markdown file; relative path, no `..`). Without it, the order is the one `agent-session queue` keeps | none (local) |
+| `QUEUE_META` | Extra item details from GitHub, one word per provider: `project:<Field>,<Field>` (fields of the item's Project card) and `pr` (the branch's PR, its review and checks). An unknown provider is an error | none |
+| `QUEUE_META_PROJECT` | `<owner>/<number>`: the Project `QUEUE_META=project` reads when `QUEUE_SOURCE` isn't a `gh-project` | none |
 
 `MERGE_TARGET=origin` is for repos whose branches merge through GitHub, where local trunk lags. `done` first runs
 `git fetch origin <base>` (even with `--force`; if it fails it says it is using the last-known `origin/<base>`).
