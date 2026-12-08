@@ -44,7 +44,8 @@ local function record_object(rec, with_id)
   return util.json_object(fields)
 end
 
--- Block's program status: the root record (the one with no id) or nil, and every record. With
+-- Block's program status: the root record (the one with no id) or nil, every record, and the root record as Rex
+-- gave it (or nil). With
 -- attached (session.attach_all ran), a refused read attaches to the session and reads once more.
 local function program_status(sid, block, attached)
   local params = { session_id = sid, block_id = block }
@@ -52,12 +53,12 @@ local function program_status(sid, block, attached)
   if not r and attached and rexids.attach(sid) then
     r = rex.block.call("com.superlogical.terminal", "program_status", params)
   end
-  local root, records = nil, {}
+  local root, records, raw = nil, {}, nil
   for _, rec in ipairs(r and r.records or {}) do
-    if root == nil and (rec.id == nil or rec.id == "") then root = record_object(rec, false) end
+    if root == nil and (rec.id == nil or rec.id == "") then root, raw = record_object(rec, false), rec end
     records[#records + 1] = record_object(rec, true)
   end
-  return root, records
+  return root, records, raw
 end
 
 local function ship(name, role, path, sid, attached)
@@ -70,6 +71,39 @@ local function ship(name, role, path, sid, attached)
     { "name", name }, { "role", role }, { "path", path }, { "session_id", sid }, { "open", sid ~= nil },
     { "claude_block", block }, { "status", status }, { "records", records },
   })
+end
+
+local function text(v)
+  if type(v) == "string" and v ~= "" then return v end
+  return nil
+end
+
+-- Whether a root record speaks for Claude, by agent-panel's rule (rexstatus.claude_record): an effective_app (else
+-- app) of claude-code; with neither, an owner named claude, or none.
+local function is_claude(rec)
+  local app = text(rec.effective_app) or text(rec.app)
+  if app then return app == "claude-code" end
+  local name = type(rec.owner) == "table" and text(rec.owner.name) or nil
+  return name == nil or util.basename(name) == "claude"
+end
+
+-- This repo's agents whose Claude is blocked, in `ls` order: { name, kind, msg, updated_at } each (the controller
+-- is left out: its pane is the one asking). The same reads as `ships`, so as read-only.
+function M.blocked(cfg)
+  local open = rexids.sessions()
+  local attached = rex.call("session.attach_all", { event_scope = "session" }) ~= nil
+  local out = {}
+  for _, name in ipairs(inspect.agent_names(cfg)) do
+    local sid = rexids.agent_sid(cfg, name, open)
+    local block = sid and rexids.agent_block(sid, nil, { attached = attached })
+    if block then
+      local _, _, raw = program_status(sid, block, attached)
+      if raw and raw.state == "blocked" and is_claude(raw) then
+        out[#out + 1] = { name = name, kind = text(raw.kind), msg = text(raw.msg), updated_at = text(raw.updated_at) }
+      end
+    end
+  end
+  return out
 end
 
 function M.ships(args, cfg, usage)

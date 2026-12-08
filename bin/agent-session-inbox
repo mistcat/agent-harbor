@@ -60,6 +60,7 @@ agent-session peek <name> [lines]
 agent-session inbox [--wait [--timeout <seconds>] | --follow [--interval <seconds>] | --peek | --count]
 agent-session controller [--fresh] [--model <m>] [--advisor <m>] [prompt...]
 agent-session panel [name]
+agent-session todo [--json | add "<line>" [--detail <text> | --detail-file <path>] [--where <text>] | done <id>]
 USAGE
   exit 1
 }

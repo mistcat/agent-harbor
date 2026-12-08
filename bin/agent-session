@@ -9,6 +9,8 @@
 #   agent-session inbox [--wait [--timeout <seconds>] | --follow [--interval <seconds>] | --peek | --count]
 #   agent-session controller [--fresh] [--model <m>] [--advisor <m>] [prompt...]
 #   agent-session panel [name]
+#   agent-session todo [--json | add "<line>" [--detail <text> | --detail-file <path>] [--where <text>]
+#                      | done <id>]
 #
 # Run it from any git repo. `new` creates ../<repo>-worktrees/<name> (on a new agent/<name>
 # branch off origin/<base>, or on an existing branch), copies the git-ignored files a worktree
@@ -159,7 +161,7 @@ json_str "$PWD"; json+="],\"cwd\":$REPLY"
 json_str "$HERE"; json+=",\"bin_dir\":$REPLY"
 json_str "$journal"; json+=",\"journal\":$REPLY,\"env\":{"
 sep=""
-for v in AGENT_SESSION_INBOX AGENT_SESSION_CONTROLLER_MODEL AGENT_SESSION_ADVISOR_MODEL AGENT_SESSION_PANEL \
+for v in AGENT_SESSION_NAME AGENT_SESSION_INBOX AGENT_SESSION_CONTROLLER_MODEL AGENT_SESSION_ADVISOR_MODEL AGENT_SESSION_PANEL \
          CLAUDE_CONFIG_DIR XDG_STATE_HOME HOME SHELL PATH; do
   [[ -n "${!v+set}" ]] || continue
   json_str "${!v}"; json+="$sep\"$v\":$REPLY"; sep=","

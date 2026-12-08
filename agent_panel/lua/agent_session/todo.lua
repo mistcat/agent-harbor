@@ -1,0 +1,261 @@
+-- `todo`: what waits on the user, for the controller to keep and the user to read in a shell.
+--
+--   agent-session todo [--json]
+--   agent-session todo add "<line>" [--detail <text> | --detail-file <path>] [--where <text>]
+--   agent-session todo done <id>
+--
+-- The store is <state>/todo.json, { next_id, items = [ { id, added_at, line, detail, where } ] }, written only
+-- here, through a temp file and a rename. Ids are t1, t2, ... and never reused within a store. Only the controller
+-- writes it: `add` and `done` refuse when AGENT_SESSION_NAME is set (every agent's Claude has it). The listing puts
+-- this repo's blocked agents first (from Rex, as `__ships` reads them), then the controller's asks, oldest first.
+-- A missing store is an empty list; one that can't be parsed is reported and never overwritten. agent-panel reads
+-- the same file for its Your turn box (read-only).
+local util = require("agent_session.util")
+
+local M = {}
+
+M.FILE = "todo.json"
+
+-- Seconds since 1970 for a UTC calendar date (Howard Hinnant's days_from_civil).
+local function days_from_civil(y, m, d)
+  if m <= 2 then y = y - 1 end
+  local era = math.floor(y / 400)
+  local yoe = y - era * 400
+  local mp = (m + 9) % 12
+  local doy = math.floor((153 * mp + 2) / 5) + d - 1
+  local doe = yoe * 365 + math.floor(yoe / 4) - math.floor(yoe / 100) + doy
+  return era * 146097 + doe - 719468
+end
+
+-- An ISO 8601 timestamp ("2026-12-07T18:40:00Z", fractions and a +hh:mm offset allowed) as epoch seconds, or nil.
+function M.iso_epoch(s)
+  if type(s) ~= "string" then return nil end
+  local y, mo, d, h, mi, sec, rest = s:match("^(%d%d%d%d)-(%d%d)-(%d%d)[T ](%d%d):(%d%d):(%d%d)(.*)$")
+  if not y then return nil end
+  rest = rest:gsub("^%.%d+", "")
+  local offset = 0
+  if rest ~= "Z" and rest ~= "" then
+    local sign, oh, om = rest:match("^([+-])(%d%d):?(%d%d)$")
+    if not sign then return nil end
+    offset = (tonumber(oh) * 3600 + tonumber(om) * 60) * (sign == "-" and -1 or 1)
+  end
+  local days = days_from_civil(tonumber(y), tonumber(mo), tonumber(d))
+  return days * 86400 + tonumber(h) * 3600 + tonumber(mi) * 60 + tonumber(sec) - offset
+end
+
+-- How long, floored to one unit: 45s, 3m, 2h, 4d (as the panel says it).
+function M.fmt_age(seconds)
+  local s = math.max(math.floor(seconds), 0)
+  if s < 60 then return s .. "s" end
+  if s < 3600 then return math.floor(s / 60) .. "m" end
+  if s < 86400 then return math.floor(s / 3600) .. "h" end
+  return math.floor(s / 86400) .. "d"
+end
+
+-- The panel's one line: control characters (newlines, tabs) become spaces, runs of spaces one, ends trimmed.
+function M.clean_line(s)
+  return (s:gsub("%c", " "):gsub("  +", " "):gsub("^ ", ""):gsub(" $", ""))
+end
+
+-- Whether a decoded store has the shape this file writes.
+function M.valid(data)
+  if type(data) ~= "table" or type(data.items) ~= "table" then return false end
+  for _, item in ipairs(data.items) do
+    if type(item) ~= "table" or type(item.id) ~= "string" or type(item.line) ~= "string" then return false end
+  end
+  return true
+end
+
+-- The number for the next id: past next_id and past every id the store holds, so none is reused.
+function M.next_number(data)
+  local n = tonumber(data.next_id) or 1
+  for _, item in ipairs(data.items) do
+    local k = tonumber(item.id:match("^t(%d+)$") or "")
+    if k and k >= n then n = k + 1 end
+  end
+  return math.floor(n)
+end
+
+local function str(v)
+  if type(v) == "string" then return v end
+  return nil
+end
+
+-- The store: the decoded data, or an empty list when the file is missing; nil and a message when it can't be parsed.
+local function load(path)
+  local text = util.read(path)
+  if text == nil then
+    if util.test("-e", path) then return nil, path .. " can't be read" end
+    return { next_id = 1, items = {} }
+  end
+  local ok, data = pcall(rex.json.decode, text)
+  if not ok or not M.valid(data) then return nil, path .. " can't be read as a todo list" end
+  return data
+end
+
+local function item_object(item)
+  return util.json_object({ { "id", item.id }, { "added_at", str(item.added_at) }, { "line", item.line },
+                            { "detail", str(item.detail) }, { "where", str(item.where) } })
+end
+
+local function save(path, data)
+  local items = {}
+  for i, item in ipairs(data.items) do items[i] = item_object(item) end
+  local text = util.json(util.json_object({ { "next_id", data.next_id }, { "items", items } })) .. "\n"
+  local ok, err = util.write_atomic(path, text)
+  if not ok then util.die("can't write " .. path .. ": " .. tostring(err)) end
+end
+
+local function refuse_agents()
+  local name = util.getenv("AGENT_SESSION_NAME")
+  if name then
+    util.die("agents don't write todo items (AGENT_SESSION_NAME is " .. name .. "); ask the controller")
+  end
+end
+
+-- The store for writing: dies when it can't be parsed, so it is never overwritten.
+local function load_for_write(path)
+  local data, err = load(path)
+  if not data then util.die(err .. "; refusing to overwrite it") end
+  return data
+end
+
+local function add(argv, cfg, usage, path)
+  local line, detail, detail_file, where
+  local i = 3
+  while argv[i] ~= nil do
+    local a = argv[i]
+    if a == "--detail" or a == "--detail-file" or a == "--where" then
+      local v = argv[i + 1]
+      if v == nil then usage() end
+      if a == "--detail" then detail = v elseif a == "--detail-file" then detail_file = v else where = v end
+      i = i + 2
+    elseif a:sub(1, 2) == "--" or line ~= nil then
+      usage()
+    else
+      line = a
+      i = i + 1
+    end
+  end
+  if line == nil or (detail and detail_file) then usage() end
+  line = M.clean_line(line)
+  if line == "" then util.die("todo add: the line is empty") end
+  if detail_file then
+    local p = detail_file
+    if p:sub(1, 1) ~= "/" then p = (util.args.cwd or ".") .. "/" .. p end
+    detail = util.read(p)
+    if detail == nil then util.die("can't read " .. detail_file) end
+  end
+  refuse_agents()
+  util.must({ "mkdir", "-p", cfg.state })
+  local data = load_for_write(path)
+  local n = M.next_number(data)
+  local id = "t" .. n
+  data.items[#data.items + 1] = { id = id, added_at = os.date("!%Y-%m-%dT%H:%M:%SZ"), line = line,
+                                   detail = detail, where = where }
+  data.next_id = n + 1
+  save(path, data)
+  io.stdout:write(id, "\n")
+  return 0
+end
+
+local function done(argv, path, usage)
+  local id = argv[3]
+  if id == nil or argv[4] ~= nil then usage() end
+  refuse_agents()
+  local data = load_for_write(path)
+  local kept, found = {}, nil
+  for _, item in ipairs(data.items) do
+    if item.id == id then found = item else kept[#kept + 1] = item end
+  end
+  if not found then util.die("no todo item " .. id .. " (see agent-session todo)") end
+  data.items = kept
+  data.next_id = M.next_number({ next_id = data.next_id, items = { found } })
+  save(path, data)
+  io.stdout:write(id, " done: ", found.line, "\n")
+  return 0
+end
+
+-- Items oldest first (added_at, then id number).
+local function sorted(items)
+  local list = {}
+  for i, item in ipairs(items) do list[i] = item end
+  local function key(item)
+    return M.iso_epoch(item.added_at) or 0, tonumber(item.id:match("^t(%d+)$") or "") or 0
+  end
+  table.sort(list, function(a, b)
+    local at, an = key(a)
+    local bt, bn = key(b)
+    if at ~= bt then return at < bt end
+    return an < bn
+  end)
+  return list
+end
+
+local function indent(text)
+  local out = {}
+  for line in util.lines(text) do out[#out + 1] = "    " .. line end
+  return table.concat(out, "\n")
+end
+
+local function list(argv, cfg, usage, path)
+  local as_json = argv[2] == "--json"
+  if (argv[2] ~= nil and not as_json) or argv[3] ~= nil then usage() end
+  local repo = util.basename(cfg.root)
+  local blocked = {}
+  local ok, got = pcall(function() return require("agent_session.ships").blocked(cfg) end)
+  local rex_err = nil
+  if ok then blocked = got else rex_err = util.die_message(got) or tostring(got) end
+  local data, err = load(path)
+  local items = sorted(data and data.items or {})
+  local now = os.time()
+
+  if as_json then
+    local b, it = {}, {}
+    for i, s in ipairs(blocked) do
+      local since = M.iso_epoch(s.updated_at)
+      b[i] = util.json_object({ { "name", s.name }, { "kind", str(s.kind) }, { "question", str(s.msg) },
+                                { "since", str(s.updated_at) }, { "waited_s", since and math.max(now - since, 0) } })
+    end
+    for i, item in ipairs(items) do it[i] = item_object(item) end
+    io.stdout:write(util.json(util.json_object({ { "repo", repo }, { "blocked", b }, { "items", it } })), "\n")
+  else
+    local out = { "Your turn in " .. repo .. " (this repo only)" }
+    for _, s in ipairs(blocked) do
+      local since = M.iso_epoch(s.updated_at)
+      local head = "⚑ " .. s.name .. " · " .. (str(s.kind) or "blocked")
+      if since then head = head .. " · waited " .. M.fmt_age(now - since) end
+      out[#out + 1] = ""
+      out[#out + 1] = head
+      if str(s.msg) then out[#out + 1] = indent(s.msg) end
+    end
+    for _, item in ipairs(items) do
+      local at = M.iso_epoch(item.added_at)
+      out[#out + 1] = ""
+      out[#out + 1] = item.id .. " · " .. (at and M.fmt_age(now - at) or "?") .. " · " .. item.line
+      if str(item.where) then out[#out + 1] = "    where: " .. item.where end
+      if str(item.detail) and item.detail ~= "" then out[#out + 1] = indent(item.detail) end
+    end
+    if #blocked == 0 and #items == 0 and data then
+      out[#out + 1] = ""
+      out[#out + 1] = "nothing waits on you"
+    end
+    io.stdout:write(table.concat(out, "\n"), "\n")
+  end
+  if rex_err then util.warn("couldn't read Rex, so blocked agents aren't listed: " .. rex_err) end
+  if not data then
+    util.warn(err .. "; left as it is")
+    return 1
+  end
+  return 0
+end
+
+function M.todo(args, cfg, usage)
+  local argv = args.argv
+  local path = cfg.state .. "/" .. M.FILE
+  if argv[2] == "add" then return add(argv, cfg, usage, path) end
+  if argv[2] == "done" then return done(argv, path, usage) end
+  return list(argv, cfg, usage, path)
+end
+
+return M
