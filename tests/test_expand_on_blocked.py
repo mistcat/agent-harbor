@@ -119,11 +119,19 @@ def test_a_failing_or_hanging_app_changes_nothing_the_follower_does(world, statu
     t0 = time.monotonic()
     assert read_report(f)["body"] == "blocked (question): Two?"
     assert time.monotonic() - t0 < 3
-    # Now the app refuses at once: the episode's end still asks for the collapse, quietly.
-    wrapper.write_text(wrapper.read_text().replace("exec sleep 30", 'echo "Error: refused" >&2; exit 1'))
+    # The hung expand didn't work, so it is tried again; once the app answers, it counts, and the
+    # episode's end folds the session away.
+    wrapper.write_text(wrapper.read_text().replace("exec sleep 30", "exit 0"))
+    end = time.monotonic() + 15
+    while actions(log).count(act("session.expand", sids["a1"])) < 2:
+        assert time.monotonic() < end, actions(log)
+        time.sleep(0.1)
     status.set("a1", "working")
     status.wait("a1", "working")
-    assert act("session.collapse", sids["a1"]) in wait_actions(log, 3)
+    end = time.monotonic() + 10
+    while act("session.collapse", sids["a1"]) not in actions(log):
+        assert time.monotonic() < end, actions(log)
+        time.sleep(0.1)
     assert f.quiet(1)
     t0 = time.monotonic()
     assert f.stop() == 0

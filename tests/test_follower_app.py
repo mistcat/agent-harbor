@@ -2,7 +2,7 @@
 
 The fake answers `__ships --json` with whatever ships.json holds (the test rewrites it between polls) and
 logs each `__app <action> <session id>` call as a `start` and an `end` line, after an optional delay
-(`delay`, seconds) and with exit codes taken one per call from `rc-<action>` (0 once that is used up).
+(`delay-<action>` or `delay`, seconds) and with exit codes taken one per call from `rc-<action>` (0 once that is used up).
 No Rex server is involved.
 """
 import json
@@ -25,7 +25,7 @@ case "$1" in
   __ships) cat "$d/ships.json" ;;
   __app)
     echo "start $2 $3" >>"$d/app.log"
-    [ -s "$d/delay" ] && sleep "$(cat "$d/delay")"
+    if [ -s "$d/delay-$2" ]; then sleep "$(cat "$d/delay-$2")"; elif [ -s "$d/delay" ]; then sleep "$(cat "$d/delay")"; fi
     rc=0
     f="$d/rc-$2"
     if [ -s "$f" ]; then rc="$(head -n 1 "$f")"; tail -n +2 "$f" >"$f.t"; mv "$f.t" "$f"; fi
@@ -134,4 +134,42 @@ def test_follower_with_collapse_0_runs_nothing(rig):
     time.sleep(1.5)
     assert rig.log() == []
     assert reports(rig)  # still reported
+    assert rig.stop() == 0
+
+
+# ---- 6: tracked by session id, expanded only once it worked, a failed expand retried (bounded) ------
+
+def test_failed_expand_is_retried_and_then_collapsed(rig):
+    (rig.dir / "rc-expand").write_text("1\n")
+    rig.set_ships([ship("a1", "session:s1")])
+    rig.start("1")
+    rig.wait_log(lambda log: log.count("end expand session:s1") == 2)
+    time.sleep(1)
+    assert rig.log().count("start expand session:s1") == 2  # worked the second time: no third
+    rig.set_ships([ship("a1", "session:s1", state="working")])
+    rig.wait_log(lambda log: "end collapse session:s1" in log)
+    assert rig.stop() == 0
+    assert rig.proc.stderr.read() == ""
+
+
+def test_an_expand_that_never_works_stops_retrying_and_is_never_collapsed(rig):
+    (rig.dir / "rc-expand").write_text("1\n" * 20)
+    rig.set_ships([ship("a1", "session:s1")])
+    rig.start("1")
+    rig.wait_log(lambda log: log.count("end expand session:s1") >= 3)
+    time.sleep(1.5)
+    assert rig.log().count("start expand session:s1") == 3
+    rig.set_ships([ship("a1", "session:s1", state="working")])
+    time.sleep(1.5)
+    assert not any("collapse" in l for l in rig.log())
+    assert rig.stop() == 0
+
+
+def test_a_recreated_agent_with_a_new_session_is_unfurled(rig):
+    rig.set_ships([ship("a1", "session:s1")])
+    rig.start("1")
+    rig.wait_log(lambda log: "end expand session:s1" in log)
+    rig.set_ships([ship("a1", "session:s2", updated="2026-12-07T11:00:00Z")])
+    log = rig.wait_log(lambda log: "end expand session:s2" in log and "end collapse session:s1" in log)
+    assert log.count("start expand session:s2") == 1
     assert rig.stop() == 0

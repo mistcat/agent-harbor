@@ -78,12 +78,11 @@ COMMANDS.__ships = function(args, root)
 end
 
 -- Hidden (not in usage): `__app expand|collapse <session id>`, the inbox follower's client action on
--- every connected Rex app. Best effort and silent (agent_session/appclient.lua); always exits 0.
+-- every connected Rex app. Silent (agent_session/appclient.lua); exits 0 when an app did it, else 1.
 COMMANDS.__app = function(args, root)
   local action, sid = args.argv[2], args.argv[3]
   if (action ~= "expand" and action ~= "collapse") or not sid or sid == "" or args.argv[4] ~= nil then usage() end
-  load("agent_session.appclient").session_action("session." .. action, sid)
-  return 0
+  return load("agent_session.appclient").session_action("session." .. action, sid) and 0 or 1
 end
 
 util.main(function(args)

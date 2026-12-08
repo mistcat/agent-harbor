@@ -22,16 +22,19 @@
 # inbox, and see these reports as files like any other. (Every form still needs Rex once, before this
 # script starts: bin/agent-session checks the server and resolves the config and inbox path in Lua.)
 #
-# With COLLAPSE_AGENTS=1 (the default; bin/agent-session passes it as AGENT_SESSION_COLLAPSE_AGENTS),
-# `--follow` also unfurls a blocked agent in the Rex app's sidebar, where `new` collapsed it: when an
-# agent turns up blocked, `agent-session __app expand <session id>` (`rex -C <app> do session.expand
-# session_id=<id>` on each connected app), once, however many passes it stays blocked. When a pass
-# sees it not blocked, `__app collapse` folds it away again. It only collapses sessions it expanded
-# itself, which it remembers in memory only: a restarted follower forgets them, and folds away only
-# the agents it sees blocked (and so expands) itself.
+# With COLLAPSE_AGENTS=1 (the default, also when AGENT_SESSION_COLLAPSE_AGENTS is unset; bin/agent-session
+# passes the key for --follow), `--follow` also unfurls a blocked agent in the Rex app's sidebar, where
+# `new` collapsed it. When an agent's session turns up blocked, `agent-session __app expand <session id>`
+# (`rex -C <app> do session.expand session_id=<id>` on each connected app). The expand counts once
+# __app says an app did it; one that failed is tried again on a later pass, up to 3 times per episode,
+# and never more often however many passes it stays blocked. When a pass sees a session it expanded
+# not blocked any more, `__app collapse` folds it away again. Sessions are tracked by ID, and it only
+# collapses sessions it expanded itself, which it remembers in memory only: a restarted follower
+# forgets them, and folds away only the sessions it sees blocked (and so expands) itself.
 # The controller is never touched. Each call runs in the background with stdio on /dev/null, is cut
-# off after 10 seconds (its rex calls take about 2 s at most), and never changes what the follower prints or
-# when. It needs the Rex app with Remote Control on; without it the calls do nothing.
+# off after 10 seconds (its rex calls take about 2 s at most), and never changes what the follower
+# prints or when.
+# It needs the Rex app with Remote Control on; without it the calls do nothing.
 set -euo pipefail
 
 die() { echo "agent-session: $*" >&2; exit 1; }
@@ -110,11 +113,17 @@ stop=0        # set by follow_inbox's trap
 ships_pid=""  # the __ships call in flight, if any
 SHIPS_TICKS=100 # how long one __ships call may take, in tenths of a second (follow_inbox sets it)
 COLLAPSE="${AGENT_SESSION_COLLAPSE_AGENTS:-1}" # COLLAPSE_AGENTS, from bin/agent-session (default 1, as the key)
-expanded=$'\n' # "<name>\t<session id>" lines: the agents this follower unfurled, in this run only
+owned=$'\n'   # session IDs this follower unfurled (its expand worked), one per line; this run only
+tries=$'\n'   # "<session id>\t<n>": expands that failed in this episode, one line per session
+jobs=$'\n'    # "<session id>\t<action>\t<result file>": __app calls in flight
+jobdir=""     # where those calls leave their exit status (follow_inbox makes it)
+jobn=0
+EXPAND_TRIES=3 # expands of one session per episode, before the follower gives up on it
 
 app_action() { # app_action expand|collapse <session id>: in the background, bounded, silent (see the header)
+  local result="$jobdir/$((jobn += 1))"
   ( AGENT_SESSION_NO_AUTOSTART=1 "$LAUNCHER" __app "$1" "$2" &
-    pid=$! n=0
+    pid=$! n=0 rc=1
     while kill -0 "$pid" 2>/dev/null; do
       if ((n >= 100)); then # as end_ships_call: its rex do child first (Rex then ends the script's calls)
         for c in $(command -p ps -A -o pid= -o ppid= 2>/dev/null |
@@ -127,7 +136,68 @@ app_action() { # app_action expand|collapse <session id>: in the background, bou
       sleep 0.1
       n=$((n + 1))
     done
+    wait "$pid" && rc=0
+    printf '%s\n' "$rc" >"$result.tmp" && mv "$result.tmp" "$result"
   ) </dev/null >/dev/null 2>&1 &
+  jobs+="$2"$'\t'"$1"$'\t'"$result"$'\n'
+}
+
+reap_jobs() { # take in the calls that ended: a worked expand makes its session owned; a failed one counts a try
+  local line sid action result rc left=$'\n'
+  while IFS= read -r line; do
+    [[ -n "$line" ]] || continue
+    IFS=$'\t' read -r sid action result <<<"$line"
+    if [[ ! -f "$result" ]]; then left+="$line"$'\n'; continue; fi
+    rc=""
+    IFS= read -r rc <"$result" || true
+    rm -f "$result" 2>/dev/null || true
+    [[ "$action" == expand ]] || continue
+    if [[ "$rc" == 0 ]]; then owned+="$sid"$'\n'; else tries="$(add_try "$sid")"; fi
+  done <<<"$jobs"
+  jobs="$left"
+}
+
+add_try() { # add_try <session id>: tries, with one more failed expand for it
+  local line out=$'\n' n=0
+  while IFS= read -r line; do
+    [[ -n "$line" ]] || continue
+    if [[ "${line%%$'\t'*}" == "$1" ]]; then n="${line#*$'\t'}"; else out+="$line"$'\n'; fi
+  done <<<"$tries"
+  printf '%s' "$out$1"$'\t'"$((n + 1))"$'\n'
+}
+
+tries_of() { # tries_of <session id>: REPLY = its failed expands this episode
+  local line
+  REPLY=0
+  while IFS= read -r line; do
+    [[ "${line%%$'\t'*}" != "$1" || -z "$line" ]] || REPLY="${line#*$'\t'}"
+  done <<<"$tries"
+}
+
+job_for() { # job_for <session id> [action]: whether such a call is in flight for it
+  [[ "$jobs" == *$'\n'"$1"$'\t'"${2:-}"* ]]
+}
+
+unfurl() { # unfurl <blocked session IDs, one per line>: expand the newly blocked, collapse the owned that aren't
+  local sid rest=$'\n' keep=$'\n' line
+  reap_jobs
+  while IFS= read -r sid; do
+    [[ -n "$sid" && "$owned" != *$'\n'"$sid"$'\n'* ]] || continue
+    job_for "$sid" expand && continue
+    tries_of "$sid"
+    ((REPLY < EXPAND_TRIES)) || continue
+    app_action expand "$sid"
+  done <<<"$1"
+  while IFS= read -r sid; do
+    [[ -n "$sid" ]] || continue
+    if [[ "$1" == *$'\n'"$sid"$'\n'* ]]; then rest+="$sid"$'\n'; else app_action collapse "$sid"; fi
+  done <<<"$owned"
+  owned="$rest"
+  # A session not blocked any more starts its next episode with no failed tries.
+  while IFS= read -r line; do
+    if [[ -n "$line" && "$1" == *$'\n'"${line%%$'\t'*}"$'\n'* ]]; then keep+="$line"$'\n'; fi
+  done <<<"$tries"
+  tries="$keep"
 }
 
 write_blocked_report() { # write_blocked_report <ships json> <name>: the report file, tmp + no-clobber link (as the Stop hook)
@@ -189,7 +259,7 @@ get_ships() { # get_ships: REPLY = `agent-session __ships --json`, or fail (erro
 }
 
 report_blocked() { # one pass: an inbox report for each agent newly blocked in Rex (see the header)
-  local ships state listing name updated sid dedupe seen f line rest blocked_now=$'\n'
+  local ships state listing name updated sid dedupe seen f blocked_now=$'\n' blocked_sids=$'\n'
   get_ships || return 0
   ships="$REPLY"
   state="$(jq -r '.state // empty' <<<"$ships" 2>/dev/null)" || return 0
@@ -205,11 +275,7 @@ report_blocked() { # one pass: an inbox report for each agent newly blocked in R
     blocked_now+="$name"$'\n'
     # new's names only (as the Stop hook checks), and only records Rex dated (it always does).
     [[ "$name" =~ ^[a-z0-9][a-z0-9-]*$ && ${#name} -le 41 && -n "$updated" ]] || continue
-    # Unfurl it once per episode, however many passes it stays blocked.
-    if [[ "$COLLAPSE" == 1 && -n "$sid" && "$expanded" != *$'\n'"$name"$'\t'* ]]; then
-      app_action expand "$sid"
-      expanded+="$name"$'\t'"$sid"$'\n'
-    fi
+    [[ -z "$sid" ]] || blocked_sids+="$sid"$'\n'
     dedupe="$state/blocked/$name"
     seen=""
     if [[ -f "$dedupe" ]]; then IFS= read -r seen <"$dedupe" || true; fi
@@ -218,14 +284,9 @@ report_blocked() { # one pass: an inbox report for each agent newly blocked in R
     write_blocked_report "$ships" "$name" 2>/dev/null || continue
     printf '%s\n' "$updated" >"$dedupe.tmp" 2>/dev/null && mv "$dedupe.tmp" "$dedupe" 2>/dev/null || true
   done <<<"$listing"
-  # Fold away again each agent this follower unfurled that isn't blocked any more.
-  rest=$'\n'
-  while IFS= read -r line; do
-    [[ -n "$line" ]] || continue
-    name="${line%%$'\t'*}"
-    if [[ "$blocked_now" == *$'\n'"$name"$'\n'* ]]; then rest+="$line"$'\n'; else app_action collapse "${line#*$'\t'}"; fi
-  done <<<"$expanded"
-  expanded="$rest"
+  # Unfurl each newly blocked agent's session, and fold away the ones this follower unfurled that
+  # aren't blocked any more (by session ID).
+  [[ "$COLLAPSE" != 1 ]] || unfurl "$blocked_sids"
   # An agent not blocked this pass (working, idle, closed or gone) has ended its episode: forget it, so
   # the same question asked again is a new one.
   for f in "$state/blocked"/*; do
@@ -244,6 +305,9 @@ follow_inbox() { # follow_inbox <interval>: print reports as they land until SIG
   # always finished before we exit. print_reports claims each report before printing it,
   # so one running alongside a plain `inbox` never prints a report twice.
   trap 'stop=1; [[ -z "$sleeper" ]] || kill "$sleeper" 2>/dev/null || true' INT TERM
+  if [[ "$COLLAPSE" == 1 ]]; then
+    jobdir="$(mktemp -d "${TMPDIR:-/tmp}/agent-session-app.XXXXXX")" || COLLAPSE=0
+  fi
   while [[ "$stop" == 0 ]]; do
     report_blocked || true
     [[ "$stop" == 0 ]] || break # a stopping follower claims nothing more
@@ -255,6 +319,8 @@ follow_inbox() { # follow_inbox <interval>: print reports as they land until SIG
     wait "$sleeper" 2>/dev/null || true
     sleeper=""
   done
+  # Calls still running finish on their own (bounded); their results have nowhere to go.
+  [[ -z "$jobdir" ]] || rm -rf "$jobdir" 2>/dev/null || true
 }
 
 peek_inbox() { # print every readable unread report without claiming it
