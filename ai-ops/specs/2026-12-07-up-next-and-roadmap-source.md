@@ -1,5 +1,10 @@
 # Up next: naming, and a `roadmap-file` source (decisions for the fleet queue design)
 
+**Superseded.** These notes were folded into the fleet queue design's "Revision 2026-12-07" (on `agent/queue`,
+approved the same day), which changed several of them: one table whose order is the priority (no `## Up next`
+section), a `Status` column where only `done` finishes a row, finished rows kept with a `Done in` column, and
+off-list ships always shown. Read the design, not this note.
+
 Written 2026-12-07 from the controller's conversation with Nate. This is **not** a design doc. It records decisions
 to fold into `ai-ops/specs/2026-12-04-fleet-queue-design.md` (on `agent/queue`, not yet merged) as a revision
 section, when the queue agent is briefed. Examples stay generic: the repo is public.
