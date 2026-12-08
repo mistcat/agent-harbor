@@ -135,7 +135,11 @@ merge commit, and move it to the Done list.
 1. **Merged after `done` deletes the branch:** `queue` records each linked item's branch tip SHA whenever it
    reads the branch (list, link, panel reads), and `agent-session done` marks linked items merged (with that
    SHA) when it deletes a merged branch. Merged = tip SHA reachable from the base `MERGE_TARGET` names.
-   Squash/PR merges: see "Merge detection for squash/PR merges".
+   Squash/PR merges: see "Merge detection for squash/PR merges". (Corrected 2026-12-08: ancestry counts, for a
+   read and for `done`, only for a branch with work of its own. That is a branch whose reflog has an entry made
+   by committing on it (`commit` or `cherry-pick`) and whose tip is not an ancestor of where it was created.
+   So a fresh agent with no commits, or one that only fast-forwarded from the base, is not merged. Known limit:
+   a branch that commits, resets that work away, then fast-forwards from the base reads as merged.)
 2. **Idle comes from the panel**, which already owns running/idle (transcript rules plus Rex state). The
    queue JSON carries items and their agent links; the nudge logic lives in the panel. Which ships count as
    idle is the Phase 1 rule as re-checked against the merged code in "Revision 2026-12-07", seam 5. The
@@ -171,7 +175,7 @@ merge commit, and move it to the Done list.
 
 - **Detection:** merged = tip SHA reachable from base (as above), OR, when the GitHub check is enabled and `gh`
   works, a merged GitHub PR whose head branch is the item's branch (`gh pr list --state merged --head <branch>`;
-  bounded timeout, cached per branch once merged). If `gh` is missing, signed out or offline, the check is
+  bounded timeout, cached per branch once merged, while the PR's head is the branch's tip). If `gh` is missing, signed out or offline, the check is
   silently skipped and items fall back to ancestry or hand-marking (`agent-session done` / `queue done`).
 - **Setup asks about it.** `queue setup` (and the first-use notice) asks how the repo merges agent work:
   - "locally (fast-forward or merge commits)" → `MERGE_CHECK=git`.
@@ -238,8 +242,8 @@ beside it would drift. So a repo can name an order source, and the queue reads i
 
 1. **Refreshes never run inside the panel's call.** `queue` and `queue --json` always answer from the caches
    at once. When the source cache is over 60 s old, the call starts a detached refresh (one at a time, a lock
-   file in `$STATE`) and returns. The same goes for `MERGE_CHECK=gh` PR checks: a merged result is cached for
-   good, and an unmerged branch is rechecked at most every 5 minutes, in the same detached refresh. The 4 s
+   file in `$STATE`) and returns. The same goes for `MERGE_CHECK=gh` PR checks: a merged result is kept while
+   its head is the branch's tip (live, else recorded; a reused branch name is looked up again; corrected 2026-12-08), and an unmerged branch is rechecked at most every 5 minutes, in the same detached refresh. The 4 s
    bound applies to each `gh` call inside the refresh, not to the panel's call. A refresh that times out,
    fails or returns a partial page set writes nothing, and never counts as cards leaving the source.
    `queue sync` runs the refresh in the foreground and reports errors. (Corrected 2026-12-07: `rex.exec` does
@@ -280,7 +284,7 @@ reachable simply adds nothing.
 - **Reading:** in the same detached refresh as the source (Builder check decision 1): cached in
   `$STATE/queue-meta.json` with fetch times, never fetched inside the panel's call. Project fields refresh with
   the source (at most once a minute). PR data for open PRs refreshes at most every 5 minutes, and a merged or
-  closed PR's data is kept as is. Stale or missing data shows as absent, not as an error.
+  closed PR's data is kept as is while its head is the branch's tip (corrected 2026-12-08). Stale or missing data shows as absent, not as an error.
 - **Output:** `queue --json` gives each item a `meta` object keyed by provider (`meta.project.Kind`,
   `meta.pr.number`, `meta.pr.checks`), plus each provider's fetch time and error, if any. The plain list adds a
   short tag per item, e.g. `[Defect] PR #42 checks passing, approved`. `queue sync` reports each provider's

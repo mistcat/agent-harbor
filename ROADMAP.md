@@ -3,7 +3,7 @@
 ## Next
 
 - Panel and Rex integration, Phases 2 to 4: see `ai-ops/specs/2026-12-06-panel-rex-integration-design.md` and `ai-ops/plans/2026-12-06-panel-rex-integration.md`. Phase 1 is merged (2026-12-07). The plan's later phases still cite the README lines that moved to `docs/agent-panel.md`; re-check cites before briefing each phase.
-- Fleet queue: design and plan approved 2026-12-07 and on master (`ai-ops/specs/2026-12-04-fleet-queue-design.md`, `ai-ops/plans/2026-12-06-fleet-queue.md`). Up next is a full-width row above the band; a `roadmap-file` source reads one table whose order is the priority, with `Status`, `Done in`, `Epic`, `After` and `Description` columns. Phase A (no panel code) is in progress on `agent/queue-a`. Phase B (the panel) builds on the band, now merged: it re-checks its provisional cites against master first, and Up next must not change the band rule. Task 2's sample capture and Task 19's live check are the controller's, with Nate.
+- Fleet queue: design and plan approved 2026-12-07 and on master (`ai-ops/specs/2026-12-04-fleet-queue-design.md`, `ai-ops/plans/2026-12-06-fleet-queue.md`). Up next is a full-width row above the band; a `roadmap-file` source reads one table whose order is the priority, with `Status`, `Done in`, `Epic`, `After` and `Description` columns. Phase A (no panel code) is merged (2026-12-08): `agent-session queue` with a local list, `roadmap-file` and GitHub Project sources, PR lookups and `queue setup` (see Done). Phase B (the panel, starting with the Up next row) is in progress on `agent/queue-b`. It builds on the band, now merged: it re-checks its provisional cites against master first, and Up next must not change the band rule. Task 19's live check is the controller's, with Nate.
 
 ## Later
 
@@ -30,6 +30,27 @@ None open.
 
 ## Done
 
+- The fleet queue, Phase A: `agent-session queue` (2026-12-08, merged, not yet released). Release notes to paste:
+  - New: `agent-session queue` keeps a repo's ordered list of work and shows each item's state, read live from git
+    and Rex: open, waiting, next, merged, deployed. `queue add`, `order`, `link`, `after`, `done` and `rm` change it;
+    `queue --json` gives the whole model. An item links to an agent by `queue link`, or by a ticket id (`feat-23`)
+    in the agent's name. With an empty queue, the list shows each agent worktree instead, in stacking order.
+  - New: `queue suggest`, `queue suggestions`, `queue apply` and `queue reject`, so a controller can propose a
+    change and someone else accepts it.
+  - New: the order can come from elsewhere. `QUEUE_SOURCE=roadmap-file <path>` reads a table in a Markdown file,
+    fresh on every call. `QUEUE_SOURCE=gh-project <owner>/<number> [<field>=<value>]` reads a user-owned GitHub
+    Project in a background refresh, at most once a minute; `queue sync` refreshes it now. The queue never writes
+    to either; links and marks live beside them.
+  - New: `MERGE_CHECK=gh` also counts a merged GitHub PR, for squash merges. `QUEUE_META=project:<Field> pr` adds a
+    card's fields and the branch's PR, review and checks to each item.
+  - New: `queue setup` asks how the repo merges and deploys and where the order lives, then records it in
+    `.agent-session/config` (`DEPLOY_MODE`, `DEPLOY_REF` or `DEPLOY_TAG_PATTERN`, `MERGE_CHECK`, `QUEUE_SOURCE`,
+    `QUEUE_META`). With no terminal it takes flags. Until it runs, the first plain `queue` command prints a short
+    notice. `examples/ROADMAP.md` is a starter table.
+  - Changed: `agent-session done` marks the agent's linked queue items merged. Its output is unchanged.
+  - Changed: any `<letters>-<digits>` id in a worktree name is a ticket id for harbor labels, not only `def-` and
+    `feat-`. One wider than 11 characters falls back to the first word.
+  - Known limit: a branch that commits, resets that work away, then fast-forwards from the base reads as merged.
 - The panel's band: Your turn, `agent-session todo`, idle time and the ship's log (Your turn 2026-12-07, the ship's
   log 2026-12-08; merged, not yet released). Release notes to paste:
   - New: on a controller's panel, a band between the table and the harbor. Its left half, **Your turn**, lists what

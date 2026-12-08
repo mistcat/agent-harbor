@@ -36,7 +36,9 @@ What changed from the 2026-12-06 plan is listed in "Changes in this refresh" at 
 - **Phase A, no panel code (Tasks 1 to 13):** the store, the `queue` commands, config keys, both sources
   (`gh-project` and `roadmap-file`), the roadmap parser with its malformed-input rules, whole-token linking,
   and the `TICKET` generalization in `agent_panel/labels.py`. Every cite is to master at `2a4ea34`. Phase A
-  ends with a review checkpoint.
+  ends with a review checkpoint. **Merged to master 2026-12-08 (`60dfc89`)**, review checkpoint passed; the
+  as-built rules for "work of its own" and cached PRs are in "Decisions this plan makes", Task 6, Task 7 and
+  Task 11.
 - **Phase B, the panel (Tasks 14 to 19):** the queue read, the Up next widget and its row budget, the header's
   cues and drop order, the nudges, the off-list line, stale worktrees in Your turn and in `agent-session todo`,
   the coal pile, and the docs. The band, Your turn and `todo` are being built on `agent/your-turn`, not merged.
@@ -249,11 +251,18 @@ What changed from the 2026-12-06 plan is listed in "Changes in this refresh" at 
   PR cards and roadmap rows that use one.
 - **Linking cases are shared** (Nate's decision 13). `tests/fixtures/ticket-tokens.txt` is read by the Lua link tests (Task 4) and
   the Python label tests (Task 13), so the two rules can't drift (seam 1, "one set of test cases shared").
-- **Merged by ancestry needs a branch that has moved.** A live branch counts only if its reflog has more than
-  one entry and its tip is an ancestor of the target. A recorded tip counts only if `moved` was set.
-  `merged_sha` set by `done` or `queue done` always counts.
+- **Merged by ancestry needs a branch with work of its own.** A branch has work of its own only when its
+  reflog has an entry made by committing on it (a subject starting `commit` or `cherry-pick`) and its tip is
+  not an ancestor of where it was created (the oldest reflog entry). A live branch counts as merged only when
+  it has work and its tip is an ancestor of the target; a recorded tip only when the last read saw work.
+  `done` marks items merged by the same rule (`util.branch_work`). `merged_sha` set by `done` or `queue done`
+  always counts. Known limit: a branch that commits, resets that work away, then fast-forwards from the base
+  reads as merged. (Revised 2026-12-08 after the slice 3 review: the first rule, "its reflog has more than
+  one entry", counted a fast-forward from the base as work.)
 - **A merged PR counts only if its head SHA equals the recorded tip.** That stops an old PR for a reused
-  branch name.
+  branch name. A cached merged or closed PR is final only while its head is the branch's tip (live, else
+  recorded); otherwise the branch is looked up again on the 300 s rule (Task 11). (Revised 2026-12-08 after the
+  Phase A review: the first rule cached a merged or closed PR for good.)
 - **`queue --json` never attaches to a session.** It reports `open` per item and no agent list. The panel
   takes working, idle, blocked and open from its own roots. The plain list reads each linked open agent's Rex
   state, through `ships.program_status`.
@@ -998,11 +1007,12 @@ The gate for Tasks 9, 11 and 12 (the gh-project source, PR lookups and setup). T
     `git worktree list --porcelain` (`agent/<agent>` unless `new --branch` was used, `worktree.lua:240-249`),
     else `agent/<agent>` when the worktree is gone.
   - Target: `origin/<base>` when `cfg.merge_target == "origin"`, else `cfg.base` (`worktree.lua:594`).
-  - Live branch merged: the branch exists, `git reflog show --format=%H <branch>` has more than one
-    line, and `merge-base --is-ancestor <branch> <target>`.
-  - Recorded tip: on each read, set `seen[key].sha` to the branch tip and `seen[key].moved` once the
-    reflog rule holds. With the branch gone: merged when `moved` and the recorded SHA is an ancestor of
-    the target.
+  - Live branch merged: the branch exists, has work of its own (`util.branch_work(root, branch) -> sha,
+    worked`: a reflog subject starting `commit` or `cherry-pick`, and a tip that is not an ancestor of the
+    oldest reflog entry's SHA), and `merge-base --is-ancestor <branch> <target>`.
+  - Recorded tip: on each read, set `seen[key].sha` to the branch tip and recompute `seen[key].moved` from
+    the work rule while the branch exists (not latched). With the branch gone: merged when `moved` and the
+    recorded SHA is an ancestor of the target.
   - `merged_at` is set in `seen` the first time a read derives merged.
   - Deployed: the landed SHA (`merged_sha`, else the recorded tip) is an ancestor of `DEPLOY_REF`, or
     `git tag --list <pattern> --contains <sha>` prints a tag, or the item is hand-marked.
@@ -1058,8 +1068,9 @@ The gate for Tasks 9, 11 and 12 (the gh-project source, PR lookups and setup). T
   ```
 
 - [ ] **Step 2: Run** them. Expected: FAIL (`merged_sha` is null).
-- [ ] **Step 3: Implement.** Read the tip with `git rev-parse <branch>` before `branch -D`; after the
-  `merged` branch of `worktree.lua:597-598`, call `pcall(queue.mark_merged, cfg, name, tip)`. Require
+- [ ] **Step 3: Implement.** Read the tip with `util.branch_work` before `branch -D`; after the
+  `merged` branch of `worktree.lua:597-598`, call `pcall(queue.mark_merged, cfg, name, tip)` only when the
+  branch has work of its own (Decisions, "Merged by ancestry"). Require
   `queue` inside that call, not at the top of `worktree.lua`.
 - [ ] **Step 4: Run** `.venv/bin/pytest -q tests/test_queue_state.py tests/test_done_hardening.py tests/test_outcomes.py -k "done or queue"`.
   Expected: PASS.
@@ -1457,12 +1468,13 @@ cache, no detached refresh and no stale state.
   `fakegh.pr`.
 - Produces:
   - `queue_source.fetch_pr(cfg, branch) -> pr | nil, err`: one bounded
-    `gh pr list --head <branch> --state all --limit 5 --json <PR_FIELDS>`; of several PRs, a merged one
-    wins, then an open one, then the newest.
+    `gh pr list --head <branch> --state all --limit 5 --json <PR_FIELDS>`; of several PRs, the one whose
+    head is the branch's tip wins, then a merged one, then an open one, then the newest.
   - The refresh also: looks up each item branch that needs it (`MERGE_CHECK=gh` or `pr` in
     `QUEUE_META`), only for a branch that exists locally or has a recorded tip in `queue-seen.json`
-    (so an unstarted card costs no `gh` call), at most 20 per run, skipping a branch whose cached PR is merged or closed and one
-    checked under 300 s ago; fetches `QUEUE_META_PROJECT` when `project` is configured and the source is not `gh-project` (none, or
+    (so an unstarted card costs no `gh` call), at most 20 per run, skipping a branch whose cached PR is merged or closed and
+    whose head is the branch's tip (live, else recorded), and one checked under 300 s ago. A reused branch name is
+    looked up again on the 300 s rule; fetches `QUEUE_META_PROJECT` when `project` is configured and the source is not `gh-project` (none, or
     `roadmap-file`: the design shares the read only with `gh-project`).
     Results go in `queue-meta.json`.
   - `facts.merged[key]` is also set when `cfg.merge_check == "gh"`, the cached PR is merged and its
@@ -1490,8 +1502,9 @@ cache, no detached refresh and no stale state.
       fakegh.install(world, prs={"agent/a1": [fakegh.pr(7, "MERGED", "0" * 40)]}); q(world, "sync")
       assert qjson(world)["items"][0]["merged"] is False
 
-  def test_merged_pr_is_cached_for_good_and_open_ones_recheck_every_five_minutes(world):
-      # after one sync with a MERGED pr: three more syncs make no further `pr list` call for that branch.
+  def test_merged_pr_is_final_while_its_head_is_the_tip_and_open_ones_recheck_every_five_minutes(world):
+      # after one sync with a MERGED pr whose head is the tip: more syncs, even after a 301 s backdate, make no
+      # further `pr list` call for that branch. A new tip on the branch makes it due again.
       # with an OPEN pr: a second sync at once makes none; after backdating fetched_at by 301 s it makes one.
 
   def test_gh_signed_out_falls_back_to_ancestry_silently(world):
