@@ -539,3 +539,45 @@ line per event, and a `tick` line from `rex.every(1, …)`. It never calls `sess
 - `rex.every` works: Task 14 keeps the heartbeat, and Task 15 keeps its silence rule.
 - Not checked here, since it needs the server in use: whether the same holds on an older server. Task 3 checks
   the stream there.
+
+## Detached children, exec timeout and stdin (fleet queue Task 1, 2026-12-06)
+
+Run on 2026-12-07 (the plan's heading keeps its own date). A private server only, started as `tests/rexserver.py`
+does (`rex server run --listen /tmp/rx.XXXXXX/s --restore=false`, empty `init.lua`), driven through a shim
+`rex -S <sock> --autostart=false`. Rex **1.0.2-preview.1**, API revision 37 (`rex version`). The scratch scripts
+(`spike.py`, `spike_detach.lua`, `spike_timeout.lua`, `spike_stdin.lua`, `spike_args.lua`) were not committed.
+`spike.py` calls the shim through `agent_panel.rexstatus.run_bounded` (stdout pipe, new session), as the panel does.
+
+**`rex.args` is a map.** `rex do x.lua mode=job out=/p` gives `rex.args.mode == "job"` and `rex.args.out == "/p"`,
+not a list of `k=v` strings.
+
+Detach probes. The child is `/bin/sh -c "sleep N; echo done > <out>"`; the script starts it and calls `os.exit(0)`.
+- `option`: `rex.exec.start({...}, { detach = true, stdout = false, stderr = false })`.
+- `job`: `rex.exec({ "/bin/bash", "-c", 'set -m; "$@" </dev/null >/dev/null 2>&1 & set +m', "queue-refresh", ... })`.
+
+| Run | option | job |
+| --- | --- | --- |
+| plain (child sleeps 3 s) | rc 0 in 0.04 s; no `out` yet; `out` appears | rc 0 in 0.04 s; no `out` yet; `out` appears |
+| the child also prints to stdout and stderr | rc 0 in 0.06 s; `out` appears | rc 0 in 0.08 s; `out` appears |
+| the script sleeps 10 s after starting a 7 s child, so `run_bounded(timeout=5)` kills the whole group | killed at 5.0 s; no `out` yet; `out` appears at ~7 s | killed at 5.0 s; no `out` yet; `out` appears at ~7 s |
+
+So both modes pass: the read is not held open by the child's pipes, and the child outlives both a normal
+`os.exit` and a TERM/KILL of the caller's process group. (A first version of the third run used a 3 s child,
+which finished before the 5 s kill and so proved nothing; it was rerun with 7 s.) No spike process was left
+afterwards (`ps -A`).
+
+Timeout probe: `rex.exec({ "/bin/sleep", "30" }, { timeout = 1 })` returned `ok=false timed_out=true code=-1
+signal=SIGTERM` after 1 s (the whole `rex do` took 2.05 s). The fallback also works: `h:wait(1)` on a started
+`sleep 30` returns `nil, "timeout"`, and `h:kill()` then `h:wait(4)` gives `code=-1 signal=SIGTERM`.
+
+Stdin probe: under a pty, `rex do spike_stdin.lua` (`print(io.read("*l"))`) printed `read: yes` after `yes\n` was
+written. With stdin `/dev/null` it printed `read: nil` and returned in 0.04 s.
+
+**Gate answers:**
+- `DETACH = "job"`. Both passed; the plan prefers `job` (its own process group, no reliance on a newer Rex).
+- `EXEC_TIMEOUT = true`. Task 9's `bounded` can use `rex.exec`'s `timeout` and read `timed_out`
+  (`util.run` drops `timed_out` today: Task 9 passes it through).
+- `LUA_STDIN = true`. Task 12 can ask its questions from Lua with `io.read`.
+
+Not checked: a refresh started from a Rex pane's environment (the panel's case; the plan's Task 19 step 5), and
+whether `detach = true` puts the child in a new session or only a new process group.
