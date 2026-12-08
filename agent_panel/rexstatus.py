@@ -64,16 +64,34 @@ def heartbeat_path(inbox) -> Path | None:
     return Path(inbox.rstrip("/") + ".heartbeat")
 
 
-def read_heartbeat(path: Path) -> dict | None:
-    """{"pid", "at", "interval"} from a heartbeat file, or None when it is missing, unreadable or malformed."""
-    try:  # non-blocking, and regular files only: a FIFO left at the path must not hang the refresh
+def read_bounded(path: Path, limit: int) -> bytes | None:
+    """Up to `limit + 1` bytes of a regular file (so a caller can tell one past its limit), or None when it isn't a
+    regular file or can't be read. Raises FileNotFoundError when it is missing. Non-blocking: a FIFO left at the path
+    must not hang the refresh."""
+    try:
         fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+    except FileNotFoundError:
+        raise
+    except OSError:
+        return None
+    try:
         with os.fdopen(fd, "rb") as f:
             if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
                 return None
-            text = f.read(BEAT_MAX_BYTES).decode("utf-8", "replace")
+            return f.read(limit + 1)
     except OSError:
         return None
+
+
+def read_heartbeat(path: Path) -> dict | None:
+    """{"pid", "at", "interval"} from a heartbeat file, or None when it is missing, unreadable or malformed."""
+    try:
+        raw = read_bounded(path, BEAT_MAX_BYTES)
+    except FileNotFoundError:
+        return None
+    if raw is None:
+        return None
+    text = raw[:BEAT_MAX_BYTES].decode("utf-8", "replace")
     fields = dict(line.split("=", 1) for line in text.splitlines() if "=" in line)
     try:
         beat = {"pid": int(fields["pid"]), "at": float(fields["at"]), "interval": float(fields["interval"])}
@@ -94,20 +112,11 @@ def todo_path(state) -> Path | None:
 def read_todo(path: Path) -> tuple[dict, ...] | None:
     """Each item's {"id", "line", "added_at"} from a todo store, in file order: () when the file is missing, None when
     it can't be read (not a regular file, past TODO_MAX_BYTES) or isn't a store `agent-session todo` writes."""
-    try:  # non-blocking, and regular files only, as for the heartbeat
-        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+    try:
+        raw = read_bounded(path, TODO_MAX_BYTES)
     except FileNotFoundError:
         return ()
-    except OSError:
-        return None
-    try:
-        with os.fdopen(fd, "rb") as f:
-            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
-                return None
-            raw = f.read(TODO_MAX_BYTES + 1)
-    except OSError:
-        return None
-    if len(raw) > TODO_MAX_BYTES:
+    if raw is None or len(raw) > TODO_MAX_BYTES:
         return None
     try:
         data = json.loads(raw.decode("utf-8"))
@@ -251,13 +260,17 @@ class RexStatus:
             return None
         return _parse(r.stdout or "") if r.returncode == 0 else None
 
+    def _named(self, root: Path, result: dict | None, key: str):
+        """`key` of this read, else of the last good read for `root` (a failed __ships call still names its files)."""
+        with self._lock:
+            last = result if result is not None else self._results.get(root)
+        return (last or {}).get(key)
+
     def _beat(self, root: Path, result: dict | None) -> dict | None:
         """The heartbeat named by this read's inbox (else the last good read's), its pid checked; None on any error,
         so a strange path or file can never end the refresh."""
         try:
-            with self._lock:
-                last = result if result is not None else self._results.get(root)
-            hb = heartbeat_path((last or {}).get("inbox"))
+            hb = heartbeat_path(self._named(root, result, "inbox"))
             beat = read_heartbeat(hb) if hb is not None else None
             if beat is not None:
                 beat["alive"] = pid_alive(beat["pid"])
@@ -268,9 +281,7 @@ class RexStatus:
     def _todo(self, root: Path, result: dict | None) -> tuple[dict, ...] | None:
         """The todo list in the state directory this read names (else the last good read's); None on any error."""
         try:
-            with self._lock:
-                last = result if result is not None else self._results.get(root)
-            path = todo_path((last or {}).get("state"))
+            path = todo_path(self._named(root, result, "state"))
             return read_todo(path) if path is not None else None
         except Exception:
             return None
