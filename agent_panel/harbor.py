@@ -183,12 +183,16 @@ def _spots(lane: int, w: int, width: int, others) -> list[float]:
 
 
 def _slide(b: Boat, others, width: int) -> float | None:
-    """The nearest place in b's own lane, a cell at a time, left before right, where b clears `others`."""
+    """The nearest place in b's own lane, a cell at a time, left before right, where b clears `others`, within
+    the water around its old place: never past another boat in the lane. None when no such place fits."""
     w = _width(b)
     room = lane_width(b.lane, width) - w
+    near = [o.x for o in others if o is not b and o.lane == b.lane]
+    lo = max((x for x in near if x < b.x), default=-1.0)  # the slide stops short of these boats' positions
+    hi = min((x for x in near if x > b.x), default=float(room) + 1)
     for d in range(1, max(room, 0) + 1):
         for x in (b.x - d, b.x + d):
-            if 0 <= x <= room and _clear(x, w, b.lane, others):
+            if 0 <= x <= room and lo < x < hi and _clear(x, w, b.lane, others):
                 return x
     return None
 
@@ -229,10 +233,13 @@ def layout(agents: list[Agent], width: int, height: int, prev: dict[str, Boat]) 
     # slot that leaves lower tiers' old positions free and takes one only when there is no other room.
     tiers = [[a for a in sailors if rank(a) == r] for r in range(3)]
     olds = {a.id: b for a in sailors if (b := kept(a))}
+    # A parked boat that grew since the last frame (its label widened as ships came or went) yields to the boats
+    # that didn't, and then slides along its own lane rather than jumping to another (see `_slide`).
+    grew = {k for k, b in olds.items() if k not in active and _width(b) > _width(prev[k])}
     boats: dict[str, Boat] = {}
     siblings: dict[str, int] = {}
     for n, group in enumerate(tiers):
-        for a in group:
+        for a in sorted(group, key=lambda a: a.id in grew):
             b = olds.get(a.id)
             if b and _clear(b.x, _width(b), b.lane, boats.values()):
                 boats[a.id] = b
@@ -241,8 +248,8 @@ def layout(agents: list[Agent], width: int, height: int, prev: dict[str, Boat]) 
             if a.id in boats:
                 continue
             old = olds.get(a.id)
-            x = _slide(old, [*boats.values(), *later], width) if old else None
-            if x is not None:  # a label that widened as ships came or went: along its own lane, not a jump
+            x = _slide(old, [*boats.values(), *later], width) if a.id in grew else None
+            if x is not None:
                 boats[a.id] = Boat(a.id, x, old.lane, old.direction, old.tier, old.flagship, old.label, old.labelled)
                 continue
             t = tier(a.burn)

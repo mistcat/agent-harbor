@@ -125,10 +125,11 @@ def test_wide_labels_take_only_the_columns_they_need():
     no_overlap(ags, boats, 100, 17, 0)
 
 
-@pytest.mark.parametrize("a_x,b_x", [(12.0, 19.0), (20.0, 13.0), (0.0, 7.0)])
-def test_parked_boats_slide_rather_than_jump_when_a_label_widens(a_x, b_x):
+@pytest.mark.parametrize("a_x,b_x,slides", [(12.0, 19.0, True), (20.0, 13.0, True), (0.0, 7.0, False)])
+def test_a_parked_boat_whose_label_widens_slides_within_its_gap(a_x, b_x, slides):
     # Two parked ships side by side in lane 2. A sibling launches, "deps" widens to "deps-gems" and no longer clears
-    # its neighbour: the boats slide along their own lane instead of either moving to lane 1, which has room.
+    # its neighbour: the widened boat yields, sliding within the water around its old place when that is enough,
+    # never past the neighbour, and else is placed as any boat is. The neighbour, unchanged, stays put.
     from agent_panel.boats import tier
     from agent_panel.harbor import Boat
     from tests.test_tree import ag
@@ -143,10 +144,22 @@ def test_parked_boats_slide_rather_than_jump_when_a_label_widens(a_x, b_x):
     assert (boats["deps-gems/main"].x, boats["tools-x/main"].x) == (a_x, b_x)  # nothing changed yet
     joined = ags + [ag("deps-rails/main", None, 0, "deps-rails", status="running", ship="deps-rails")]
     boats, over = layout(joined, 100, 30, boats)
-    assert boats["deps-gems/main"].label == "deps-gems" and over == 0
-    for k, x in (("deps-gems/main", a_x), ("tools-x/main", b_x)):
-        assert boats[k].lane == 2 and abs(boats[k].x - x) <= 5, {k: (b.x, b.lane) for k, b in boats.items()}
+    a, b = boats["deps-gems/main"], boats["tools-x/main"]
+    where = {k: (v.x, v.lane) for k, v in boats.items()}
+    assert a.label == "deps-gems" and over == 0 and (b.x, b.lane) == (b_x, 2), where
+    if slides:
+        assert a.lane == 2 and abs(a.x - a_x) <= 5 and (a.x < b.x) == (a_x < b_x), where
+    else:  # no room on its side of the neighbour: placed afresh (lane 1 has room), not slid past it
+        assert a.lane == 1, where
     no_overlap(joined, boats, 100, 30, 0)
+
+
+def test_a_slide_never_passes_another_boat():
+    from agent_panel.harbor import Boat, _slide
+    lane = [Boat(k, x, 1, 1, "rowboat", False, "", True) for k, x in (("aa", 0.0), ("cc", 10.0), ("dd", 22.0))]
+    bb = Boat("bb", 16.0, 1, 1, "rowboat", False, "deps-gems", True)  # 9 wide now: no longer fits between 10 and 22
+    x = _slide(bb, lane, 100)
+    assert x is None or 10 < x < 22, x
 
 
 def test_rendering_does_not_work_the_ship_labels_out_again(monkeypatch):
@@ -170,3 +183,23 @@ def test_short_labels_keep_the_slots():
     ags = [ag("main", None, 0, "main", status="running")] + [ag(f"{n}/main", None, 0, n, ship=n) for n in names]
     boats, _ = layout(ags, 100, 30, {})
     assert all(b.x % SLOT_W == 0 for k, b in boats.items() if k != "main"), {k: b.x for k, b in boats.items()}
+
+
+def test_only_a_parked_boat_whose_footprint_grew_slides():
+    # A running boat that a tier upgrade widened past its neighbour is seated again as before (on a slot), not
+    # shoved along a crowded lane; an idle boat displaced by a running newcomer leaves rather than sliding.
+    from agent_panel.boats import TIER_SLOOP, tier
+    from agent_panel.harbor import SLOT_W, Boat
+    from tests.test_tree import ag
+    ags = [ag("main", None, 0, "main", status="running"),
+           ag("bb/main", None, 0, "bb", status="running", ship="bb"),
+           ag("aa/main", None, 0, "aa", status="running", ship="aa"),
+           ag("rr/main", None, 0, "rr", status="running", ship="rr", burn=TIER_SLOOP)]
+    small = tier(1000)
+    prev = {"main": Boat("main", 0.0, 0, 1, small, True, "Captain", True),
+            "aa/main": Boat("aa/main", 0.0, 1, 1, small, False, "aa", True),
+            "rr/main": Boat("rr/main", 10.0, 1, 1, small, False, "rr", True),
+            "bb/main": Boat("bb/main", 17.0, 1, 1, small, False, "bb", True)}
+    boats, _ = layout(ags, 100, 30, prev)
+    assert boats["rr/main"].x % SLOT_W == 0, {k: (b.x, b.lane) for k, b in boats.items()}
+    no_overlap(ags, boats, 100, 30, 0)
