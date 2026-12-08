@@ -173,6 +173,17 @@ os.execv("/bin/sleep", ["sleep", "600"])
 '''
 
 
+# The default `gh` on every test PATH: it records its argv (one JSON list per line in gh.log) and refuses, so no
+# test can reach the real GitHub. tests/fakegh.py replaces it with one that answers.
+GH_BODY = '''#!{python}
+import json, sys
+with open({log!r}, "a") as f:
+    f.write(json.dumps(sys.argv[1:]) + "\\n")
+sys.stderr.write("fake gh: unexpected call\\n")
+sys.exit(97)
+'''
+
+
 SHELL_BODY = '''#!/bin/sh
 pwd >> {log!r}
 '''
@@ -215,6 +226,9 @@ def fakes(tmp_path):
         script = d / name
         script.write_text(FAKE_BODY.format(python=sys.executable, keys=_RECORD_ENV, name=name, log=str(d / f"{name}.log")))
         script.chmod(0o755)
+    gh = d / "gh"
+    gh.write_text(GH_BODY.format(python=sys.executable, log=str(d / "gh.log")))
+    gh.chmod(0o755)
     shell = d / "shell"  # a $SHELL that records its cwd (one line per run) and exits
     shell.write_text(SHELL_BODY.format(log=str(d / "shell.log")))
     shell.chmod(0o755)

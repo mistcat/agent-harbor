@@ -1,0 +1,51 @@
+[
+  {
+    "number": 24,
+    "state": "OPEN",
+    "isDraft": false,
+    "reviewDecision": "APPROVED",
+    "statusCheckRollup": [
+      {
+        "__typename": "CheckRun",
+        "name": "test",
+        "status": "COMPLETED",
+        "conclusion": "SUCCESS"
+      }
+    ],
+    "mergeCommit": null,
+    "mergedAt": null,
+    "headRefOid": "0000000000000000000000000000000000000000",
+    "headRefName": "agent/feat-23"
+  },
+  {
+    "number": 23,
+    "state": "MERGED",
+    "isDraft": false,
+    "reviewDecision": "",
+    "statusCheckRollup": [
+      {
+        "__typename": "CheckRun",
+        "name": "test",
+        "status": "COMPLETED",
+        "conclusion": "FAILURE"
+      }
+    ],
+    "mergeCommit": {
+      "oid": "1111111111111111111111111111111111111111"
+    },
+    "mergedAt": "2026-01-10T12:00:00Z",
+    "headRefOid": "2222222222222222222222222222222222222222",
+    "headRefName": "agent/def-41"
+  },
+  {
+    "number": 22,
+    "state": "CLOSED",
+    "isDraft": true,
+    "reviewDecision": "CHANGES_REQUESTED",
+    "statusCheckRollup": [],
+    "mergeCommit": null,
+    "mergedAt": null,
+    "headRefOid": "3333333333333333333333333333333333333333",
+    "headRefName": "agent/sample"
+  }
+]

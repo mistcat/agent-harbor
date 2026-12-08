@@ -1,0 +1,93 @@
+{
+  "data": {
+    "user": {
+      "projectV2": {
+        "items": {
+          "pageInfo": {
+            "hasNextPage": false,
+            "endCursor": "Y3Vyc29yOnYyOjI="
+          },
+          "nodes": [
+            {
+              "id": "PVTI_test_4",
+              "isArchived": false,
+              "content": {
+                "__typename": "DraftIssue",
+                "title": "Same title"
+              },
+              "fieldValues": {
+                "nodes": [
+                  {
+                    "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                    "name": "Focus",
+                    "field": {
+                      "name": "List"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "id": "PVTI_test_5",
+              "isArchived": false,
+              "content": {
+                "__typename": "PullRequest",
+                "title": "Same title",
+                "number": 24
+              },
+              "fieldValues": {
+                "nodes": [
+                  {
+                    "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                    "name": "Focus",
+                    "field": {
+                      "name": "List"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "id": "PVTI_test_6",
+              "isArchived": true,
+              "content": {
+                "__typename": "DraftIssue",
+                "title": "Archived sample"
+              },
+              "fieldValues": {
+                "nodes": [
+                  {
+                    "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                    "name": "Focus",
+                    "field": {
+                      "name": "List"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "id": "PVTI_test_7",
+              "isArchived": false,
+              "content": {
+                "__typename": "DraftIssue",
+                "title": "Backlog sample"
+              },
+              "fieldValues": {
+                "nodes": [
+                  {
+                    "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                    "name": "Backlog",
+                    "field": {
+                      "name": "List"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

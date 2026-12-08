@@ -1,0 +1,129 @@
+{
+  "data": {
+    "user": {
+      "projectV2": {
+        "items": {
+          "pageInfo": {
+            "hasNextPage": true,
+            "endCursor": "Y3Vyc29yOnYyOjE="
+          },
+          "nodes": [
+            {
+              "id": "PVTI_test_1",
+              "isArchived": false,
+              "content": {
+                "__typename": "DraftIssue",
+                "title": "FEAT-23 : Sample feature"
+              },
+              "fieldValues": {
+                "nodes": [
+                  {
+                    "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                    "name": "Focus",
+                    "field": {
+                      "name": "List"
+                    }
+                  },
+                  {
+                    "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                    "name": "Feature",
+                    "field": {
+                      "name": "Kind"
+                    }
+                  },
+                  {
+                    "__typename": "ProjectV2ItemFieldTextValue",
+                    "text": "Sample note",
+                    "field": {
+                      "name": "Notes"
+                    }
+                  },
+                  {
+                    "__typename": "ProjectV2ItemFieldNumberValue",
+                    "number": 3.0,
+                    "field": {
+                      "name": "Points"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "id": "PVTI_test_2",
+              "isArchived": false,
+              "content": {
+                "__typename": "DraftIssue",
+                "title": "DEF-41 : Sample defect"
+              },
+              "fieldValues": {
+                "nodes": [
+                  {
+                    "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                    "name": "Focus",
+                    "field": {
+                      "name": "List"
+                    }
+                  },
+                  {
+                    "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                    "name": "Defect",
+                    "field": {
+                      "name": "Kind"
+                    }
+                  },
+                  {
+                    "__typename": "ProjectV2ItemFieldDateValue",
+                    "date": "2026-01-15",
+                    "field": {
+                      "name": "Due"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "id": "PVTI_test_3",
+              "isArchived": false,
+              "content": {
+                "__typename": "Issue",
+                "title": "Sample card with no key",
+                "number": 23
+              },
+              "fieldValues": {
+                "nodes": [
+                  {
+                    "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                    "name": "Focus",
+                    "field": {
+                      "name": "List"
+                    }
+                  },
+                  {
+                    "__typename": "ProjectV2ItemFieldIterationValue",
+                    "title": "Sprint 1",
+                    "field": {
+                      "name": "Sprint"
+                    }
+                  },
+                  {
+                    "__typename": "ProjectV2ItemFieldUserValue",
+                    "users": {
+                      "nodes": [
+                        {
+                          "login": "octo"
+                        }
+                      ]
+                    },
+                    "field": {
+                      "name": "Assignees"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}
