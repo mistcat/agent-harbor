@@ -97,4 +97,21 @@ function TestTodo:test_an_exit_from_the_rex_read_shows_its_status()
   lu.assertNotStrContains(out, "table: ")
 end
 
+function TestTodo:test_utf8_clean()
+  lu.assertEquals(todo.utf8_clean("plain"), "plain")
+  lu.assertEquals(todo.utf8_clean("caf\195\169 \226\154\147"), "caf\195\169 \226\154\147")
+  lu.assertEquals(todo.utf8_clean("a\255b"), "a\239\191\189b")
+  lu.assertEquals(todo.utf8_clean("\226\130"), "\239\191\189\239\191\189")  -- a cut sequence
+  lu.assertEquals(todo.utf8_clean("\192\175"), "\239\191\189\239\191\189")  -- an overlong slash
+  lu.assertEquals(todo.utf8_clean("\237\160\128"), "\239\191\189\239\191\189\239\191\189")  -- a surrogate
+end
+
+function TestTodo:test_cap_detail()
+  lu.assertEquals(todo.cap_detail("short"), "short")
+  local big = string.rep("z", todo.DETAIL_MAX_BYTES + 10)
+  local cut = todo.cap_detail(big)
+  lu.assertEquals(cut:sub(1, todo.DETAIL_MAX_BYTES), string.rep("z", todo.DETAIL_MAX_BYTES))
+  lu.assertStrContains(cut, "[cut: the detail was " .. #big .. " bytes; the first " .. todo.DETAIL_MAX_BYTES .. " are kept]")
+end
+
 os.exit(lu.LuaUnit.run())

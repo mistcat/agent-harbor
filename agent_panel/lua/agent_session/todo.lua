@@ -15,6 +15,7 @@ local util = require("agent_session.util")
 local M = {}
 
 M.FILE = "todo.json"
+M.DETAIL_MAX_BYTES = 65536  -- a longer detail is cut, with a note (the panel reads at most 1 MiB of the store)
 M.LOCK_WAIT_S = 5  -- how long a write waits for another to finish
 M.REX_FAILED = 2  -- `todo`'s exit code when Rex couldn't be read for blocked agents (an unparseable store is 1)
 M.LOCK_STALE_S = 60  -- a lock older than this was left by a write that died: it is cleared
@@ -56,6 +57,48 @@ function M.fmt_age(seconds)
 end
 
 -- The panel's one line: control characters (newlines, tabs) become spaces, runs of spaces one, ends trimmed.
+-- Text as valid UTF-8: each byte that doesn't start a valid sequence (a stray byte, a cut, overlong or surrogate
+-- sequence) becomes U+FFFD, so the store stays JSON the panel can read.
+function M.utf8_clean(s)
+  if not s:find("[\128-\255]") then return s end
+  local out, i, n = {}, 1, #s
+  while i <= n do
+    local c = s:byte(i)
+    local len = 0
+    if c < 0x80 then len = 1
+    elseif c >= 0xC2 and c <= 0xDF then len = 2
+    elseif c >= 0xE0 and c <= 0xEF then len = 3
+    elseif c >= 0xF0 and c <= 0xF4 then len = 4 end
+    local ok = len > 0 and i + len - 1 <= n
+    if ok and len > 1 then
+      for k = i + 1, i + len - 1 do
+        local b = s:byte(k)
+        if b < 0x80 or b > 0xBF then ok = false end
+      end
+      local b2 = s:byte(i + 1)
+      if (c == 0xE0 and b2 < 0xA0) or (c == 0xED and b2 > 0x9F) or (c == 0xF0 and b2 < 0x90)
+          or (c == 0xF4 and b2 > 0x8F) then
+        ok = false
+      end
+    end
+    if ok then
+      out[#out + 1] = s:sub(i, i + len - 1)
+      i = i + len
+    else
+      out[#out + 1] = "\239\191\189"
+      i = i + 1
+    end
+  end
+  return table.concat(out)
+end
+
+-- A detail of at most DETAIL_MAX_BYTES, cut with a note saying how long it was.
+function M.cap_detail(s)
+  if #s <= M.DETAIL_MAX_BYTES then return s end
+  return s:sub(1, M.DETAIL_MAX_BYTES) .. "\n[cut: the detail was " .. #s .. " bytes; the first "
+    .. M.DETAIL_MAX_BYTES .. " are kept]"
+end
+
 function M.clean_line(s)
   return (s:gsub("%c", " "):gsub("  +", " "):gsub("^ ", ""):gsub(" $", ""))
 end
@@ -109,10 +152,18 @@ local function save(path, data)
   if not ok then util.die("can't write " .. path .. ": " .. tostring(err)) end
 end
 
-local function refuse_agents()
+-- Agents never write the store. An agent's Claude has AGENT_SESSION_NAME, but one Rex restored after a restart has
+-- lost it, so a checkout that is a linked worktree in <repo>-worktrees/ counts as an agent's too (as the Stop hook
+-- tells). The controller runs in the main checkout.
+local function refuse_agents(cfg)
   local name = util.getenv("AGENT_SESSION_NAME")
   if name then
     util.die("agents don't write todo items (AGENT_SESSION_NAME is " .. name .. "); ask the controller")
+  end
+  local r = util.run({ "git", "rev-parse", "--show-toplevel" }, { stderr = false })
+  local top = r.ok and util.strip_newlines(r.stdout) or ""
+  if top ~= "" and top ~= cfg.root and util.dirname(top) == cfg.worktrees then
+    util.die("agents don't write todo items (this is agent worktree " .. util.basename(top) .. "); ask the controller")
   end
 end
 
@@ -196,7 +247,7 @@ local function add(argv, cfg, usage, path)
     end
   end
   if line == nil or (detail and detail_file) then usage() end
-  line = M.clean_line(line)
+  line = M.clean_line(M.utf8_clean(line))
   if line == "" then util.die("todo add: the line is empty") end
   if detail_file then
     local p = detail_file
@@ -204,7 +255,12 @@ local function add(argv, cfg, usage, path)
     detail = util.read(p)
     if detail == nil then util.die("can't read " .. detail_file) end
   end
-  refuse_agents()
+  if detail then detail = M.utf8_clean(M.cap_detail(detail)) end
+  if where then
+    where = M.clean_line(M.utf8_clean(where))
+    if where == "" then where = nil end
+  end
+  refuse_agents(cfg)
   util.must({ "mkdir", "-p", cfg.state })
   local id = with_lock(path, function()
     local data = load_for_write(path)
@@ -222,7 +278,7 @@ end
 local function done(argv, cfg, path, usage)
   local id = argv[3]
   if id == nil or argv[4] ~= nil then usage() end
-  refuse_agents()
+  refuse_agents(cfg)
   util.must({ "mkdir", "-p", cfg.state })  -- for the lock; a missing store is then "no todo item"
   local found = with_lock(path, function()
     local data = load_for_write(path)
@@ -289,7 +345,7 @@ local function list(argv, cfg, usage, path)
     end
     for i, item in ipairs(items) do it[i] = item_object(item) end
     io.stdout:write(util.json(util.json_object({ { "repo", repo }, { "blocked", b }, { "blocked_read", rex_err == nil },
-                                               { "items", it } })), "\n")
+                                               { "items", it }, { "items_read", data ~= nil } })), "\n")
   else
     local out = { "Your turn in " .. repo .. " (this repo only)" }
     if rex_err then

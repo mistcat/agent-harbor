@@ -228,6 +228,9 @@ function TestShips:test_is_claude_follows_the_panels_rule()
   lu.assertTrue(ships.is_claude({ owner = { name = "/usr/local/bin/claude" } }))
   lu.assertFalse(ships.is_claude({ owner = { name = "node" } }))
   lu.assertFalse(ships.is_claude({ owner = { name = "" } }))  -- as rexstatus.claude_record: "" is not claude
+  lu.assertFalse(ships.is_claude({ app = "" }))  -- an app key, empty: not Claude's (claude_record)
+  lu.assertFalse(ships.is_claude({ effective_app = "", app = "" }))
+  lu.assertTrue(ships.is_claude({ effective_app = "", app = "claude-code" }))  -- an empty effective_app gives way
 end
 
 os.exit(lu.LuaUnit.run())

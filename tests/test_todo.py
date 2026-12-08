@@ -25,7 +25,8 @@ def test_an_empty_list(world):
     assert not store(world).exists()  # listing never writes
     r = todo(world, "--json")
     assert r.returncode == 0, r.stderr
-    assert json.loads(r.stdout) == {"repo": "proj", "blocked": [], "blocked_read": True, "items": []}
+    assert json.loads(r.stdout) == {"repo": "proj", "blocked": [], "blocked_read": True, "items": [],
+                                              "items_read": True}
 
 
 def test_add_list_and_done(world, tmp_path):
@@ -255,3 +256,53 @@ def test_a_write_leaves_no_token_behind(world):
 def test_todo_says_when_rex_couldnt_be_read_in_json_too(world):
     data = json.loads(todo(world, "--json").stdout)
     assert data["blocked_read"] is True
+
+
+# ---- final round ----
+
+def test_a_restored_agent_without_its_variables_is_still_refused(world):
+    from tests.test_outcomes import git
+    wt = world.worktrees / "r1"
+    git(world.repo, "worktree", "add", "-q", "-b", "agent/r1", str(wt))
+    for args in (("add", "two"), ("done", "t1")):
+        r = world.session("todo", *args, cwd=wt)
+        assert r.returncode == 1 and "agents don't write todo items" in r.stderr, r.stderr
+    assert not store(world).exists()
+    assert world.session("todo", cwd=wt).returncode == 0  # reading is fine
+    r = todo(world, "add", "from the main checkout")  # the controller is not affected
+    assert r.returncode == 0, r.stderr
+
+
+def test_a_detail_file_that_isnt_utf8_is_stored_readably(world, tmp_path):
+    from agent_panel.rexstatus import read_todo
+    f = tmp_path / "detail.bin"
+    f.write_bytes(b"ok \xff\xfe end \xe2\x82 caf\xc3\xa9")
+    assert todo(world, "add", "x", "--detail-file", str(f)).returncode == 0
+    item = json.loads(store(world).read_text(encoding="utf-8"))["items"][0]
+    assert item["detail"] == "ok �� end �� café"
+    assert read_todo(store(world)) is not None
+
+
+def test_a_huge_detail_is_cut_with_a_note(world, tmp_path):
+    from agent_panel.rexstatus import TODO_MAX_BYTES, read_todo
+    f = tmp_path / "detail.txt"
+    f.write_text("y" * (3 * TODO_MAX_BYTES))
+    assert todo(world, "add", "x", "--detail-file", str(f)).returncode == 0
+    detail = json.loads(store(world).read_text())["items"][0]["detail"]
+    assert detail.startswith("y" * 1000) and len(detail.encode()) < 70 * 1024
+    assert detail.endswith(f"[cut: the detail was {3 * TODO_MAX_BYTES} bytes; the first 65536 are kept]")
+    assert read_todo(store(world)) is not None
+
+
+def test_json_says_when_the_store_couldnt_be_read(world):
+    assert json.loads(todo(world, "--json").stdout)["items_read"] is True
+    store(world).parent.mkdir(parents=True)
+    store(world).write_text("{not json")
+    r = todo(world, "--json")
+    assert r.returncode == 1 and json.loads(r.stdout)["items_read"] is False
+
+
+def test_where_keeps_to_one_line(world):
+    todo(world, "add", "x", "--where", "pane 2\nthen\tchat")
+    assert json.loads(store(world).read_text())["items"][0]["where"] == "pane 2 then chat"
+    assert "    where: pane 2 then chat\n" in todo(world).stdout

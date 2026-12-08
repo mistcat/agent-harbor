@@ -81,8 +81,10 @@ end
 -- Whether a root record speaks for Claude, by agent-panel's rule (rexstatus.claude_record): an effective_app (else
 -- app) of claude-code; with neither, an owner named claude, or no owner name at all ("" is a name, and not claude).
 function M.is_claude(rec)
-  local app = text(rec.effective_app) or text(rec.app)
-  if app then return app == "claude-code" end
+  -- As `effective_app or app` in Python: an empty effective_app gives way to app, and an app key that is there,
+  -- even empty, decides.
+  local app = text(rec.effective_app) or rec.app
+  if type(app) == "string" then return app == "claude-code" end
   local name = type(rec.owner) == "table" and rec.owner.name or nil
   if name == nil or type(name) == "userdata" then return true end  -- absent, or JSON null
   return util.basename(tostring(name)) == "claude"
