@@ -167,51 +167,12 @@ local function refuse_agents(cfg)
   end
 end
 
-local function stale(path)
-  local t = util.mtime(path)
-  return t ~= nil and os.time() - t > M.LOCK_STALE_S
-end
-
--- Clear the lock at dir if it is stale. Only one waiter does this at a time: it holds a second lock, dir.break, and
--- checks the lock's age again under it, so a lock another waiter took a moment ago is never removed. A breaker that
--- is itself stale (its waiter died) is removed, for the next pass.
-local function break_stale(dir)
-  local breaker = dir .. ".break"
-  if not util.run({ "mkdir", breaker }, { stderr = false }).ok then
-    if stale(breaker) then util.run({ "rmdir", breaker }, { stderr = false }) end
-    return
-  end
-  if stale(dir) then util.run({ "rm", "-rf", dir }, { stderr = false }) end
-  util.run({ "rmdir", breaker }, { stderr = false })
-end
-
--- Run fn holding the store's lock, so two writes can't both read the same next_id. The lock is a directory made
--- with mkdir (atomic) holding its owner's token file. A write waits up to LOCK_WAIT_S for it, checking at most once a
--- second whether it is older than LOCK_STALE_S and, if so, clearing it (break_stale). Afterwards it removes its own
--- token and then the directory, whether fn returned or died; that rmdir can't remove a lock someone else holds now,
--- since theirs has their token in it.
+-- Run fn holding the store's lock (util.with_lock), so two writes can't both read the same next_id.
 local function with_lock(path, fn)
-  local dir = path .. ".lock"
-  local deadline = os.time() + M.LOCK_WAIT_S
-  local checked = nil
-  while not util.run({ "mkdir", dir }, { stderr = false }).ok do
-    local now = os.time()
-    if checked ~= now then
-      checked = now
-      if stale(dir) then break_stale(dir) end
-    end
-    if now >= deadline then
-      util.die("the todo list is locked (" .. dir .. "); try again, or remove that directory if no todo command runs")
-    end
-    util.run({ "sleep", "0.1" })
-  end
-  local token = dir .. "/" .. util.basename(util.tmp_name("owner"))
-  util.write_atomic(token, "")
-  local ok, result = pcall(fn)
-  os.remove(token)
-  util.run({ "rmdir", dir }, { stderr = false })
-  if not ok then error(result, 0) end
-  return result
+  return util.with_lock(path .. ".lock", { wait_s = M.LOCK_WAIT_S, stale_s = M.LOCK_STALE_S,
+    busy = function(dir)
+      return "the todo list is locked (" .. dir .. "); try again, or remove that directory if no todo command runs"
+    end }, fn)
 end
 
 -- The store for writing: dies when it can't be parsed, so it is never overwritten.

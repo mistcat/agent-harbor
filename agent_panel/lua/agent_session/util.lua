@@ -249,6 +249,50 @@ function M.mtime(path)
   return nil
 end
 
+local function lock_stale(path, stale_s)
+  local t = M.mtime(path)
+  return t ~= nil and os.time() - t > stale_s
+end
+
+-- Clear the lock at dir if it is stale. Only one waiter does this at a time: it holds a second lock, dir.break, and
+-- checks the lock's age again under it, so a lock another waiter took a moment ago is never removed. A breaker that
+-- is itself stale (its waiter died) is removed, for the next pass.
+local function break_stale(dir, stale_s)
+  local breaker = dir .. ".break"
+  if not M.run({ "mkdir", breaker }, { stderr = false }).ok then
+    if lock_stale(breaker, stale_s) then M.run({ "rmdir", breaker }, { stderr = false }) end
+    return
+  end
+  if lock_stale(dir, stale_s) then M.run({ "rm", "-rf", dir }, { stderr = false }) end
+  M.run({ "rmdir", breaker }, { stderr = false })
+end
+
+-- Run fn holding the lock dir: a directory made with mkdir (atomic) holding its owner's token file. A caller waits
+-- up to opts.wait_s for it, checking at most once a second whether it is older than opts.stale_s (by its mtime)
+-- and, if so, clearing it (break_stale); then it dies with opts.busy(dir). Afterwards it removes its own token and
+-- then the directory, whether fn returned or died; that rmdir can't remove a lock someone else holds now, since
+-- theirs has their token in it. The lock's parent directory must exist.
+function M.with_lock(dir, opts, fn)
+  local deadline = os.time() + opts.wait_s
+  local checked = nil
+  while not M.run({ "mkdir", dir }, { stderr = false }).ok do
+    local now = os.time()
+    if checked ~= now then
+      checked = now
+      if lock_stale(dir, opts.stale_s) then break_stale(dir, opts.stale_s) end
+    end
+    if now >= deadline then M.die(opts.busy(dir)) end
+    M.run({ "sleep", "0.1" })
+  end
+  local token = dir .. "/" .. M.basename(M.tmp_name("owner"))
+  M.write_atomic(token, "")
+  local ok, result = pcall(fn)
+  os.remove(token)
+  M.run({ "rmdir", dir }, { stderr = false })
+  if not ok then error(result, 0) end
+  return result
+end
+
 -- `[[ -f path ]]`: a readable regular file (a directory opens but can't be read).
 function M.is_file(path)
   local f = io.open(path, "rb")
