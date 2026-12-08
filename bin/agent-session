@@ -162,7 +162,10 @@ for a in "$@"; do json_str "$a"; json+="$sep$REPLY"; sep=","; done
 argv_end=${#json} # where the argv list ends: what follows is the same for any step (see inbox)
 json_str "$PWD"; json+="],\"cwd\":$REPLY"
 json_str "$HERE"; json+=",\"bin_dir\":$REPLY"
-json_str "$journal"; json+=",\"journal\":$REPLY,\"env\":{"
+json_str "$journal"; json+=",\"journal\":$REPLY"
+# Whether stdin is a terminal: `queue setup` with no flags asks its questions only then.
+if [[ -t 0 ]]; then json+=',"stdin_tty":true'; else json+=',"stdin_tty":false'; fi
+json+=',"env":{'
 sep=""
 for v in AGENT_SESSION_NAME AGENT_SESSION_INBOX AGENT_SESSION_CONTROLLER_MODEL AGENT_SESSION_ADVISOR_MODEL AGENT_SESSION_PANEL \
          CLAUDE_CONFIG_DIR XDG_STATE_HOME HOME SHELL PATH; do

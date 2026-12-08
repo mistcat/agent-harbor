@@ -884,9 +884,31 @@ local function print_list(cfg, v)
   if #out > 0 then io.stdout:write(table.concat(out, "\n"), "\n") end
 end
 
+M.NOTICE = [[
+agent-session: queue: this repo has no deploy or merge setup yet. It carries on with manual marks.
+  agent-session queue setup            (asks)
+  agent-session queue setup --deploy-ref <ref> [--merge-check git|gh|manual]
+  agent-session queue setup --deploy-tag '<glob>'
+  agent-session queue setup --manual
+]]
+
+-- The first-use notice: once per repo (marker $STATE/queue-notice-shown), on stderr, while no deploy mode is
+-- recorded; never for --json, setup, help or __refresh.
+local function notice(cfg, sub)
+  if cfg.deploy_mode ~= nil or sub == "--json" or sub == "setup" or sub == "help" or sub == "__refresh" then return end
+  local marker = M.path(cfg, "queue-notice-shown")
+  if util.read(marker) ~= nil then return end
+  io.stderr:write(M.NOTICE)
+  io.stderr:flush()
+  util.run({ "mkdir", "-p", cfg.state }, { stderr = false })
+  util.write_atomic(marker, os.date("!%Y-%m-%dT%H:%M:%SZ") .. "\n")
+end
+
 function M.queue(args, cfg)
   local argv = args.argv
   local sub = argv[2]
+  notice(cfg, sub)
+  if sub == "setup" then return require("agent_session.queue_setup").setup(args, cfg, usage) end
   if sub == nil or sub == "--json" then
     if argv[3] ~= nil then usage() end
     local v = M.view(cfg, { rex_state = sub == nil })
