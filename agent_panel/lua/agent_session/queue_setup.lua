@@ -217,7 +217,7 @@ function M.setup(args, cfg, usage)
         items = cards and model.from_source(cards, {}, {}, now) or nil
       end
       if err then
-        if #q.items > 0 and not (cfg.queue_source and cfg.queue_source.spec == src.spec) then
+        if #q.items > 0 and not config.same_source(cfg.queue_source, src) then
           util.die("source: " .. err .. "; nothing changed, since the local items couldn't be carried over")
         end
         warnings[#warnings + 1] = "source: " .. err
@@ -236,8 +236,8 @@ function M.setup(args, cfg, usage)
         items = r.cards
       end
     end
-    -- The same source as now: its overlay already belongs to it (departed cards and their merges included).
-    local same = cfg.queue_source and cfg.queue_source.spec == src.spec
+    -- The same source as now, however written: its overlay already belongs to it (departed cards and their merges included).
+    local same = config.same_source(cfg.queue_source, src)
     if items and #q.items > 0 and not same then
       local entries, dropped = carry_over(q, items)
       for _, id in ipairs(dropped) do out[#out + 1] = "dropped local item '" .. id .. "' (no matching card)" end

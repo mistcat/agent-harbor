@@ -149,6 +149,16 @@ function M.validate(key, val)
   return VALIDATE[key](val)
 end
 
+-- Whether two parsed QUEUE_SOURCE values name the same source, however each was written: GitHub owners compare
+-- without case; filters and headings are already trimmed, and the heading defaulted, by parse_source.
+function M.same_source(a, b)
+  if not a or not b or a.type ~= b.type then return false end
+  if a.type == "gh-project" then
+    return a.owner:lower() == b.owner:lower() and a.number == b.number and a.field == b.field and a.value == b.value
+  end
+  return a.path == b.path and a.heading == b.heading
+end
+
 -- Apply the KEY=value lines of the file at path (if it is a file) to cfg.
 function M.parse(cfg, path)
   if not util.is_file(path) then return end

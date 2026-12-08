@@ -6,6 +6,8 @@ import shutil
 import time
 from pathlib import Path
 
+import pytest
+
 from tests import fakegh
 from tests.queuehelp import conf, q, qjson, setup_done, state_file, wait_for  # noqa: F401  (autouse fixture)
 from tests.test_outcomes import git, new, tool_links
@@ -404,6 +406,57 @@ def test_setup_with_the_same_source_keeps_the_overlay(world):
     before = json.loads(state_file(world, "queue.json").read_text())["items"]
     r = q(world, "setup", "--manual", "--source", "gh-project acme/7 List=Focus")
     assert r.returncode == 0 and "dropped" not in r.stdout
+    assert json.loads(state_file(world, "queue.json").read_text())["items"] == before
+
+
+def departed_done_card(world):
+    """def-127 linked and done, then gone from the board. Returns queue.json's items."""
+    source(world)
+    fakegh.install(world, pages=two_pages(CARDS))
+    q(world, "sync")
+    q(world, "link", "def-127", "a9")
+    q(world, "done", "def-127")
+    fakegh.install(world, pages=two_pages(CARDS[1:]))
+    q(world, "sync")
+    qjson(world)
+    return json.loads(state_file(world, "queue.json").read_text())["items"]
+
+
+@pytest.mark.parametrize("spec", ["gh-project Acme/7 List=Focus", "gh-project acme/7  List=Focus",
+                                  "gh-project acme/7 List = Focus"])
+def test_setup_with_the_same_board_written_differently_keeps_the_overlay(world, spec):
+    before = departed_done_card(world)
+    assert any(o["key"] == "PVTI_test_1" for o in before)
+    r = q(world, "setup", "--manual", "--source", spec)
+    assert r.returncode == 0 and "dropped" not in r.stdout, r.stdout + r.stderr
+    assert json.loads(state_file(world, "queue.json").read_text())["items"] == before
+
+
+def test_setup_with_the_same_board_written_differently_and_gh_failing_only_warns(world):
+    before = departed_done_card(world)
+    fakegh.install(world)                                                # exits 97
+    r = q(world, "setup", "--manual", "--source", "gh-project Acme/7 List=Focus")
+    assert r.returncode == 0 and "dropped" not in r.stdout, r.stdout + r.stderr
+    assert json.loads(state_file(world, "queue.json").read_text())["items"] == before
+    qjson(world)
+    fakegh.install(world, pages=two_pages(CARDS[1:]))
+    assert q(world, "sync").returncode == 0
+    qjson(world)
+    assert json.loads(state_file(world, "queue.json").read_text())["items"] == before
+
+
+def test_setup_with_the_same_roadmap_and_its_default_heading_written_out_keeps_the_overlay(world):
+    conf(world, "QUEUE_SOURCE=roadmap-file ROADMAP.md\n")
+    (world.repo / "ROADMAP.md").write_text("# Roadmap\n\n| ID | Title |\n|---|---|\n| feat-1 | One |\n"
+                                           "| feat-2 | Two |\n")
+    qjson(world)
+    q(world, "link", "feat-1", "a1")
+    (world.repo / "ROADMAP.md").write_text("# Roadmap\n\n| ID | Title |\n|---|---|\n| feat-2 | Two |\n")
+    qjson(world)
+    before = json.loads(state_file(world, "queue.json").read_text())["items"]
+    assert before
+    r = q(world, "setup", "--manual", "--source", 'roadmap-file ROADMAP.md "Roadmap"')
+    assert r.returncode == 0 and "dropped" not in r.stdout, r.stdout + r.stderr
     assert json.loads(state_file(world, "queue.json").read_text())["items"] == before
 
 
