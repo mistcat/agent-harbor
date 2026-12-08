@@ -53,15 +53,18 @@ def inbox_mark(snap: Snapshot, short: bool = False) -> Text:
 
 
 def fit_header(base: Text, snap: Snapshot, width: int) -> Text:
-    """The header with the inbox mark kept in view: whole when it fits in `width` (0: unknown), else the short
-    mark, with the rest cut to make room for it."""
+    """The header with the inbox mark kept in view, measured in cells: whole when it fits in `width` (0: unknown),
+    else the short mark with the rest cut (`…`) to make room, else the dot alone."""
     mark = inbox_mark(snap)
-    if not mark or width <= 0 or len(base) + len(mark) <= width:
+    if not mark or width <= 0 or base.cell_len + mark.cell_len <= width:
         return base + mark
     mark = inbox_mark(snap, short=True)
-    if len(base) + len(mark) > width:
+    room = width - mark.cell_len
+    if room <= 0:  # narrower than the short mark: the dot alone (Rich won't truncate to nothing)
+        return mark[len(mark) - 1:]
+    if base.cell_len > room:
         base = base.copy()
-        base.truncate(max(width - len(mark), 0), overflow="ellipsis")
+        base.truncate(room, overflow="ellipsis")
     return base + mark
 
 

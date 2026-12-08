@@ -248,3 +248,22 @@ def test_a_controllers_header_at_50_columns_shows_the_mark(tmp_path):
     plain, width = asyncio.run(go())
     assert len(plain) <= width and plain.endswith(" · inbox ○")
 
+
+def test_a_header_narrower_than_the_short_mark_shows_only_what_fits():
+    from rich.text import Text
+    base = Text("agent-panel · 1a2b3c4d · agent-harbor")
+    for width in range(1, 12):
+        out = fit_header(base, snap(True), width)
+        assert out.cell_len <= width, width
+        assert "●" in out.plain, width  # the dot always shows
+    assert fit_header(base, snap(False), 1).plain == "○"
+
+
+def test_a_wide_character_repo_name_cannot_push_the_mark_off():
+    from rich.text import Text
+    base = Text("agent-panel · 1a2b3c4d · 港口港口港口港口 · 5 ships")  # each 港/口 takes two cells
+    for width in (20, 30, 40, 50, 60):
+        out = fit_header(base, snap(True), width)
+        assert out.cell_len <= width, (width, out.plain)
+        assert "●" in out.plain, width
+    assert fit_header(base, snap(True), 80).plain.endswith(" · inbox ● watching")
