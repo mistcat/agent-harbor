@@ -33,6 +33,8 @@
 # not blocked any more, `__app collapse` folds it away again. Sessions are tracked by ID, and it only
 # collapses sessions it expanded itself, which it remembers in memory only: a restarted follower
 # forgets them, and folds away only the sessions it sees blocked (and so expands) itself.
+# Rex can't say whether a session is already open, so a session opened by hand whose agent then
+# blocks is folded away again too, once the block clears.
 # The controller is never touched. Each call runs in the background with stdio on /dev/null, is cut
 # off after 10 seconds (its rex calls take about 2 s at most), and never changes what the follower
 # prints or when.
