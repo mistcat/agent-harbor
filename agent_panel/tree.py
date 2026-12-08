@@ -61,6 +61,21 @@ def detail_parts(a: Agent, now: float) -> list[str]:
     return parts
 
 
+def idle_for(a: Agent, now: float) -> float | None:
+    """How long an idle agent ship has been idle (its root only; not the flagship, not the controller's row): from the
+    newer of its transcript's last entry and, when Rex decides the row, Rex's record time. None without either, and
+    for a row Rex marks as an error."""
+    if a.parent_id is not None or not a.ship or a.controller or a.status != "idle":
+        return None
+    if a.rex_state == "error" and a.state_from == "rex":  # the row says ✗, not idle
+        return None
+    times = [_epoch(a.last_entry_at)]
+    if a.state_from == "rex":
+        times.append(_epoch(a.rex_since))
+    known = [t for t in times if t is not None]
+    return max(now - max(known), 0.0) if known else None
+
+
 def _detail_line(parts: list[str], width: int) -> Text:
     line = DETAIL_PREFIX + " · ".join(parts)
     if cell_len(line) > width:
@@ -96,17 +111,23 @@ def _mark(a: Agent, frame: int) -> str:
     return "·"
 
 
-def _row(a: Agent, last: bool, width: int, frame: int) -> Text:
+def _row(a: Agent, last: bool, width: int, frame: int, now: float | None = None) -> Text:
     prefix, mark = _prefix(a, last, frame), _mark(a, frame)
+    idle = None if now is None else idle_for(a, now)
+    idle_text = "" if idle is None else f" · idle {fmt_age(idle)}"
     burn = fmt_burn(a.burn)
     label = a.label + ("" if a.linked else " ?")
     eff = f" {a.effort}" if a.effort else ""
     show_bar = True
 
     def fixed() -> int:
-        return len(prefix) + len(a.model) + len(" · ") + len(eff) + (6 if show_bar else 0) + 1 + len(burn) + 1 + len(mark)
+        return (len(prefix) + len(a.model) + len(" · ") + len(eff) + (6 if show_bar else 0) + 1 + len(burn) + 1
+                + len(mark) + len(idle_text))
 
-    # Truncate order: label first, then effort, then the burn bar, then a blocked ship's kind.
+    # Truncate order: an idle ship's idle time first (it shows only beside the whole label), then the label, then
+    # effort, then the burn bar, then a blocked ship's kind.
+    if idle_text and len(label) > width - fixed():
+        idle_text = ""
     room = width - fixed()
     if room < MIN_LABEL:
         eff = ""
@@ -132,6 +153,8 @@ def _row(a: Agent, last: bool, width: int, frame: int) -> Text:
         t.append(" " + bar(a.burn), style=model_color(a.model) if a.status != "done" else "dim")
     t.append(f" {burn}", style=style)
     t.append(f" {mark}", style="green" if a.status == "done" else BLOCKED_STYLE if a.status == "blocked" else model_color(a.model))
+    if idle_text:
+        t.append(idle_text, style="dim")
     return t
 
 
@@ -167,7 +190,7 @@ def render_tree(agents: list[Agent], width: int, frame: int, advisor_model: str 
             if b.depth == a.depth:
                 sibling_after = True
                 break
-        lines.append((_row(a, not sibling_after, width, frame), False))
+        lines.append((_row(a, not sibling_after, width, frame, now), False))
         if now is not None and a.parent_id is None and width >= DETAIL_MIN_WIDTH:
             parts = detail_parts(a, now)
             if parts:

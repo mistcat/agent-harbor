@@ -34,6 +34,7 @@ class Agent:
     rex_since: str | None = None
     has_transcript: bool = True  # False: a ship Rex lists before its Claude wrote a transcript (a bare root)
     state_from: Literal["rex", "transcript", "none"] = "transcript"  # where `status` came from ("none": no source)
+    last_entry_at: str | None = None  # a root: its transcript's last entry's timestamp (for `idle 12m`)
 
     @property
     def flagship(self) -> bool:
