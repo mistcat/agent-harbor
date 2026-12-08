@@ -688,3 +688,60 @@ def test_a_record_another_program_left_doesnt_drive_the_ship(tmp_path):
     fleet, _, _ = fleet_with(tmp_path, {"alpha": claude("done", owner={"pid": 9, "name": "cargo"})})
     a = roots(fleet.poll())["alpha"]
     assert (a.status, a.state_from, a.rex_state) == ("running", "transcript", None)
+
+
+# ---- A Rex `working` record that outlived its Claude (review 2, item 1) ----
+
+def ended_fleet(tmp_path, record, cwd="root", transcript_entries=None, who=None):
+    """Alpha's (or root's) transcript ended its turn at T0 and has been quiet since; Rex says `record`."""
+    from agent_panel.session import slug_dir
+    from tests.test_session import T0, session_file
+    from tests.test_transcript import ended
+    root, (alpha, beta) = repo_with_worktrees(tmp_path)
+    cfg = tmp_path / "cfg"
+    paths = {"root": root, "alpha": alpha}
+    for name, p in paths.items():
+        session_file(slug_dir(p, cfg), transcript_entries or [ended()], mtime=T0, sid="s-" + name)
+    who = who or ("controller" if cwd == "root" else "alpha")
+    run = FakeRunner(ships_json(root, {"alpha": alpha, "beta": beta}, {who: record}))
+    return Fleet(paths[cwd], cfg, rex=RexStatus(runner=run, exe=EXE, background=False)), T0
+
+
+def iso(epoch):
+    from datetime import datetime, timezone
+    return datetime.fromtimestamp(epoch, timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def test_an_old_working_record_yields_to_an_ended_quiet_transcript(tmp_path):
+    """Claude was killed mid-turn and its hook never ran: Rex still says working, with an old updated_at."""
+    from tests.test_session import T0
+    fleet, _ = ended_fleet(tmp_path, claude("working", at=iso(T0 - 60)), cwd="alpha")
+    a = fleet.poll(now=T0 + 3600).agents[0]  # the flagship of alpha's panel
+    assert (a.status, a.state_from) == ("idle", "transcript")
+
+
+def test_an_old_working_record_yields_on_another_ship_too(tmp_path):
+    from tests.test_session import T0
+    fleet, _ = ended_fleet(tmp_path, claude("working", at=iso(T0 - 60)), cwd="root", who="alpha")
+    a = roots(fleet.poll(now=T0 + 3600))["alpha"]  # alpha, seen from the controller's panel
+    assert (a.status, a.state_from) == ("idle", "transcript")
+    fleet, _ = ended_fleet(tmp_path / "c", claude("working", at=iso(T0 - 60)), cwd="root")
+    assert fleet.poll(now=T0 + 3600).agents[0].status == "idle"  # the controller's own flagship
+
+
+def test_a_recent_working_record_still_runs_the_ship(tmp_path):
+    from tests.test_session import T0
+    now = T0 + 3600
+    fleet, _ = ended_fleet(tmp_path, claude("working", at=iso(now - 2)), cwd="alpha")
+    a = fleet.poll(now=now).agents[0]
+    assert (a.status, a.state_from) == ("running", "rex")
+
+
+def test_an_old_working_record_runs_a_ship_whose_turn_is_open(tmp_path):
+    """A 40-minute tool call: the transcript has gone quiet past its bounds, but the turn isn't over."""
+    from tests.test_session import T0
+    from tests.test_transcript import tool_use
+    fleet, _ = ended_fleet(tmp_path, claude("working", at=iso(T0 - 60)), cwd="alpha",
+                           transcript_entries=[tool_use("t1")])
+    a = fleet.poll(now=T0 + 40 * 60).agents[0]
+    assert (a.status, a.state_from) == ("running", "rex")

@@ -15,7 +15,7 @@ from pathlib import Path
 
 from agent_panel.model import Agent
 from agent_panel.rexstatus import AGENT_REFRESH_S, REFRESH_S, RexStatus, claude_record, state_fresh_s
-from agent_panel.session import Snapshot, Watcher, resolve_project
+from agent_panel.session import MAIN_RUNNING_S, Snapshot, Watcher, _epoch, resolve_project
 
 RESCAN_S = 5.0  # how often `git worktree list` is re-run
 
@@ -97,12 +97,18 @@ def ship_at(read: dict | None, path: Path) -> dict | None:
     return None
 
 
-def _apply_rex(a: Agent, ship: dict, fresh: bool = True) -> Agent:
+def _apply_rex(a: Agent, ship: dict, fresh: bool = True, now: float | None = None,
+               turn_ended: bool | None = None) -> Agent:
     """A ship's root with what Rex says of it: open, and its Claude's state, message and since (a record that isn't
     Claude's, or has an unknown state, is ignored). Rex's `blocked` marks it blocked. A root with no transcript takes
     its status from Rex alone (working runs, anything else is idle). With a `fresh` read (state_fresh_s), Rex also
     decides running and idle for a root with a transcript: working runs; idle, done and error stop it, unless the
-    transcript says it only keeps watch. An older read leaves that to the transcript."""
+    transcript says it only keeps watch. An older read leaves that to the transcript.
+
+    A `working` record can outlive its Claude (killed mid-turn, its hook never ran). So one whose own updated_at is
+    older than MAIN_RUNNING_S (the quiet after which the transcript itself calls a session idle) yields to a
+    transcript whose turn has ended and that is idle on its own terms (no open tool, no reply owed, no live watch).
+    `turn_ended` is the flagship's (it lives on its Snapshot); other roots carry their own."""
     st = claude_record(ship) or {}
     is_open = ship.get("open")
     state = st.get("state")
@@ -115,6 +121,10 @@ def _apply_rex(a: Agent, ship: dict, fresh: bool = True) -> Agent:
         return replace(a, status="running" if state == "working" else "idle", state_from="rex" if st else "none")
     if st and fresh:
         if state == "working":
+            since = _epoch(st.get("updated_at"))
+            ended = a.turn_ended if turn_ended is None else turn_ended
+            if now is not None and since is not None and now - since > MAIN_RUNNING_S and ended and a.status == "idle":
+                return a  # the record outlived its Claude: the transcript decides
             return replace(a, status="running", watching=False, state_from="rex")
         return replace(a, status="running" if a.watching else "idle", state_from="rex")
     return a
@@ -288,7 +298,7 @@ class Fleet:
                 agents.append(_bare_root(key, path, controller, listed))
         for i, path in paths.items():
             if (listed := ship_at(read_for(path), path)) is not None:
-                agents[i] = _apply_rex(agents[i], listed, fresh_for(path))
+                agents[i] = _apply_rex(agents[i], listed, fresh_for(path), now, snap.turn_ended if i == 0 else None)
         landed, self._landed = tuple(self._landed), []
         age = self.rex.age(self._main) if self.rex is not None and self._main is not None else None
         # Without agent-session to ask (no exe), the panel shows transcripts alone: Rex isn't expected.
