@@ -6,7 +6,7 @@ import os
 import time
 from pathlib import Path
 
-from agent_panel.app import AgentPanelApp, inbox_mark
+from agent_panel.app import AgentPanelApp, fit_header, inbox_mark
 from agent_panel.fleet import Fleet
 from agent_panel.rexstatus import BACKOFF_S, STALE_S, RexStatus, heartbeat_path, inbox_watching, read_heartbeat
 from agent_panel.session import Snapshot
@@ -163,7 +163,7 @@ def test_a_controllers_header_shows_the_mark(tmp_path):
     from tests.test_app import OneSnapshot
 
     async def run(watching):
-        app = AgentPanelApp(OneSnapshot(snap(watching)), tmp_path)
+        app = AgentPanelApp(OneSnapshot(snap(watching)), tmp_path / "proj")
         async with app.run_test(size=(80, 20)) as pilot:
             await pilot.pause(0.7)
             return app.query_one("#header").content
@@ -173,3 +173,31 @@ def test_a_controllers_header_shows_the_mark(tmp_path):
     assert any(on.plain[s.start:s.end] == "●" and str(s.style) == "green" for s in on.spans)
     assert asyncio.run(run(False)).plain.endswith(" · inbox ○ not watching")
     assert "inbox" not in asyncio.run(run(None)).plain
+
+
+def test_a_narrow_header_keeps_the_mark_in_view():
+    from rich.text import Text
+    base = Text("agent-panel · 1a2b3c4d · agent-harbor · 5 ships")  # 47 columns
+    assert fit_header(base, snap(True), 80).plain == base.plain + " · inbox ● watching"
+    assert fit_header(base, snap(False), 58).plain == base.plain + " · inbox ○"
+    cut = fit_header(base, snap(True), 48)
+    assert len(cut) == 48 and cut.plain.endswith("… · inbox ●")
+    assert fit_header(base, snap(None), 20).plain == base.plain  # no mark: the header as before
+    assert fit_header(base, snap(True), 0).plain.endswith(" · inbox ● watching")  # width unknown yet
+
+
+def test_a_controllers_header_at_50_columns_shows_the_mark(tmp_path):
+    from tests.test_app import OneSnapshot
+    from tests.test_tree import ag
+    agents = [ag("main", None, 0, "main"), *[ag(f"s{i}/main", None, 0, f"s{i}", ship=f"s{i}") for i in range(4)]]
+    s = Snapshot("1a2b3c4d5e", agents, 0, None, controller=True, inbox_watching=False)
+
+    async def go():
+        app = AgentPanelApp(OneSnapshot(s), tmp_path / "agent-harbor")
+        async with app.run_test(size=(50, 20)) as pilot:
+            await pilot.pause(0.7)
+            h = app.query_one("#header")
+            return h.content.plain, h.size.width
+
+    plain, width = asyncio.run(go())
+    assert len(plain) <= width and plain.endswith(" · inbox ○")

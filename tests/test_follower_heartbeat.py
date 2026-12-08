@@ -122,3 +122,22 @@ def test_an_unwritable_directory_changes_nothing_the_follower_does(rig, tmp_path
     assert not (locked / "inbox.heartbeat").exists()
     assert bad == ok
     assert ok[0].startswith("== alpha-100\n") and ok[1] == ""
+
+
+def test_the_launcher_and_ships_agree_on_where_the_beat_is(world):
+    """Through the real launcher on a private Rex server: the panel's path (from `__ships`' inbox key) is the one
+    the follower writes."""
+    import json
+    from agent_panel.rexstatus import heartbeat_path
+    from tests.test_agent_session import Follower
+
+    r = world.session("__ships", "--json")
+    assert r.returncode == 0, r.stderr
+    hb = heartbeat_path(json.loads(r.stdout)["inbox"])
+    f = Follower(world)
+    try:
+        wait_for(hb.exists)
+        assert beat_of(hb)["pid"].isdigit() and beat_of(hb)["interval"] == "0.2"
+    finally:
+        f.stop()
+        f.proc.wait(timeout=5)

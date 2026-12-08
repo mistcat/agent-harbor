@@ -40,18 +40,29 @@ def rex_mark(snap: Snapshot) -> str:
     return ""
 
 
-def inbox_mark(snap: Snapshot) -> Text:
-    """The header's inbox follower mark (Snapshot.inbox_watching): empty when the snapshot has none."""
+def inbox_mark(snap: Snapshot, short: bool = False) -> Text:
+    """The header's inbox follower mark (Snapshot.inbox_watching): empty when the snapshot has none. `short` leaves
+    out the words after the dot."""
     if snap.inbox_watching is None:
         return Text("")
     t = Text(" · inbox ")
-    if snap.inbox_watching:
-        t.append("●", style="green")
-        t.append(" watching", style="dim")
-    else:
-        t.append("○", style="red")
-        t.append(" not watching", style="dim")
+    t.append("●" if snap.inbox_watching else "○", style="green" if snap.inbox_watching else "red")
+    if not short:
+        t.append(" watching" if snap.inbox_watching else " not watching", style="dim")
     return t
+
+
+def fit_header(base: Text, snap: Snapshot, width: int) -> Text:
+    """The header with the inbox mark kept in view: whole when it fits in `width` (0: unknown), else the short
+    mark, with the rest cut to make room for it."""
+    mark = inbox_mark(snap)
+    if not mark or width <= 0 or len(base) + len(mark) <= width:
+        return base + mark
+    mark = inbox_mark(snap, short=True)
+    if len(base) + len(mark) > width:
+        base = base.copy()
+        base.truncate(max(width - len(mark), 0), overflow="ellipsis")
+    return base + mark
 
 
 class AgentPanelApp(App):
@@ -164,8 +175,8 @@ class AgentPanelApp(App):
         fleet = f" · {ships} ships" if ships > 1 else ""
         done = f" · {retired} done" if retired else ""
         sid = f" · {snap.session_id[:8]}" if snap.session_id else ""  # none yet: a ship Rex lists before its transcript
-        self._show(header, Text(f"agent-panel{sid} · {self.waiting_dir.name}{fleet}{done}{rex_mark(snap)}")
-                   + inbox_mark(snap))
+        self._show(header, fit_header(Text(f"agent-panel{sid} · {self.waiting_dir.name}{fleet}{done}{rex_mark(snap)}"),
+                                      snap, header.size.width))
         width = tree.size.width or self.size.width
         rendered = render_tree(agents, width, self.frame, snap.advisor_model, now=time.time(),
                                max_lines=tree_max_lines(self.size.height))
