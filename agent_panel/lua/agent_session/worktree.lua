@@ -183,7 +183,9 @@ local function start_ref(cfg)
     if id == "" then return nil end
     return id
   end
-  local theirs = sha("refs/remotes/" .. remote)
+  -- What the fetch just brought: with a narrow fetch refspec only FETCH_HEAD moves, and a stale
+  -- origin/<base> could make the local base look ahead. The remote ref when FETCH_HEAD is missing.
+  local theirs = sha("FETCH_HEAD") or sha("refs/remotes/" .. remote)
   if cfg.merge_target ~= "origin" and theirs then
     local ours = sha("refs/heads/" .. cfg.base)
     if ours then
@@ -199,7 +201,7 @@ local function start_ref(cfg)
     end
   end
   util.say("== Starting from " .. remote)
-  -- Fetched just before, so it exists; the name is kept only if it somehow doesn't (git then says why).
+  -- Fetched just before, so it exists; the name is used only if it somehow doesn't (git then says why).
   return theirs or remote, remote
 end
 
@@ -342,7 +344,6 @@ function M.new(args, cfg, usage)
   return 0
 end
 
-local resolve = util.realpath
 
 -- The path checks before anything in a worktree folder is stopped or removed (cmrails'
 -- assert_inside_worktrees): <worktrees>/<name> must be a valid agent name, not a symlink, resolve
@@ -352,22 +353,22 @@ local function check_path(cfg, name)
   local path = cfg.worktrees .. "/" .. name
   if not is_valid_name(name) then return nil, "'" .. name .. "' isn't a valid agent name; not touching " .. path end
   if util.test("-L", path) then return nil, path .. " is a symlink; not touching it" end
-  local real, worktrees_real = resolve(path), resolve(cfg.worktrees)
+  local real, worktrees_real = util.realpath(path), util.realpath(cfg.worktrees)
   if not real or not worktrees_real then return nil, "can't resolve " .. path .. "; not touching it" end
   if real ~= worktrees_real .. "/" .. name then
     return nil, path .. " resolves to " .. real .. ", outside " .. cfg.worktrees .. "; not touching it"
   end
-  if real == resolve(cfg.root) then return nil, path .. " is the main checkout; not touching it" end
+  if real == util.realpath(cfg.root) then return nil, path .. " is the main checkout; not touching it" end
   return real
 end
 
 -- Whether `git worktree list` names the worktree (by its path or its real path); nil when the
 -- listing fails.
 local function git_lists(cfg, path, real)
-  local r = util.run({ "git", "-C", cfg.root, "worktree", "list", "--porcelain" }, { stderr = false })
-  if not r.ok then return nil end
-  for line in util.lines(r.stdout) do
-    if line == "worktree " .. real or line == "worktree " .. path then return true end
+  local list = util.worktree_list(cfg.root)
+  if not list then return nil end
+  for _, w in ipairs(list) do
+    if w.path == real or w.path == path then return true end
   end
   return false
 end

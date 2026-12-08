@@ -25,49 +25,13 @@ function M.worktree_names(cfg)
   return names
 end
 
--- The worktree_names that `new` made (rexids.made_by_us): the agents `__ships` lists.
+-- The worktree_names that `new` made (rexids.made_by_us): the agents `ls` and `__ships` list.
 function M.agent_names(cfg)
   local names = {}
   for _, name in ipairs(M.worktree_names(cfg)) do
     if rexids.made_by_us(cfg.worktrees .. "/" .. name) then names[#names + 1] = name end
   end
   return names
-end
-
--- The repo's linked worktrees, from one `git worktree list --porcelain` (the newline form: `-z`
--- needs git 2.36): { path, branch } each, less the main checkout (git lists it first), bare
--- entries and any whose folder is gone. branch is "" when detached, as `branch --show-current` says.
-local function linked_worktrees(cfg)
-  local list = {}
-  local r = util.run({ "git", "-C", cfg.root, "worktree", "list", "--porcelain" }, { stderr = false })
-  if not r.ok then return list end
-  local first, entry = true, {}
-  local function finish()
-    if entry.path then
-      if first then
-        first = false
-      elseif not entry.bare and not entry.prunable and util.test("-d", entry.path) then
-        list[#list + 1] = { path = entry.path, branch = entry.branch or "" }
-      end
-    end
-    entry = {}
-  end
-  for line in (r.stdout .. "\n"):gmatch("([^\n]*)\n") do
-    if line == "" then
-      finish()
-    else
-      local key, val = line:match("^(%S+) ?(.*)$")
-      if key == "worktree" then
-        entry.path = val
-      elseif key == "branch" then
-        entry.branch = (val:gsub("^refs/heads/", ""))
-      elseif key == "bare" or key == "prunable" then
-        entry[key] = true
-      end
-    end
-  end
-  finish()
-  return list
 end
 
 -- LS_VALUES columns, "<label> <value>" each, from the values setup saved ("-" when missing).
@@ -86,21 +50,42 @@ local function value_cols(cfg, wt)
   return cols
 end
 
--- Every linked worktree: the agents `new` made (rexids.made_by_us) with their Rex state, and any
--- other (a hand-made one) marked "(not managed)" in place of it. Those directly in cfg.worktrees,
--- named by folder and sorted by name, then any elsewhere, by path.
+-- Every worktree but the main checkout. The agents are agent_names' (the folders `__ships` lists, so
+-- the two always agree, even where git's record of a folder is stale), with their Rex state. Then
+-- every other worktree git lists (less bare ones and those git marks prunable, their folder gone):
+-- one directly in cfg.worktrees is "(not managed)" (`new` never made it there, or __ships would list
+-- it); one elsewhere is an agent if made_by_us says so (moved, say: named by its path, its Rex state
+-- from its saved ID), else "(not managed)". Sorted by name in cfg.worktrees, then by path.
 function M.ls(args, cfg)
   local home = util.realpath(cfg.worktrees)
-  local inside, outside = {}, {}
-  for _, w in ipairs(linked_worktrees(cfg)) do
-    -- git prints the path as it saved it; resolve it only when it doesn't match as written.
-    local dir = util.dirname(w.path)
-    if home and (dir == home or dir == cfg.worktrees or util.realpath(dir) == home) then
-      local name = util.basename(w.path)
-      local wt = cfg.worktrees .. "/" .. name
-      inside[#inside + 1] = { name = name, branch = w.branch, wt = wt, managed = rexids.made_by_us(wt) }
-    else
-      outside[#outside + 1] = { name = w.path, branch = w.branch }
+  local function in_home(path)
+    local dir = util.dirname(path)
+    return home ~= nil and (dir == home or dir == cfg.worktrees or util.realpath(dir) == home)
+  end
+  local inside, outside, agents = {}, {}, {}
+  for _, name in ipairs(M.agent_names(cfg)) do
+    local wt = cfg.worktrees .. "/" .. name
+    agents[name] = { name = name, wt = wt, managed = true, state = rexids.agent_sid(cfg, name) and "open" or "closed" }
+    inside[#inside + 1] = agents[name]
+  end
+  local list = util.worktree_list(cfg.root) or {}
+  for i = 2, #list do -- git lists the main checkout first
+    local w = list[i]
+    if not w.bare and not w.prunable then
+      if in_home(w.path) then
+        local name = util.basename(w.path)
+        if agents[name] then
+          agents[name].branch = w.branch
+        else
+          inside[#inside + 1] = { name = name, branch = w.branch }
+        end
+      elseif rexids.made_by_us(w.path) then
+        local id = rexids.saved(w.path)
+        outside[#outside + 1] = { name = w.path, branch = w.branch, wt = w.path, managed = true,
+                                  state = id and rexids.session_open(id) and "open" or "closed" }
+      else
+        outside[#outside + 1] = { name = w.path, branch = w.branch }
+      end
     end
   end
   table.sort(inside, function(a, b) return a.name < b.name end)
@@ -108,8 +93,10 @@ function M.ls(args, cfg)
   for _, e in ipairs(outside) do inside[#inside + 1] = e end
   for _, row in ipairs(inside) do
     if row.managed then
-      local state = rexids.agent_sid(cfg, row.name) and "open" or "closed"
-      io.stdout:write(string.format("%-28s %-36s %srex %s\n", row.name, row.branch, value_cols(cfg, row.wt), state))
+      -- An agent git's listing didn't match (its record is stale): its branch from the folder itself.
+      local branch = row.branch
+        or util.strip_newlines(util.sh({ "git", "-C", row.wt, "branch", "--show-current" }).stdout)
+      io.stdout:write(string.format("%-28s %-36s %srex %s\n", row.name, branch, value_cols(cfg, row.wt), row.state))
     else
       io.stdout:write(string.format("%-28s %-36s %s(not managed)\n", row.name, row.branch, value_cols(cfg, nil)))
     end

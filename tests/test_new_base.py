@@ -123,3 +123,16 @@ def test_a_tag_named_like_the_base_does_not_win(world):
     assert "== Starting from trunk (2 commits ahead of origin/trunk)\n" in r.stdout
     r = new(world, "b1", "--brief", "--prompt", "x")
     assert git(world.wt("b1"), "rev-parse", "HEAD") == local
+
+
+def test_measures_against_what_the_fetch_brought(world):
+    """With a narrow fetch refspec only FETCH_HEAD moves: a stale origin/trunk must not make the local base look
+    ahead when it has really diverged from origin."""
+    upstream = push_from_elsewhere(world, "trunk")
+    git(world.repo, "config", "remote.origin.fetch", "+refs/heads/none:refs/remotes/origin/none")
+    stale = git(world.repo, "rev-parse", "origin/trunk")
+    commit_on_trunk(world, 2)
+    r = new(world, "a1")
+    assert git(world.repo, "rev-parse", "origin/trunk") == stale != upstream  # the fetch left it stale
+    assert git(world.wt("a1"), "rev-parse", "HEAD") == upstream
+    assert "== Starting from origin/trunk\n" in r.stdout

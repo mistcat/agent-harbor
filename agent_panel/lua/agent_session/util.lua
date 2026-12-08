@@ -311,6 +311,27 @@ function M.realpath(path)
   return real
 end
 
+-- The repo's worktrees, from `git -C <root> worktree list --porcelain` (the newline form: `-z` needs
+-- git 2.36), in git's order, so the main checkout first: { path, branch, bare, prunable } each, branch
+-- "" when detached. nil when the listing fails.
+function M.worktree_list(root)
+  local r = M.run({ "git", "-C", root, "worktree", "list", "--porcelain" }, { stderr = false })
+  if not r.ok then return nil end
+  local list, entry = {}, nil
+  for line in M.lines(r.stdout) do
+    local key, val = line:match("^(%S+) ?(.*)$")
+    if key == "worktree" then
+      entry = { path = val, branch = "" }
+      list[#list + 1] = entry
+    elseif entry and key == "branch" then
+      entry.branch = (val:gsub("^refs/heads/", ""))
+    elseif entry and (key == "bare" or key == "prunable") then
+      entry[key] = true
+    end
+  end
+  return list
+end
+
 function M.dirname(path)
   local p = path:gsub("/+$", "")
   if p == "" then return "/" end

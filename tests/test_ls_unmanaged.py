@@ -64,3 +64,32 @@ def test_ls_lists_a_dot_named_hand_made_worktree(world):
     r = world.session("ls")
     assert (r.returncode, r.stderr) == (0, "")
     assert r.stdout == unmanaged_line(".scratch", "scratch") + "\n" + ls_line("a1", "agent/a1", "open") + "\n"
+
+
+def ships(world):
+    import json
+    r = world.session("__ships", "--json")
+    assert r.returncode == 0, r.stderr
+    return [s["name"] for s in json.loads(r.stdout)["ships"]]
+
+
+def test_an_agent_git_marks_prunable_but_whose_folder_exists_stays_listed(world):
+    """Say the worktrees folder moved without `git worktree repair`: git's record points at a gone path, but the
+    agent's folder and git dir are there. `ls` lists it as `__ships` does, and not the gone path."""
+    new(world, "a1")
+    gitdir = world.repo / ".git" / "worktrees" / "a1" / "gitdir"
+    gitdir.write_text(str(world.tmp / "moved-away" / "a1" / ".git") + "\n")
+    assert "prunable" in git(world.repo, "worktree", "list", "--porcelain")
+    r = world.session("ls")
+    assert (r.returncode, r.stdout, r.stderr) == (0, ls_line("a1", "agent/a1", "open") + "\n", "")
+    assert "a1" in ships(world)
+
+
+def test_an_agent_moved_outside_the_worktrees_folder_is_still_an_agent(world):
+    new(world, "a1")
+    elsewhere = world.tmp / "elsewhere"
+    elsewhere.mkdir()
+    git(world.repo, "worktree", "move", str(world.wt("a1")), str(elsewhere / "a1"))
+    r = world.session("ls")
+    assert (r.returncode, r.stderr) == (0, "")
+    assert r.stdout == f"{str(elsewhere / 'a1'):<28} {'agent/a1':<36} rex open\n"
