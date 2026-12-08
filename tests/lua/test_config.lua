@@ -505,6 +505,11 @@ function TestQueueKeys:test_source_without_filter_and_a_value_with_spaces()
   lu.assertEquals({ s.owner, s.number, s.field, s.value }, { "acme", 7, nil, nil })
   s = parsed("QUEUE_SOURCE=gh-project acme/7 Status=In progress\n").queue_source
   lu.assertEquals({ s.field, s.value }, { "Status", "In progress" })
+  s = parsed("QUEUE_SOURCE=gh-project acme/7 List = Focus \n").queue_source
+  lu.assertEquals({ s.field, s.value }, { "List", "Focus" })
+  s = parsed("QUEUE_SOURCE=gh-project acme/7 List=Focus\n").queue_source
+  lu.assertEquals(s.name, "gh-project acme/7")
+  lu.assertEquals(parsed("QUEUE_SOURCE=roadmap-file docs/plan.md Next\n").queue_source.name, "docs/plan.md")
 end
 function TestQueueKeys:test_roadmap_file_source()
   local s = parsed("QUEUE_SOURCE=roadmap-file ROADMAP.md\n").queue_source
@@ -579,6 +584,31 @@ function TestSetKeys:test_spaced_keys_and_duplicates()
   lu.assertTrue(config.set_keys(path, { { "MERGE_CHECK", "gh" } }))
   lu.assertEquals(util.read(path), "MERGE_CHECK=gh\nKEEP=1\n")
   os.remove(path)
+end
+function TestSetKeys:test_an_unreadable_config_is_never_replaced()
+  local dir = H.tmpdir()
+  local path = dir .. "/config"
+  H.write(path, "PREFIX=zz-\nPANEL=0\n")
+  H.chmod(path, "000")
+  local ok, err = config.set_keys(path, { { "DEPLOY_MODE", "manual" } })
+  H.chmod(path, "600")
+  lu.assertNil(ok); lu.assertStrContains(err, "can't read")
+  lu.assertEquals(util.read(path), "PREFIX=zz-\nPANEL=0\n")
+  H.mkdir(dir .. "/adir")
+  ok, err = config.set_keys(dir .. "/adir", { { "DEPLOY_MODE", "manual" } })
+  lu.assertNil(ok); lu.assertNotNil(err)
+  H.rmtree(dir)
+end
+function TestSetKeys:test_a_value_that_is_not_text_is_an_error()
+  local dir = H.tmpdir()
+  for _, v in ipairs({ 3, true, {} }) do
+    local ok, err = config.set_keys(dir .. "/config", { { "QUEUE_LOW", v } })
+    lu.assertNil(ok); lu.assertStrContains(err, "QUEUE_LOW")
+  end
+  local ok, err = config.set_keys(dir .. "/config", { { 7, "x" } })
+  lu.assertNil(ok); lu.assertNotNil(err)
+  lu.assertNil(util.read(dir .. "/config"))
+  H.rmtree(dir)
 end
 function TestSetKeys:test_an_unwritable_place_is_an_error_not_a_raise()
   local ok, err = config.set_keys("/nonexistent-dir/config", { { "A", "1" } })

@@ -59,9 +59,12 @@ local function parse_source(val)
     local proj, filter = rest:match("^(%S+)%s*(.*)$")
     local owner, number = owner_number(proj or "")
     if not owner then bad() end
-    local src = { spec = val, type = "gh-project", owner = owner, number = number }
+    -- name: what refusals and "move ... in" messages call the source.
+    local src = { spec = val, type = "gh-project", owner = owner, number = number,
+                  name = "gh-project " .. owner .. "/" .. number }
     if filter ~= "" then
       local field, value = filter:match("^([^=]+)=(.+)$")
+      if field then field, value = field:match("^%s*(.-)%s*$"), value:match("^%s*(.-)%s*$") end
       if not field or not clean_text(field) or not clean_text(value) then bad() end
       src.field, src.value = field, value
     end
@@ -74,7 +77,8 @@ local function parse_source(val)
     end
     if heading:match('^".*"$') or heading:match("^'.*'$") then heading = heading:sub(2, -2) end
     if heading:find("%c") then bad() end
-    return { spec = val, type = "roadmap-file", path = path, heading = heading ~= "" and heading or "Roadmap" }
+    return { spec = val, type = "roadmap-file", path = path, name = path,
+             heading = heading ~= "" and heading or "Roadmap" }
   end
   bad()
 end
@@ -231,11 +235,29 @@ end
 -- Set or remove KEY=value lines in the config file at path, keeping every other line byte for byte.
 -- pairs_list: { { "KEY", "value" }, { "KEY2", false } }; false removes the key. An existing line for a key is
 -- replaced where it stands (later lines for it are dropped); new keys are appended. Written atomically.
--- Returns true, or nil and an error; never raises. Values are not checked here (callers use validate).
+-- Returns true, or nil and an error; never raises. A file that exists but can't be read, a key that isn't one,
+-- or a value that isn't text or false is an error and nothing is written. Values are not validated here
+-- (callers use validate).
 function M.set_keys(path, pairs_list)
-  local text = util.read(path) or ""
+  -- A file that exists but can't be read is never replaced: that would drop every key not being set.
+  local f, open_err = io.open(path, "rb")
+  local text = ""
+  if f then
+    local data = f:read("*a")
+    f:close()
+    if data == nil then return nil, "can't read " .. path end
+    text = data
+  elseif not tostring(open_err):lower():find("no such file", 1, true) then   -- host Lua and Rex word it differently
+    return nil, "can't read " .. path .. ": " .. tostring(open_err)
+  end
   local want, order = {}, {}
   for _, kv in ipairs(pairs_list) do
+    if type(kv[1]) ~= "string" or not kv[1]:match("^[A-Z][A-Z0-9_]*$") then
+      return nil, "not a config key: " .. tostring(kv[1])
+    end
+    if type(kv[2]) ~= "string" and kv[2] ~= false then
+      return nil, kv[1] .. ": a value must be text or false, not " .. type(kv[2])
+    end
     if want[kv[1]] == nil then order[#order + 1] = kv[1] end
     want[kv[1]] = kv[2]
   end

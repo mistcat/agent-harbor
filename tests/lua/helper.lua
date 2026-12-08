@@ -93,6 +93,8 @@ function H.write(path, text)
   f:close()
 end
 
+function H.chmod(path, mode) sh("chmod " .. mode .. " '" .. path .. "'") end
+
 function H.rmtree(path)
   if path:match("^/") and #path > 5 then sh("rm -rf '" .. path .. "'") end
 end
