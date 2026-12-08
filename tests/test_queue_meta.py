@@ -174,6 +174,26 @@ def test_a_closed_pr_at_the_tip_is_never_final_so_its_merge_after_a_reopen_is_se
     assert (item["merged"], item["meta"]["pr"]["state"]) == (True, "merged")
 
 
+def test_on_a_reused_branch_an_open_pr_beats_an_old_merged_one(world):
+    conf(world, "QUEUE_META=pr\n")
+    new(world, "a1")
+    q(world, "add", "One", "--agent", "a1")
+    commit(world, "a1")
+    qjson(world)
+    refresh_settled(world)
+    pushed = git(world.wt("a1"), "rev-parse", "HEAD")
+    commit(world, "a1", "more")                               # local work since the push: no PR has the tip
+    fakegh.install(world, prs={"agent/a1": [fakegh.pr(7, "MERGED", "9" * 40), fakegh.pr(8, "OPEN", pushed)]})
+    q(world, "sync")
+    assert qjson(world)["items"][0]["meta"]["pr"]["number"] == 8
+    tip = git(world.wt("a1"), "rev-parse", "HEAD")             # both at the tip: still the open one
+    fakegh.install(world, prs={"agent/a1": [fakegh.pr(8, "OPEN", tip), fakegh.pr(9, "MERGED", tip)]})
+    backdate_pr(world, "agent/a1", 301)
+    q(world, "sync")
+    pr = qjson(world)["items"][0]["meta"]["pr"]
+    assert (pr["number"], pr["state"]) == (8, "open")
+
+
 def test_a_branch_agent_after_done_still_gets_its_pr_looked_up(world):
     conf(world, "MERGE_TARGET=origin\nMERGE_CHECK=gh\n")
     git(world.repo, "branch", "topic")
@@ -258,14 +278,14 @@ def test_pr_shapes_map_to_words(world):
         "agent/a1": [fakegh.pr(3, "OPEN", None, isDraft=True, statusCheckRollup=[
             {"__typename": "CheckRun", "name": "t", "status": "IN_PROGRESS", "conclusion": None}])],
         "agent/a2": [fakegh.pr(4, "CLOSED", None, reviewDecision="CHANGES_REQUESTED", statusCheckRollup=FAILING),
-                     fakegh.pr(9, "MERGED", None), fakegh.pr(5, "OPEN", None)],      # a merged one wins
+                     fakegh.pr(9, "MERGED", None), fakegh.pr(5, "OPEN", None)],      # an open one wins
         "agent/a3": [fakegh.pr(6, "CLOSED", None), fakegh.pr(8, "CLOSED", None,
                                                              reviewDecision="CHANGES_REQUESTED",
                                                              statusCheckRollup=FAILING)]})   # else the newest
     q(world, "sync")
     pr = [i["meta"]["pr"] for i in qjson(world)["items"]]
     assert pr == [{"number": 3, "state": "draft", "review": None, "checks": "pending"},
-                  {"number": 9, "state": "merged", "review": None, "checks": None},
+                  {"number": 5, "state": "open", "review": None, "checks": None},
                   {"number": 8, "state": "closed", "review": "changes requested", "checks": "failing"}]
     assert "A1 PR #3 draft checks pending  a1" in q(world).stdout
     assert qjson(world)["items"][0]["meta"]["project"] is None

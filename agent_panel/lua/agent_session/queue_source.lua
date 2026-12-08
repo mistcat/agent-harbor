@@ -170,8 +170,8 @@ end
 
 local REVIEWS = { APPROVED = "approved", CHANGES_REQUESTED = "changes requested" }
 
--- One branch's PR, as the queue keeps it: of several, the one whose head is the branch's tip wins, then a merged
--- one, then an open one, then the newest. A branch with none gives { fetched_at } alone. nil and why when gh fails.
+-- One branch's PR, as the queue keeps it: of several, the one whose head is the branch's tip wins, then an open
+-- one, then a merged one, then the newest (an old merged PR on a reused branch never stands in for the open one). A branch with none gives { fetched_at } alone. nil and why when gh fails.
 function M.fetch_pr(cfg, branch, tip)
   local gh = M.gh()
   if not gh then return nil, "gh not found" end
@@ -184,7 +184,8 @@ function M.fetch_pr(cfg, branch, tip)
   local best, rank = nil, nil
   for _, p in ipairs(list) do
     if type(p) == "table" and tonumber(p.number) then
-      local k = (tip and p.headRefOid == tip and 4) or (p.state == "MERGED" and 3) or (p.state == "OPEN" and 2) or 1
+      local k = (tip and p.headRefOid == tip and 10 or 0)
+                + ((p.state == "OPEN" and 3) or (p.state == "MERGED" and 2) or 1)
       if not best or k > rank or (k == rank and tonumber(p.number) > tonumber(best.number)) then best, rank = p, k end
     end
   end
