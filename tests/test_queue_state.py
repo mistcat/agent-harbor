@@ -265,3 +265,82 @@ def test_done_with_no_queue_or_a_broken_one_is_unchanged(world):
     f.write_text("{nope")
     r = world.session("done", "a2")
     assert (r.returncode, r.stderr) == (0, "") and f.read_text() == "{nope"
+
+
+# Review 3 (slice 3). Finding 1: a branch has work of its own only when its reflog has a commit made on it and its tip
+# is not an ancestor of where it was created.
+
+def base_moves(world):
+    (world.repo / "base.txt").write_text(f"x {time.time()}\n")
+    git(world.repo, "add", ".")
+    git(world.repo, "commit", "-qm", "base moves")
+
+
+def test_updating_from_the_base_is_not_work(world):
+    new(world, "a1")
+    q(world, "add", "One", "--agent", "a1")
+    base_moves(world)
+    git(world.wt("a1"), "merge", "-q", "--ff-only", "trunk")   # the agent updates from the base, no work yet
+    item = qjson(world)["items"][0]
+    assert (item["merged"], item["state"]) == (False, "open")
+    r = world.session("done", "a1")
+    assert r.stdout.splitlines()[-1] == "== Deleted merged branch agent/a1"
+    assert json.loads(state_file(world, "queue.json").read_text())["items"][0]["merged_sha"] is None
+
+
+def test_work_reset_away_is_not_merged(world):
+    new(world, "a1")
+    q(world, "add", "One", "--agent", "a1")
+    commit(world, "a1")
+    git(world.wt("a1"), "reset", "-q", "--hard", "HEAD~1")   # work abandoned; nothing of it is on trunk
+    assert qjson(world)["items"][0]["merged"] is False
+    world.session("done", "a1")
+    assert json.loads(state_file(world, "queue.json").read_text())["items"][0]["merged_sha"] is None
+
+
+def test_commit_merge_then_a_first_read_is_merged(world):
+    new(world, "a1")
+    q(world, "add", "One", "--agent", "a1")
+    commit(world, "a1")
+    merge(world, "a1")
+    assert qjson(world)["items"][0]["state"] == "merged"     # no read before the merge
+
+
+# Finding 2: the recorded tip still counts once the worktree is gone.
+
+def test_an_auto_linked_item_stays_merged_after_its_worktree_is_removed(world):
+    new(world, "feat-5-x")
+    q(world, "add", "FEAT-5 : thing")
+    commit(world, "feat-5-x")
+    merge(world, "feat-5-x")
+    assert qjson(world)["items"][0]["state"] == "merged"
+    git(world.repo, "worktree", "remove", "--force", str(world.wt("feat-5-x")))
+    git(world.repo, "branch", "-D", "agent/feat-5-x")
+    assert qjson(world)["items"][0]["state"] == "merged"
+
+
+def test_an_explicit_link_on_another_branch_stays_merged_after_removal(world):
+    git(world.repo, "push", "-q", "origin", "trunk:topic")
+    new(world, "a1", "--branch", "topic")
+    q(world, "add", "One", "--agent", "a1")
+    commit(world, "a1")
+    git(world.repo, "merge", "-q", "--ff-only", "topic")
+    assert qjson(world)["items"][0]["state"] == "merged"
+    git(world.repo, "worktree", "remove", "--force", str(world.wt("a1")))
+    git(world.repo, "branch", "-D", "topic")
+    assert qjson(world)["items"][0]["state"] == "merged"
+
+
+# Finding 5: a removed item's record doesn't carry over to a new item with the same id.
+
+def test_a_new_item_with_a_removed_items_id_starts_fresh(world):
+    new(world, "a1")
+    q(world, "add", "One", "--agent", "a1")
+    commit(world, "a1")
+    merge(world, "a1")
+    qjson(world)
+    assert world.session("done", "a1").returncode == 0
+    q(world, "rm", "one")
+    q(world, "add", "One", "--agent", "a1")
+    item = qjson(world)["items"][0]
+    assert (item["merged"], item["merged_at"]) == (False, None)

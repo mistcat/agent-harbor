@@ -197,7 +197,13 @@ end
 function WRITES.rm(cfg, argv)
   local f = M.parse_op("rm", argv, 3)
   return change(cfg, function(q)
+    local key = model.find(q, f.id).key
     model.rm(q, f.id)
+    local seen, text = M.seen(cfg)                   -- its record must not carry over to a new item with this key
+    if seen[key] then
+      seen[key] = nil
+      M.save_seen(cfg, seen, text)
+    end
     return "Removed " .. f.id .. "."
   end)
 end
@@ -288,10 +294,10 @@ function M.mark_merged(cfg, agent, sha)
   end)
 end
 
--- queue-seen.json: what reads learn, by item key: { id, title, branch, sha, moved, merged_at, card_seen_at,
--- missing_since, overlay_expired }. Never queue.json.
-local SEEN_FIELDS = { "id", "title", "branch", "sha", "moved", "merged_at", "card_seen_at", "missing_since",
-                      "overlay_expired" }
+-- queue-seen.json: what reads learn, by item key: { id, title, created_at, branch, sha, moved, merged_at,
+-- card_seen_at, missing_since, overlay_expired }. Never queue.json.
+local SEEN_FIELDS = { "id", "title", "created_at", "branch", "sha", "moved", "merged_at", "card_seen_at",
+                      "missing_since", "overlay_expired" }
 
 local function encode_seen(seen)
   local keys = {}
@@ -363,14 +369,9 @@ local function worktrees(cfg)
   return out
 end
 
--- A local branch's tip, or nil; and whether it has moved since it was made (its reflog has more than one entry).
+-- A local branch's tip, or nil, and whether it has work of its own (util.branch_work).
 local function branch_tip(cfg, branch)
-  local sha = git_out(cfg, { "rev-parse", "--verify", "-q", "refs/heads/" .. branch })
-  if not sha or sha == "" then return nil, false end
-  local log = git_out(cfg, { "reflog", "show", "--format=%H", "refs/heads/" .. branch }) or ""
-  local n = 0
-  for _ in log:gmatch("[^\n]+") do n = n + 1 end
-  return sha, n > 1
+  return util.branch_work(cfg.root, branch)
 end
 
 -- Whether a landed commit is deployed: an ancestor of DEPLOY_REF, or inside a tag matching DEPLOY_TAG_PATTERN.
@@ -411,7 +412,7 @@ local function rex_facts(cfg, names, opts)
 end
 
 -- Facts for derive, from git and Rex, and the agents ({ name, open, branch, sha }, one per agent worktree `new`
--- made). Updates seen in place (tips, moved). items must already be auto-linked.
+-- made). Updates seen in place (tips, moved = has work of its own). items must already be auto-linked.
 function M.facts(cfg, items, opts, seen)
   local names = require("agent_session.inspect").agent_names(cfg)
   local wts = worktrees(cfg)
@@ -426,24 +427,34 @@ function M.facts(cfg, items, opts, seen)
   local facts = { merged = {}, deployed = {}, open = open, worktree = worktree, rex = rex_state,
                   deploy_tracked = cfg.deploy_ref ~= nil or cfg.deploy_tag_pattern ~= nil, seen = seen }
   for _, item in ipairs(items) do
-    if not item.branch and item.agent then
-      item.branch = (wts[item.agent] and wts[item.agent].branch) or ("agent/" .. item.agent)
-    end
-    local landed = item.merged_sha
-    if item.branch then
-      local s = seen[item.key] or {}
+    if not item.inferred then
+      local s = seen[item.key]
+      -- A record belongs to one item: a new item that reuses a removed one's key starts fresh.
+      if s and item.created_at and s.created_at and s.created_at ~= item.created_at then s = nil end
+      s = s or {}
       seen[item.key] = s
-      local sha, moved = branch_tip(cfg, item.branch)
-      if sha then
-        if s.sha ~= sha or s.branch ~= item.branch then s.sha, s.branch, s.moved = sha, item.branch, nil end
-        if moved and not s.moved then s.moved = true end
+      s.created_at = item.created_at or s.created_at
+      if not item.branch and item.agent then
+        item.branch = (wts[item.agent] and wts[item.agent].branch) or ("agent/" .. item.agent)
       end
-      if not landed and s.sha and s.moved and s.branch == item.branch and is_ancestor(cfg, s.sha, target) then
+      local sha, worked
+      if item.branch then sha, worked = branch_tip(cfg, item.branch) end
+      -- Once the worktree and branch are gone (or an auto link with them), the recorded branch still counts.
+      if not sha and s.branch and s.branch ~= item.branch then
+        item.branch = s.branch
+        sha, worked = branch_tip(cfg, item.branch)
+      end
+      if sha then
+        s.sha, s.branch, s.moved = sha, item.branch, worked or nil
+      end
+      local landed = item.merged_sha
+      if not landed and item.branch and s.sha and s.moved and s.branch == item.branch
+          and is_ancestor(cfg, s.sha, target) then
         landed = s.sha
         facts.merged[item.key] = s.sha
       end
+      if landed and facts.deploy_tracked and deployed(cfg, landed) then facts.deployed[item.key] = true end
     end
-    if landed and facts.deploy_tracked and deployed(cfg, landed) then facts.deployed[item.key] = true end
   end
   return facts, agents
 end

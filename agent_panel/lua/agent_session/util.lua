@@ -210,6 +210,29 @@ function M.wrap(cfg, argv)
   return out
 end
 
+-- A local branch's tip, or nil, and whether it holds work of its own: its reflog has an entry made by committing
+-- on it (a subject starting "commit" or "cherry-pick"), and its tip is not an ancestor of where it was created (the
+-- oldest reflog entry). Updating from the base (a fast-forward, a pull) is no work, and neither is work reset away.
+-- The queue's reads and `done` both use this, so they agree on what "merged" can mean.
+function M.branch_work(root, branch)
+  local ref = "refs/heads/" .. branch
+  local r = M.run({ "git", "-C", root, "rev-parse", "--verify", "-q", ref }, { stderr = false })
+  local sha = r.ok and M.strip_newlines(r.stdout) or ""
+  if sha == "" then return nil, false end
+  local log = M.run({ "git", "-C", root, "reflog", "show", "--format=%H %gs", ref }, { stderr = false })
+  local committed, created = false, nil
+  for line in M.lines(log.ok and log.stdout or "") do
+    local h, subject = line:match("^(%x+) ?(.*)$")
+    if h then
+      created = h
+      if subject:match("^commit") or subject:match("^cherry%-pick") then committed = true end
+    end
+  end
+  if not committed or not created then return sha, false end
+  local back = M.run({ "git", "-C", root, "merge-base", "--is-ancestor", sha, created }, { stderr = false })
+  return sha, not back.ok
+end
+
 -- A checkout's own git dir (a worktree's is private to it), absolute, or nil when git can't say.
 function M.git_dir(checkout)
   local r = M.run({ "git", "-C", checkout, "rev-parse", "--absolute-git-dir" }, { stderr = false })
