@@ -10,7 +10,8 @@ result None, and the panel then shows exactly what the transcripts say.
 
 The same refresh also reads the inbox follower's heartbeat file (<inbox>.heartbeat, see bin/agent-session-inbox),
 found through the read's `inbox` key: the last good read's, so a failed `__ships` call still re-reads it. One small
-file, read only, never on the drawing thread."""
+file, read only, never on the drawing thread, and only for a root whose read asks for it (a controller's main).
+The pid in it is checked with signal 0, which sends nothing."""
 import json
 import math
 import os
@@ -38,12 +39,16 @@ CLAUDE_APPS = ("claude-code",)  # a record's effective_app (else app) when it is
 # neither app key: the live check (2026-12-07, Rex 1.0.2-preview.1) saw a native install's records owned by a process
 # named "claude", but other installs run Claude Code as `node`, or behind a LAUNCH_WRAPPER process.
 CLAUDE_OWNER = "claude"
-# The follower counts as watching while its last beat is at most max(BEAT_MIN_S, 5 * interval + BEAT_SLACK_S) old.
-# A pass beats once, then waits up to max(10 s, 3 intervals) on __ships and sleeps one interval, so beats can be
-# 4 intervals (13 s below 3.3 s) apart. The slack covers the beat's whole seconds and a panel read up to one back-off
-# old.
+# The follower counts as watching while its pid is alive and its last beat is at most
+# min(BEAT_CAP_S, max(BEAT_MIN_S, 5 * interval + BEAT_SLACK_S)) old. A pass beats once, then waits up to
+# max(10 s, 3 intervals) on __ships and sleeps one interval, so beats can be 4 intervals (13 s below 3.3 s) apart. The
+# slack covers the beat's whole seconds and a panel read up to one back-off old. The cap keeps a huge --interval from
+# stretching the window: a follower with an interval over 2 minutes can read as not watching between beats. A beat
+# more than BEAT_FUTURE_S ahead of the panel's clock (the clock stepped back) is stale.
 BEAT_MIN_S = 30.0
 BEAT_SLACK_S = 15.0
+BEAT_CAP_S = 600.0
+BEAT_FUTURE_S = 5.0
 BEAT_MAX_BYTES = 4096
 
 
@@ -74,12 +79,26 @@ def read_heartbeat(path: Path) -> dict | None:
     return beat
 
 
-def inbox_watching(beat: dict | None, now: float) -> bool:
-    """Whether a follower with this last beat still runs, at wall-clock `now` (see BEAT_MIN_S). A beat from the
-    future counts as fresh."""
-    if beat is None:
+def pid_alive(pid: int) -> bool:
+    """Whether process `pid` exists. Signal 0 sends nothing; another user's process (EPERM) counts as alive."""
+    if not isinstance(pid, int) or pid <= 0:  # 0 and negatives name process groups
         return False
-    return now - beat["at"] <= max(BEAT_MIN_S, 5 * beat["interval"] + BEAT_SLACK_S)
+    try:
+        os.kill(pid, 0)
+    except PermissionError:
+        return True
+    except (OverflowError, OSError):  # ProcessLookupError among them
+        return False
+    return True
+
+
+def inbox_watching(beat: dict | None, now: float) -> bool:
+    """Whether a follower with this last beat still runs, at wall-clock `now` (see BEAT_MIN_S): its pid was alive
+    when the beat was read ("alive", set by RexStatus) and the beat is fresh."""
+    if beat is None or beat.get("alive") is not True:
+        return False
+    age = now - beat["at"]
+    return -BEAT_FUTURE_S <= age <= min(BEAT_CAP_S, max(BEAT_MIN_S, 5 * beat["interval"] + BEAT_SLACK_S))
 
 
 def run_bounded(argv, *, timeout, **kw) -> subprocess.CompletedProcess:
@@ -185,12 +204,14 @@ class RexStatus:
             return None
         return _parse(r.stdout or "") if r.returncode == 0 else None
 
-    def _refresh(self, root: Path, every: float) -> None:
+    def _refresh(self, root: Path, every: float, heartbeat: bool = False) -> None:
         result = self.fetch(root)
         with self._lock:
             last = result if result is not None else self._results.get(root)
-        hb = heartbeat_path((last or {}).get("inbox"))
+        hb = heartbeat_path((last or {}).get("inbox")) if heartbeat else None
         beat = read_heartbeat(hb) if hb is not None else None
+        if beat is not None:
+            beat["alive"] = pid_alive(beat["pid"])
         with self._lock:
             now = self.clock()
             self._beats[root] = beat
@@ -200,8 +221,9 @@ class RexStatus:
             self._busy.discard(root)
             self._tried.add(root)
 
-    def read(self, root: Path, every: float = REFRESH_S) -> dict | None:
-        """The last good `__ships` object; a refresh starts when `every` seconds have passed since the last one."""
+    def read(self, root: Path, every: float = REFRESH_S, heartbeat: bool = False) -> dict | None:
+        """The last good `__ships` object; a refresh starts when `every` seconds have passed since the last one.
+        With `heartbeat`, that refresh also reads the inbox follower's heartbeat (see `heartbeat`)."""
         if not self.exe:
             return None
         with self._lock:
@@ -210,9 +232,9 @@ class RexStatus:
                 self._busy.add(root)
         if start:
             if self.background:
-                threading.Thread(target=self._refresh, args=(root, every), daemon=True).start()
+                threading.Thread(target=self._refresh, args=(root, every, heartbeat), daemon=True).start()
             else:
-                self._refresh(root, every)
+                self._refresh(root, every, heartbeat)
         with self._lock:
             age = self._age(root)
             return self._results.get(root) if age is not None and age <= STALE_S else None
@@ -238,6 +260,7 @@ class RexStatus:
         return inbox if heartbeat_path(inbox) is not None else None
 
     def heartbeat(self, root: Path) -> dict | None:
-        """The follower's heartbeat as the last refresh for `root` read it, or None."""
+        """The follower's heartbeat as the last refresh for `root` read it ({"pid", "at", "interval", "alive"}),
+        or None: no usable file, or that refresh wasn't asked to read it."""
         with self._lock:
             return self._beats.get(root)

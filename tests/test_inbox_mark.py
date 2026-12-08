@@ -3,18 +3,21 @@ through the `inbox` key of `agent-session __ships --json`). Read-only, through a
 import asyncio
 import json
 import os
+import subprocess
 import time
 from pathlib import Path
 
 from agent_panel.app import AgentPanelApp, fit_header, inbox_mark
 from agent_panel.fleet import Fleet
-from agent_panel.rexstatus import BACKOFF_S, STALE_S, RexStatus, heartbeat_path, inbox_watching, read_heartbeat
+from agent_panel.rexstatus import (BACKOFF_S, BEAT_CAP_S, BEAT_FUTURE_S, STALE_S, RexStatus, heartbeat_path,
+                                   inbox_watching, pid_alive, read_heartbeat)
 from agent_panel.session import Snapshot
 from tests.test_fleet import flotilla, repo_with_worktrees
 from tests.test_rexstatus import EXE, FakeRunner, SeqRunner, ships_json
 
 
-def write_beat(inbox: Path, at: float, interval: float = 2, pid: int = 4242) -> Path:
+def write_beat(inbox: Path, at: float, interval: float = 2, pid: int | None = None) -> Path:
+    pid = os.getpid() if pid is None else pid
     p = Path(str(inbox) + ".heartbeat")
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(f"pid={pid}\nat={int(at)}\ninterval={interval}\n")
@@ -29,27 +32,47 @@ def ships_with_inbox(root: Path, worktrees: dict, inbox: Path | str | None) -> s
 
 # ---- the rule ----
 
-def test_a_fresh_beat_reads_watching():
-    now = 1_000_000.0
-    assert inbox_watching({"pid": 1, "at": now - 5, "interval": 2}, now) is True
+def b(age, interval=2, alive=True, now=1_000_000.0):
+    return {"pid": 1, "at": now - age, "interval": interval, "alive": alive}
+
+
+def test_a_fresh_beat_from_a_live_pid_reads_watching():
+    assert inbox_watching(b(5), 1_000_000.0) is True
 
 
 def test_an_old_beat_reads_not_watching():
-    now = 1_000_000.0
-    assert inbox_watching({"pid": 1, "at": now - 31, "interval": 2}, now) is False
+    assert inbox_watching(b(31), 1_000_000.0) is False
 
 
-def test_a_long_interval_does_not_flip_it():
-    now = 1_000_000.0
+def test_a_killed_pid_with_a_fresh_beat_reads_not_watching():
+    assert inbox_watching(b(1, alive=False), 1_000_000.0) is False
+    assert inbox_watching({"pid": 1, "at": 999_999.0, "interval": 2}, 1_000_000.0) is False  # never checked
+
+
+def test_a_live_pid_with_a_long_interval_reads_watching():
     # A healthy --interval 30 follower whose __ships call ran to its 90 s limit: 120 s between beats.
-    assert inbox_watching({"pid": 1, "at": now - 130, "interval": 30}, now) is True
-    assert inbox_watching({"pid": 1, "at": now - 170, "interval": 30}, now) is False
+    assert inbox_watching(b(130, interval=30), 1_000_000.0) is True
+    assert inbox_watching(b(170, interval=30), 1_000_000.0) is False
 
 
-def test_no_beat_reads_not_watching_and_a_future_one_reads_watching():
-    now = 1_000_000.0
-    assert inbox_watching(None, now) is False
-    assert inbox_watching({"pid": 1, "at": now + 5, "interval": 2}, now) is True
+def test_a_huge_interval_cannot_stretch_the_window_past_the_cap():
+    assert inbox_watching(b(BEAT_CAP_S - 1, interval=600), 1_000_000.0) is True
+    assert inbox_watching(b(BEAT_CAP_S + 1, interval=600), 1_000_000.0) is False
+
+
+def test_a_future_beat_is_fresh_only_within_the_tolerance():
+    assert inbox_watching(None, 1_000_000.0) is False
+    assert inbox_watching(b(-BEAT_FUTURE_S), 1_000_000.0) is True
+    assert inbox_watching(b(-BEAT_FUTURE_S - 1), 1_000_000.0) is False
+
+
+def test_pid_alive():
+    assert pid_alive(os.getpid()) is True
+    assert pid_alive(1) is True  # launchd/init: another user's process (PermissionError) still counts as alive
+    dead = subprocess.Popen(["true"])
+    dead.wait()  # reaped: its pid is gone
+    assert pid_alive(dead.pid) is False
+    assert pid_alive(0) is False and pid_alive(-1) is False  # never a process group
 
 
 def test_the_file_sits_beside_the_inbox_and_bad_files_read_as_none(tmp_path):
@@ -74,9 +97,32 @@ def test_rexstatus_reads_the_beat_through_the_inbox_key(tmp_path):
     inbox = tmp_path / "state" / "inbox"
     write_beat(inbox, 1000, interval=30)
     rex = RexStatus(runner=FakeRunner(ships_with_inbox(tmp_path, {}, inbox)), exe=EXE, background=False)
-    rex.read(tmp_path)
+    rex.read(tmp_path, heartbeat=True)
     assert rex.inbox(tmp_path) == str(inbox)
-    assert rex.heartbeat(tmp_path) == {"pid": 4242, "at": 1000.0, "interval": 30.0}
+    assert rex.heartbeat(tmp_path) == {"pid": os.getpid(), "at": 1000.0, "interval": 30.0, "alive": True}
+
+
+def test_rexstatus_reads_the_beat_only_for_roots_that_ask(tmp_path, monkeypatch):
+    import agent_panel.rexstatus as rs
+    inbox = tmp_path / "state" / "inbox"
+    write_beat(inbox, 1000)
+    reads = []
+    monkeypatch.setattr(rs, "read_heartbeat", lambda p: reads.append(p) or None)
+    rex = RexStatus(runner=FakeRunner(ships_with_inbox(tmp_path, {}, inbox)), exe=EXE, background=False)
+    rex.read(tmp_path)
+    assert reads == [] and rex.heartbeat(tmp_path) is None
+    assert rex.inbox(tmp_path) == str(inbox)  # the path is known all the same
+
+
+def test_a_dead_pid_in_the_file_reads_not_alive(tmp_path):
+    inbox = tmp_path / "state" / "inbox"
+    dead = subprocess.Popen(["true"])
+    dead.wait()
+    write_beat(inbox, time.time(), pid=dead.pid)
+    rex = RexStatus(runner=FakeRunner(ships_with_inbox(tmp_path, {}, inbox)), exe=EXE, background=False)
+    rex.read(tmp_path, heartbeat=True)
+    assert rex.heartbeat(tmp_path)["alive"] is False
+    assert inbox_watching(rex.heartbeat(tmp_path), time.time()) is False
 
 
 def test_a_failed_ships_read_still_rereads_the_beat(tmp_path):
@@ -85,10 +131,10 @@ def test_a_failed_ships_read_still_rereads_the_beat(tmp_path):
     clock = [100.0]
     good = ships_with_inbox(tmp_path, {}, inbox)
     rex = RexStatus(runner=SeqRunner(good, None, None), exe=EXE, background=False, clock=lambda: clock[0])
-    rex.read(tmp_path)
+    rex.read(tmp_path, heartbeat=True)
     write_beat(inbox, 2000)  # the follower beats on while Rex is down
     clock[0] += STALE_S + BACKOFF_S  # past the read's staleness too
-    assert rex.read(tmp_path) is None
+    assert rex.read(tmp_path, heartbeat=True) is None
     assert rex.inbox(tmp_path) == str(inbox)  # the last good read's path
     assert rex.heartbeat(tmp_path)["at"] == 2000.0
 
@@ -201,3 +247,4 @@ def test_a_controllers_header_at_50_columns_shows_the_mark(tmp_path):
 
     plain, width = asyncio.run(go())
     assert len(plain) <= width and plain.endswith(" · inbox ○")
+
