@@ -336,3 +336,9 @@ def test_a_refresh_not_asked_for_the_beat_keeps_the_stored_one(tmp_path):
     clock[0] += 10
     rex.read(tmp_path)  # an --also-repo read of the same main checkout
     assert rex.heartbeat(tmp_path)["at"] == 1000.0
+
+
+def test_not_watching_is_red_and_watching_stays_dim():
+    on, off = inbox_mark(snap(True)), inbox_mark(snap(False))
+    assert {off.plain[s.start:s.end]: str(s.style) for s in off.spans}[" not watching"] == "red"
+    assert {on.plain[s.start:s.end]: str(s.style) for s in on.spans}[" watching"] == "dim"

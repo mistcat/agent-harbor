@@ -51,7 +51,7 @@ def inbox_mark(snap: Snapshot, short: bool = False) -> Text:
     t = Text(" · inbox ")
     t.append("●" if snap.inbox_watching else "○", style="green" if snap.inbox_watching else "red")
     if not short:
-        t.append(" watching" if snap.inbox_watching else " not watching", style="dim")
+        t.append(" watching" if snap.inbox_watching else " not watching", style="dim" if snap.inbox_watching else "red")
     return t
 
 
