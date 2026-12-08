@@ -103,9 +103,9 @@ What changed from the 2026-12-06 plan is listed in "Changes in this refresh" at 
   shape), an unknown key only warns (`:115`). A value keeps everything after the first `=` (`:51`), and quotes
   are stripped only from a value that starts and ends with one (`:52`). Defaults are set in `load`
   (`:139-158`); `merge_target` defaults to `local` (`:152`). `cfg.state` is `<state home>/agent-session/<prefix
-  without its dash>` (`:176-178`). `cfg.base` is origin's default branch or `master` (`:129-136`, `:183`).
+  without its dash>` (`:172-174`). `cfg.base` is origin's default branch or `master` (`:129-136`, `:182`).
   `safe_relpath` is `:16-20`.
-- **The state dir may not exist.** Only `controller` creates it.
+- **The state dir may not exist.** Only `controller` creates it (`controller.lua:212`).
 - **Helpers:** `util.run` wraps `rex.exec`, never raises, and returns `ok, code, signal, stdout, stderr` only
   (`util.lua:113-125`). `util.write_atomic` is tmp plus rename (`:261-275`). `util.json` encodes any table
   that is not a `util.json_object` as an array (`:323-355`). There is no JSON decoder in `util.lua`;
@@ -117,7 +117,7 @@ What changed from the 2026-12-06 plan is listed in "Changes in this refresh" at 
 - **Agents:** `inspect.agent_names` lists the worktrees `new` made (`inspect.lua:29-35`).
   `rexids.agent_sid(cfg, name, list)` finds an agent's open session without attaching (`rexids.lua:156-164`);
   `rexids.sessions()` lists once (`:15-19`). Agent names match `^[a-z0-9][a-z0-9-]*$`, at most 41 characters
-  (`worktree.lua:12-14`). `new --branch <b>` checks out an existing branch; otherwise the branch is
+  (`worktree.lua:13-15`). `new --branch <b>` checks out an existing branch; otherwise the branch is
   `agent/<name>` (`worktree.lua:236-252`).
 - **`__ships`:** `ships.lua:75-90`. Each ship's root record comes from the local `program_status(sid, block,
   attached)` (`:49-61`); there is no `root_status` any more.
@@ -127,11 +127,11 @@ What changed from the 2026-12-06 plan is listed in "Changes in this refresh" at 
   lookup (`:184-197`). `rex.exec` children inherit the caller's environment
   (`ai-ops/local-config/rex-lua-notes.md:216-217`).
 - **`rex.exec.start` children:** run with stdin `/dev/null` in the caller's process group; on a signalled
-  `rex do`, Rex TERMs the process it started but not that process's children (`rex-lua-notes.md:408-415`).
+  `rex do`, Rex TERMs the process it started but not that process's children (`rex-lua-notes.md:416-421`).
   `hooks.lua:118` shows the `set -m` trick that gives a job its own process group.
 - **Labels:** `agent_panel/labels.py:20` holds `TICKET = re.compile(r"(?:def|feat)-\d+(?=-|$)",
   re.IGNORECASE)`; `_ship_word` (`:38-44`) and `_candidates` (`:47-66`) use it as a prefix match. The label
-  tests that pin it: `tests/test_harbor.py:706-723`, `:812-821`; `tests/test_labels.py:24-27`, `:61-69`.
+  tests that pin it: `tests/test_harbor.py:706-723`, `:813-821`; `tests/test_labels.py:24-27`, `:62-69`.
 - **Panel reader:** `rexstatus.py:104-122` (`run_bounded`), `:174-253` (`RexStatus`). One refresh per root
   runs in a daemon thread (`:246-250`); `_refresh` frees the root in a `finally` whatever happened
   (`:221-235`); the heartbeat read (`_beat`, `:207-219`) runs only when `read(..., heartbeat=True)` asks,
@@ -262,12 +262,22 @@ What changed from the 2026-12-06 plan is listed in "Changes in this refresh" at 
 - **Refresh throttle:** a `gh` refresh is started at most once per 60 s, whether or not the last one worked.
 - **The panel's queue read rides the Rex refresh** (Task 14): asked only for a controller's main checkout,
   run at most every 10 s with its own 5 s bound, after the refresh has stored the Rex, beat and todo
-  results, so a slow queue call never makes those late. See OPEN QUESTION 7.
+  results. A slow call can still delay the next Rex refresh by up to 5 s. See OPEN QUESTION 7.
 - **Off-list** is computed in the panel from its own roots: a root that passes seam 5's structural filters
   and whose worktree is no item's `agent` and in no item's `matches` (finished and hidden items included).
 - **Stale** is `tree.idle_for(a, now) > 5 * 86400` (provisional). A ship with no activity time is never stale.
 - **A stale Your turn item** reads `▸ review & delete: deps-gems (idle 6d)` with no age column, so it sorts
   after the dated items (Task 17). See OPEN QUESTION 8.
+- **The header's shrinking, beyond the design's drop order** (Task 16): the repo name is cut with `…` before it
+  goes; once the left parts are gone, the healthy inbox mark becomes the dot alone; and when the warnings alone
+  don't fit, `inbox ○ not watching` shortens to `inbox ○`, then `○` (as master's does today, `app.py:66-79`)
+  before the rest is cut at the right. The design says only that warnings never drop and the line is cut at
+  the right.
+- **A header with no marks** narrows the same way (an agent's panel too); today it is never narrowed.
+- **The plain list's notes** (`feat-23 merged; mark it done in ROADMAP.md`, `feat-9 matches 2 agents; queue
+  link one`) are their own lines after the rows, worded as the design words them (Task 4, `notes`).
+- **A roadmap row that leaves the table** (deleted, or moved to the Done table) leaves the list at once. The
+  departed-card rule (revision decision 2: a merged card stays while not deployed) is `gh-project`'s only.
 - **Stale refs reminder:** printed when `.git/FETCH_HEAD` exists and is over a day old and the repo uses
   `MERGE_TARGET=origin`, `DEPLOY_REF` or `DEPLOY_TAG_PATTERN`.
 - **`gh` setup failures:** `--merge-check gh` with no working `gh` dies and records nothing. `--source
@@ -302,8 +312,8 @@ Nate; each has the plan's pick, which the tasks follow unless he says otherwise.
 - **OPEN QUESTION 9 (Nate):** `agent-session todo` must list stale off-list worktrees (band design), but Lua
   doesn't read transcripts. **Pick:** Lua takes the newest `*.jsonl` file's modification time in the
   worktree's transcript dir (the panel's mapping, `session.py:25`) as the transcript's last entry, and Rex's
-  root record `updated_at` when its state is `idle` or `done`. ASSUMPTION: a transcript file's mtime matches
-  its last entry's timestamp to within seconds.
+  root record `updated_at` when its state is `idle` or `done`. The panel already relies on the same fact: "the
+  file's mtime matches it to within 0.1s on real transcripts" (`session.py:222`).
 - **ASSUMPTION (checked by hand in Task 19):** the detached refresh usually starts from the panel, which runs
   in a Rex pane with Rex's own environment (`rex-lua-notes.md:216-217`). It assumes `gh` is on that PATH and
   signed in there. If not, Up next's title shows `gh not found` and `queue sync` from a shell still works.
@@ -545,7 +555,8 @@ The gate for Tasks 9, 11 and 12 (the gh-project source, PR lookups and setup). T
 **Files:**
 - Create: `agent_panel/lua/agent_session/queue_model.lua`
 - Create: `tests/fixtures/ticket-tokens.txt` (shared with Task 13)
-- Test: `tests/lua/test_queue_model.lua` (new suite; `tests/test_lua_units.py:18` picks it up)
+- Modify: `tests/lua/helper.lua` (add `H.root = here .. "/../.."`; it has `here` at `:7` and no repo-root path)
+- Test: `tests/lua/test_queue_model.lua` (new suite; `tests/test_lua_units.py:19` picks it up)
 
 **Interfaces:**
 - Consumes: `util.die`, `util.json`, `util.json_object`.
@@ -576,7 +587,8 @@ The gate for Tasks 9, 11 and 12 (the gh-project source, PR lookups and setup). T
     `status` says done) has state `finished`, never `next`, and never makes another item wait.
   - `M.infer(agents, contains) -> rows`. `agents` is a list of `{ name, branch, sha }` not linked to an
     item; `contains[a][b]` is true when `b`'s tip contains `a`'s tip and the tips differ.
-  - `M.row(item) -> string`, `M.encode(q) -> string`, `M.encode_suggestions(s) -> string`.
+  - `M.row(item) -> string`, `M.notes(items, source_name) -> list of strings`, `M.encode(q) -> string`,
+    `M.encode_suggestions(s) -> string`.
 
 - [ ] **Step 1: Write the failing tests.** One `Test*` table per function. Suite helpers:
   `queue(ids, over)` builds a `q` whose items have those ids in order, title `"Title <id>"` and the
@@ -651,6 +663,19 @@ The gate for Tasks 9, 11 and 12 (the gh-project source, PR lookups and setup). T
       lu.assertEquals(M.links(row[1], row[2]), row[3], row[1] .. " " .. row[2])
     end
   end
+  -- tests/fixtures/ticket-tokens.txt, written in this step (Task 13's Python test reads it too):
+  --
+  --   feat-23-csv-export feat-23
+  --   feat-23-def-41-fix feat-23 def-41
+  --   x-def-109 def-109
+  --   phase-2-tests phase-2
+  --   abc-123 abc-123
+  --   myfeat-23 myfeat-23
+  --   feat-005-fix feat-005
+  --   default-ui -
+  --   deps-gems -
+  --   v2-api -
+  --   (v2-api has no token pair: v2 mixes letters and digits)
   function TestLinks:test_tickets_from_the_shared_cases()
     -- one line per case in tests/fixtures/ticket-tokens.txt: "<name> <token> <token> ..." or "<name> -";
     -- Task 13's Python test reads the same file for labels.TICKET
@@ -699,14 +724,14 @@ The gate for Tasks 9, 11 and 12 (the gh-project source, PR lookups and setup). T
     configured (`facts.deploy_tracked`), is never hidden by age.
   - `row`: `<order or "-">  <id>  <title><tags>  <agent or "-">  <state><hint>`, fields joined by two
     spaces; `<tags>` is `" " .. tags` when the item has any (Task 11); `<hint>` is `"  -> waits for y"`,
-    `"  -> stacks on x"`, `"  (inferred)"`, `"  -> matches 2 agents; queue link one"`, or, for an open
-    roadmap row whose branch is merged, `"  -> merged; mark it done in ROADMAP.md"` (the file name from
-    the source).
+    `"  -> stacks on x"` or `"  (inferred)"`.
+  - `notes(items, source_name)`: the plain list's note lines, printed after the rows and before the
+    suggestions: `<id> matches 2 agents; queue link one` for an item with two or more `matches`, and, with
+    a `roadmap-file` source, `<id> merged; mark it done in ROADMAP.md` for an open row whose branch is merged
+    (the file name from the source). The design words them this way (seam 1, seam 4).
 - [ ] **Step 4: Run** `.venv/bin/pytest -q tests/test_lua_units.py`. Expected: PASS (both runs).
-- [ ] **Step 5: Commit** `git add agent_panel/lua/agent_session/queue_model.lua tests/lua/test_queue_model.lua`
+- [ ] **Step 5: Commit** `git add agent_panel/lua/agent_session/queue_model.lua tests/lua/test_queue_model.lua tests/lua/helper.lua tests/fixtures/ticket-tokens.txt`
   with message `Fleet queue: the pure model (ids, linking, order, suggestions, derived state)`.
-  The same step adds `tests/fixtures/ticket-tokens.txt` (Task 13 extends it) and `H.root = here .. "/../.."` to
-  `tests/lua/helper.lua` (it has `here` at `:7` and no repo-root path).
 
 ### Task 5: `agent-session queue`: storage, the write commands, the list
 
@@ -956,7 +981,7 @@ The gate for Tasks 9, 11 and 12 (the gh-project source, PR lookups and setup). T
   - Item branch: `item.branch`, else the linked worktree's checked-out branch from
     `git worktree list --porcelain` (`agent/<agent>` unless `new --branch` was used, `worktree.lua:240-249`),
     else `agent/<agent>` when the worktree is gone.
-  - Target: `origin/<base>` when `cfg.merge_target == "origin"`, else `cfg.base` (`worktree.lua:587`).
+  - Target: `origin/<base>` when `cfg.merge_target == "origin"`, else `cfg.base` (`worktree.lua:594`).
   - Live branch merged: the branch exists, `git reflog show --format=%H <branch>` has more than one
     line, and `merge-base --is-ancestor <branch> <target>`.
   - Recorded tip: on each read, set `seen[key].sha` to the branch tip and `seen[key].moved` once the
@@ -1359,6 +1384,13 @@ cache, no detached refresh and no stale state.
       assert qjson(world)["source"]["warnings"] == [{"line": 4, "reason": "no ID"}]
       assert "ROADMAP.md:4: skipped (no ID)" in q(world).stdout
 
+  def test_a_row_moved_to_the_done_table_leaves_the_list(world):
+      roadmap(world, EXAMPLE); new(world, "feat-23-csv"); commit(world, "feat-23-csv"); merge(world, "feat-23-csv")
+      moved = EXAMPLE_WITH_FEAT_23_IN_DONE                                  # its row now sits in the Done table
+      roadmap(world, moved)
+      assert "feat-23" not in [i["id"] for i in qjson(world)["items"] if not i["inferred"]]
+      assert "mark it done" not in q(world).stdout
+
   def test_row_fields_reach_the_json(world):
       roadmap(world, "# Roadmap\n| ID | Title | Status | Done in | Description |\n|---|---|---|---|---|\n"
                      "| a-1 | A | done 2026-12-01 | #312 | Export it. |\n")
@@ -1366,7 +1398,9 @@ cache, no detached refresh and no stale state.
       assert (i["finished"], i["done_in"], i["description"]) == (True, "#312", "Export it.")
   ```
 
-  `EXAMPLE_WITH_DEF_41_FIRST` is `EXAMPLE` with its first two table rows swapped.
+  `EXAMPLE_WITH_DEF_41_FIRST` is `EXAMPLE` with its first two table rows swapped;
+  `EXAMPLE_WITH_FEAT_23_IN_DONE` is `EXAMPLE` with the `feat-23` row moved into the Done table as
+  `| feat-23 | CSV export | done 2026-12-07 | #9 |`.
 - [ ] **Step 3: Run** `.venv/bin/pytest -q tests/test_lua_units.py tests/test_queue_roadmap.py`. Expected: FAIL.
 - [ ] **Step 4: Implement.** Rules the signatures and tests leave open:
   - A heading is a line `#{1,6}` then a space; its text is trimmed, trailing `#`s dropped, compared to
@@ -1385,7 +1419,8 @@ cache, no detached refresh and no stale state.
     (`mtime`, provisional at `dcea7e3`); move it to `util` when both are on master.
   - `queue.view`: with this source, cards come from `roadmap.read` on every call; `from_source` merges the
     overlay by id. A finished row never makes another wait (Task 4). An `After` id not in the table is
-    dropped.
+    dropped. Task 9's departed-card rule does not apply: an item whose row has left the table is not listed,
+    and its overlay entry is kept 7 days (so a row moved out and back keeps its link), then dropped.
   - Plain list first line: `source: ROADMAP.md, edited 2h ago` (the age floored to one unit, `45s`,
     `3m`, `2h`, `4d`, as the panel's `tree.fmt_age` writes it, `tree.py:27`); with an error, `source: ROADMAP.md, <error> (agent-session queue setup)`.
     Each warning follows as `ROADMAP.md:<line>: skipped (<reason>)`. Finished rows list with the state
@@ -1598,7 +1633,7 @@ cache, no detached refresh and no stale state.
     says where to paste it. It never writes the file. Local items carry over by id as for `gh-project`
     (design, builder check 3).
   - `setup` runs `mkdir -p cfg.config_dir` before `set_keys`: the directory may not exist
-    (`config.lua:140` only names it).
+    (`config.lua:141` only names it).
   - The notice (stderr, once per repo, marker `$STATE/queue-notice-shown`), for every `queue`
     subcommand except `--json`, `setup`, `help` and `__refresh`, while `cfg.deploy_mode` is nil:
 
@@ -1625,7 +1660,7 @@ still re-exports it (`ROADMAP.md`, "Label edge cases").
 
 **Files:**
 - Modify: `agent_panel/labels.py:20`
-- Modify: `tests/fixtures/ticket-tokens.txt` (made in Task 4)
+- Read: `tests/fixtures/ticket-tokens.txt` (made in Task 4)
 - Test: `tests/test_labels.py`, `tests/test_harbor.py`
 
 **Interfaces:**
@@ -1637,32 +1672,17 @@ still re-exports it (`ROADMAP.md`, "Label edge cases").
   - `tests/test_harbor.py:706-716` `test_ship_labels_use_the_ticket_id_or_the_first_word`: keep. Its
     non-ticket names (`monitoring-queries`, `harbor-ahoy`, `default-ui`, `def-x`) have no digit token.
   - `tests/test_harbor.py:719-723` `test_ticket_ids_ignore_case`: keep.
-  - `tests/test_harbor.py:812-821` `test_every_ship_gets_a_label_of_its_own`: keep. It exempts any
+  - `tests/test_harbor.py:813-821` `test_every_ship_gets_a_label_of_its_own`: keep. It exempts any
     `TICKET.fullmatch` label from the cap, so the exemption now covers every ticket id.
   - `tests/test_labels.py:24-27` (clashing ticket ids): keep.
-  - `tests/test_labels.py:61-69` `test_a_numbered_label_never_reads_like_another_ships_name`: check.
+  - `tests/test_labels.py:62-69` `test_a_numbered_label_never_reads_like_another_ships_name`: check.
     `deps-1` is now a ticket id, so its label comes from `_ship_word`'s ticket branch. The asserted values
     (`deps-1`, `deps-gems-1`, `deps-gems-2`) should hold; if one changes, stop and report it to Nate
     before changing the test.
   - `tests/test_make_harbor_gifs.py:80` (crowded harbor labels): keep; regenerate nothing.
 
-- [ ] **Step 1: Write the failing tests.** Add to `tests/fixtures/ticket-tokens.txt`:
-
-  ```
-  feat-23-csv-export feat-23
-  feat-23-def-41-fix feat-23 def-41
-  x-def-109 def-109
-  phase-2-tests phase-2
-  abc-123 abc-123
-  myfeat-23 myfeat-23
-  feat-005-fix feat-005
-  default-ui -
-  deps-gems -
-  v2-api -
-  ```
-
-  (`v2-api` has no token pair: `v2` mixes letters and digits.) In `tests/test_labels.py` (importing `Path` and
-  `TICKET`):
+- [ ] **Step 1: Write the failing tests** in `tests/test_labels.py` (importing `Path` and `TICKET`), reading
+  the cases Task 4 wrote:
 
   ```python
   def test_ticket_ids_match_the_shared_cases():
@@ -1681,7 +1701,7 @@ still re-exports it (`ROADMAP.md`, "Label edge cases").
 - [ ] **Step 3: Implement** the new pattern at `labels.py:20`. Nothing else changes.
 - [ ] **Step 4: Run** `.venv/bin/pytest -q tests/test_labels.py tests/test_harbor.py tests/test_make_harbor_gifs.py tests/test_lua_units.py`.
   Expected: PASS, with the inventory above unchanged.
-- [ ] **Step 5: Commit** `git add agent_panel/labels.py tests/test_labels.py tests/fixtures/ticket-tokens.txt`
+- [ ] **Step 5: Commit** `git add agent_panel/labels.py tests/test_labels.py`
   with message `Ship labels: any <letters>-<digits> ticket id, from the cases the queue links by`.
 
 ---
@@ -1711,7 +1731,8 @@ Names matter more than numbers: if a named function moved or changed shape, stop
 ### Task 14: The panel's queue read, on the Rex refresh
 
 **Files:**
-- Create: `agent_panel/upnext.py` (this task adds `UpNextView` and `parse_queue` only)
+- Create: `agent_panel/queuedata.py` (a leaf module: `UpNextView` and `parse_queue`; it imports nothing from
+  `agent_panel`), `tests/upnexthelp.py` (helpers shared by Tasks 14 to 17)
 - Modify: `agent_panel/rexstatus.py` (`RexStatus.read`, `_refresh`, a new `queue(root)`; provisional:
   `read` and `_refresh` as `dcea7e3` left them), `agent_panel/fleet.py` (`poll`, `:269` and `:326`
   provisional), `agent_panel/session.py` (`Snapshot`, `:113-126` provisional)
@@ -1723,9 +1744,10 @@ Names matter more than numbers: if a named function moved or changed shape, stop
   `filter`, `age`, `stale`, `error`), `items[]` (`id`, `title`, `order`, `agent`, `matches`, `after`, `state`,
   `finished`, `merged`, `deployed`, `hidden`, `inferred`, `epic`, `meta`), `suggestions` (its length only).
 - Produces:
-  - `upnext.UpNextView`: a frozen dataclass `(exists: bool, setup_done: bool, nudge: bool, low: int,
-    source: dict | None, items: tuple[dict, ...], suggestions: int)`.
-  - `upnext.parse_queue(stdout: str) -> UpNextView | None`: None unless the text is a JSON object with
+  - `queuedata.UpNextView`: a frozen dataclass `(exists: bool, setup_done: bool, nudge: bool, low: int,
+    source: dict | None, items: tuple[dict, ...], suggestions: int, unread: bool = False)`, and
+    `queuedata.UNREAD = UpNextView(True, True, False, 0, None, (), 0, unread=True)` (Task 15's fallback).
+  - `queuedata.parse_queue(stdout: str) -> UpNextView | None`: None unless the text is a JSON object with
     `version == 1`, a list `items` whose entries are objects with a string `id`, and an object `config`.
   - `rexstatus.QUEUE_TIMEOUT_S = 5.0`, `QUEUE_REFRESH_S = 10.0`, `QUEUE_MAX_BYTES = 1 << 20`.
   - `RexStatus.read(root, every, heartbeat=False, todo=False, queue=False)`; `RexStatus.queue(root) ->
@@ -1736,16 +1758,35 @@ Names matter more than numbers: if a named function moved or changed shape, stop
      for an `--also-repo` read.
   2. It runs on the background refresh, never on the drawing thread, and at most every `QUEUE_REFRESH_S`
      (its own due time per root; a failed read waits `BACKOFF_S`).
-  3. It runs last in `_refresh`, after the Rex, beat and todo results are stored under the lock, so a slow
-     queue call never makes those late (OPEN QUESTION 7).
+  3. It runs last in `_refresh`, after the Rex, beat and todo results are stored under the lock, so those
+     results are never held back by it. The root stays busy until it ends, so a slow call delays the next Rex
+     refresh by up to its 5 s bound (OPEN QUESTION 7).
   4. Any exception, a non-zero exit, a timeout, output over `QUEUE_MAX_BYTES` or a failed parse means "no
      result", and the root is freed in a `finally` whatever happens.
   5. A refresh that wasn't asked for the queue, or whose queue read failed, keeps the last good view.
   6. The call is `[exe, "queue", "--json"]` in `root`, with `AGENT_SESSION_NO_AUTOSTART=1`, stdin and stderr
      `DEVNULL`, through `self.runner` with `timeout=QUEUE_TIMEOUT_S`.
 
-- [ ] **Step 1: Write the failing tests** in `tests/test_queue_read.py`, with the `FakeRunner` of
-  `tests/test_rexstatus.py:30` taught to answer by argv (`__ships` and `queue` get different stdout):
+- [ ] **Step 1: Write the helpers and the failing tests.** `tests/upnexthelp.py` holds, for Tasks 14 to 17:
+  - `EXE = "/fake/agent-session"`; `NOW = 1_800_000_000.0`; `SHIPS`, a minimal `__ships` JSON text
+    (`{"state": "/s", "inbox": "/s/inbox", "worktrees": "/w", "prefix": "p-", "ships": []}`).
+  - `item(id, title=None, **over) -> dict`: a `queue --json` item with every field Task 5 lists, defaults
+    `title=f"Title {id}"`, `order=1`, `agent=None`, `matches=[]`, `after=[]`, `state="queued"`, `finished`,
+    `merged`, `deployed`, `hidden` and `inferred` False, `meta={}`; `over` applied.
+  - `model(**over) -> dict`: a whole version 1 `queue --json` object (Task 5's keys, `config={"nudge": True,
+    "low": 1, ...}`, `items=[]`), `over` applied.
+  - `view(**over) -> UpNextView`: defaults `exists=True`, `setup_done=True`, `nudge=True`, `low=1`,
+    `source=None`, `items=()`, `suggestions=0`.
+  - `ship(name, status, **over) -> Agent`: a ship root with `ship=name`, `worktree=name`, `rex_open=True`,
+    `state_from="rex"`; `flagship(status="idle") -> Agent`: the controller's root (`ship=""`,
+    `controller=True`, `rex_open=True`).
+  - `ROADMAP`, the `source` of a roadmap file edited 2 h ago: `{"type": "roadmap-file", "name": "ROADMAP.md",
+    "age": 7200, "stale": False, "error": None}`.
+  - `ArgvRunner(answers)`: a runner like `tests/test_rexstatus.py:30`'s `FakeRunner` that answers by the
+    argv's second word (`answers["__ships"]`, `answers["queue"]`: a stdout string, an exception to raise, or a
+    `threading.Event` to wait on first), records each call, and has `calls_for(word) -> list[(argv, kw)]`.
+
+  Then `tests/test_queue_read.py`:
 
   ```python
   def test_parse_queue_accepts_version_one_only():
@@ -1755,7 +1796,7 @@ Names matter more than numbers: if a named function moved or changed shape, stop
           assert parse_queue(out) is None
 
   def test_the_queue_is_read_only_when_asked_and_bounded(tmp_path):
-      run = FakeRunner({"__ships": SHIPS, "queue": json.dumps(model(items=[]))})
+      run = ArgvRunner({"__ships": SHIPS, "queue": json.dumps(model(items=[]))})
       rs = RexStatus(runner=run, exe=EXE, background=False)
       rs.read(tmp_path, queue=False); assert rs.queue(tmp_path) is None and not run.calls_for("queue")
       rs.read(tmp_path, queue=True)
@@ -1812,7 +1853,10 @@ Design: seam 2, "Naming", "Feeding Up next"; band design "The band" (row budget)
 - Test: `tests/test_upnext.py` (new), `tests/test_your_turn.py` (provisional; the band's budget tests)
 
 **Interfaces:**
-- Consumes: Task 14's `UpNextView`; `tree.idle_for`, `tree.cut`, `tree.fmt_age` (provisional);
+- Module direction (no cycles): `queuedata` imports nothing from the panel; `session` and `rexstatus` import
+  `queuedata`; `upnext` imports `queuedata`, `band`, `tree`, `labels` and `model`; `band` never imports
+  `upnext` (Task 17 passes it the stale items instead).
+- Consumes: Task 14's `UpNextView` and `UNREAD`; `tree.idle_for`, `tree.cut`, `tree.fmt_age` (provisional);
   `band.title`, `band.MIN_HARBOR_ROWS` (provisional); `labels.ship_labels` (`labels.py:69`).
 - Produces (all pure):
   - `upnext.MAX_LINES = 3`, `TITLE_MAX = 30`, `TWO_UP_W = 100`, `STALE_AFTER_S = 5 * 86400`.
@@ -1834,12 +1878,12 @@ Design: seam 2, "Naming", "Feeding Up next"; band design "The band" (row budget)
     `labels.ship_labels(agents)` for the whole snapshot, so labels match the harbor's.
   - `upnext.budget(height, tree_h, yt_want, yt_min, un_want) -> tuple[int, int]`: the band's rows and Up next's
     rows (its title row included; 0 hides it).
+  - The fallback (design decision 3): when a controller's queue read has been tried and `snap.queue` is None
+    (no good read in 60 s), the app renders `UNREAD`: the title note is `queue not read`, there are no items
+    and no nudge, and the off-list line lists every root, without `review & delete` (staleness needs to know
+    which ships have a row).
 
-- [ ] **Step 1: Write the failing tests** in `tests/test_upnext.py`. Helpers: `view(**over)` builds an
-  `UpNextView` (defaults `exists=True`, `setup_done=True`, `nudge=True`, `low=1`, `source=None`, no items,
-  `suggestions=0`); `item(id, title, **over)` an open `queued` item; `ship(name, status, **over)` an `Agent`
-  root with `ship=name`, `worktree=name`, `rex_open=True`, `state_from="rex"`; `NOW = 1_800_000_000.0`;
-  `ROADMAP = {"type": "roadmap-file", "name": "ROADMAP.md", "age": 7200, "stale": False, "error": None}`.
+- [ ] **Step 1: Write the failing tests** in `tests/test_upnext.py`, with `tests/upnexthelp.py` (Task 14).
 
   ```python
   def test_items_one_per_line_below_100_columns():
@@ -1923,6 +1967,11 @@ Design: seam 2, "Naming", "Feeding Up next"; band design "The band" (row budget)
       assert up_next_lines(view(items=tuple(item(f"i{n}", "T") for n in range(5))), [], 100, 0) == 3
       assert up_next_lines(view(items=(item("a", "A"),)), [ship("x", "idle")], 80, 0) == 2
 
+  def test_an_unread_queue_falls_back_to_every_ship_off_list():
+      roots = [ship("api", "running"), ship("ui", "idle")]
+      out = render_up_next(UNREAD, roots, 80, 2, NOW, ship_labels(roots), idle=1).plain.split("\n")
+      assert out[0].startswith("─ Up next · queue not read ─") and out[-1] == "off-list: api ◐ · ui ·"
+
   def test_budget_puts_up_next_after_your_turns_minimum():
       assert budget(40, 10, 3, 3, 4) == (3, 4)
       assert budget(24, 10, 3, 3, 4) == (3, 2)      # Up next shrinks to its first line (and title) first
@@ -1963,7 +2012,7 @@ Design: seam 2, "Naming", "Feeding Up next"; band design "The band" (row budget)
     `Up next is empty · <feed_hint>` (dim).
   - The off-list line: `off-list: ` then each ship as `<worktree> <mark>`, or `<worktree> review & delete`
     (yellow) when `stale`, joined by ` · `, cut with `tree.cut` to the width.
-  - `title_note`: `from agent-session queue` with no source; else `from <name>`, then `· edited <age> ago`
+  - `title_note`: `queue not read` for `UNREAD`; `from agent-session queue` with no source; else `from <name>`, then `· edited <age> ago`
     (roadmap-file) or `· synced <age> ago` (gh-project), replaced by `· stale <age>` when `stale`, replaced by
     `· <error>` when `error`; then `· <n> suggestions` (`· 1 suggestion`) when there are any.
   - `budget`: `left = height - 1 - tree_h`; `room = left` when `left < MIN_HARBOR_ROWS`, else
@@ -1998,9 +2047,19 @@ before the session id. Nate's order drops whole parts instead.
     `cues` are extra warnings after the inbox mark, in order: the coal cue, then the stale source.
   - `upnext.coal_cue(view, idle) -> str` (`"coal: empty"`, `"coal: low"` or `""`) and
     `upnext.source_cue(view) -> str` (`"acme/7 stale 12m"` or `""`).
-- Test inventory (`tests/test_inbox_mark.py` on master): `:224-233`, `:258-264` and `:267-280` pin cutting the
-  left part from the right; change only the asserts whose expected text changes, to the values below, and name
-  each in the commit message. `:236-255`, `:283-301` and `tests/test_app.py:34`, `:133-160`: keep.
+- Test inventory (`tests/test_inbox_mark.py` on master). Every direct `fit_header` call changes its first
+  argument from a `Text` to `HeaderParts`. Beyond that:
+  - `:224-233` `test_a_narrow_header_keeps_the_mark_in_view`: change. At 58 the line is now
+    `agent-panel · agent-harbor · inbox ○ not watching` (49 cells, not 58); `:232` (no mark, width 20) is now
+    `agent-harbor`, since a header with no marks drops parts the same way (an agent's panel too); `:230` stays
+    `a… · inbox ●`.
+  - `:258-264` `test_a_50_column_header_keeps_rex_stale_and_the_inbox_mark`: change to
+    `agent-harbor · rex stale 40s · inbox ● watching`.
+  - `:267-280` `test_a_narrower_header_keeps_the_rex_warning_and_the_dot`: keep its asserts except the
+    `no_rex` one at width 12, which is now `no rex ●` (the repo has no room for a character and its `…`).
+  - `:283-301` (the dot always shows; wide characters): call shape only; values hold.
+  - `:236-255` (through the app) and `tests/test_app.py:34`, `:133-160`: keep.
+  Name every changed assert in the commit message.
 
 - [ ] **Step 1: Write the failing tests:**
 
@@ -2063,8 +2122,11 @@ Design: seam 2, "Stale off-list worktrees"; band design, "The Your turn widget",
 **Interfaces:**
 - Consumes: `upnext.roots`, `off_list`, `stale` (Task 15); `queue.view(cfg)` and `queue.facts` (Tasks 6, 10).
 - Produces:
-  - `your_turn_items(snap, now)` gains a third source when `snap.queue` is not None: each stale off-list root
-    as `Item(ASK_MARK, f"review & delete: {a.worktree} (idle {fmt_age(idle)})", None)` (OPEN QUESTION 8).
+  - `upnext.stale_off_list(view, agents, now) -> list[tuple[str, float]]`: `(worktree, idle seconds)` for each
+    stale off-list root; `[]` when `view` is None or `UNREAD`.
+  - `your_turn_items(snap, now, stale: Sequence[tuple[str, float]] = ())` (`band.py`; it never imports
+    `upnext`): each entry becomes `Item(ASK_MARK, f"review & delete: {name} (idle {fmt_age(idle)})", None)`
+    (OPEN QUESTION 8). `app.py` passes `upnext.stale_off_list(snap.queue, snap.agents, now)`.
   - `queue.stale_off_list(cfg, now) -> list of { name, idle_s }`: agent worktrees that no item links or
     matches, idle for more than 5 days, from the newest `*.jsonl` mtime in the worktree's transcript dir and the
     Rex root record's `updated_at` when its state is `idle` or `done` (OPEN QUESTION 9).
@@ -2076,9 +2138,12 @@ Design: seam 2, "Stale off-list worktrees"; band design, "The Your turn widget",
   ```python
   def test_a_stale_off_list_worktree_is_a_your_turn_item():
       old = datetime.fromtimestamp(NOW - 6 * 86400, timezone.utc).isoformat()
-      snap = Snapshot(..., controller=True, queue=view(items=()), agents=[flagship(), ship("deps-gems", "idle", last_entry_at=old)])
-      assert [i.text for i in your_turn_items(snap, NOW)][-1] == "review & delete: deps-gems (idle 6d)"
-      assert your_turn_items(replace(snap, queue=None), NOW) == []          # no queue read: no way to know
+      agents = [flagship(), ship("deps-gems", "idle", last_entry_at=old)]
+      snap = Snapshot("1a2b3c4d5e", agents, 0, None, controller=True, queue=view(items=()), todo=())
+      stale = stale_off_list(snap.queue, snap.agents, NOW)
+      assert stale == [("deps-gems", 6 * 86400.0)]
+      assert [i.text for i in your_turn_items(snap, NOW, stale)][-1] == "review & delete: deps-gems (idle 6d)"
+      assert stale_off_list(None, agents, NOW) == [] and stale_off_list(UNREAD, agents, NOW) == []
   ```
 
   In `tests/test_todo.py` (the outcome style of that file): a world with one agent worktree whose transcript
