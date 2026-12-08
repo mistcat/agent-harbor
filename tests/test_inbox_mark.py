@@ -1,0 +1,175 @@
+"""The controller's panel marks whether the inbox follower runs, from its heartbeat file (<inbox>.heartbeat, found
+through the `inbox` key of `agent-session __ships --json`). Read-only, through a fake runner: no Rex server."""
+import asyncio
+import json
+import os
+import time
+from pathlib import Path
+
+from agent_panel.app import AgentPanelApp, inbox_mark
+from agent_panel.fleet import Fleet
+from agent_panel.rexstatus import BACKOFF_S, STALE_S, RexStatus, heartbeat_path, inbox_watching, read_heartbeat
+from agent_panel.session import Snapshot
+from tests.test_fleet import flotilla, repo_with_worktrees
+from tests.test_rexstatus import EXE, FakeRunner, SeqRunner, ships_json
+
+
+def write_beat(inbox: Path, at: float, interval: float = 2, pid: int = 4242) -> Path:
+    p = Path(str(inbox) + ".heartbeat")
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(f"pid={pid}\nat={int(at)}\ninterval={interval}\n")
+    return p
+
+
+def ships_with_inbox(root: Path, worktrees: dict, inbox: Path | str | None) -> str:
+    data = json.loads(ships_json(root, worktrees, {}))
+    data["inbox"] = str(inbox) if inbox is not None else None
+    return json.dumps(data)
+
+
+# ---- the rule ----
+
+def test_a_fresh_beat_reads_watching():
+    now = 1_000_000.0
+    assert inbox_watching({"pid": 1, "at": now - 5, "interval": 2}, now) is True
+
+
+def test_an_old_beat_reads_not_watching():
+    now = 1_000_000.0
+    assert inbox_watching({"pid": 1, "at": now - 31, "interval": 2}, now) is False
+
+
+def test_a_long_interval_does_not_flip_it():
+    now = 1_000_000.0
+    # A healthy --interval 30 follower whose __ships call ran to its 90 s limit: 120 s between beats.
+    assert inbox_watching({"pid": 1, "at": now - 130, "interval": 30}, now) is True
+    assert inbox_watching({"pid": 1, "at": now - 170, "interval": 30}, now) is False
+
+
+def test_no_beat_reads_not_watching_and_a_future_one_reads_watching():
+    now = 1_000_000.0
+    assert inbox_watching(None, now) is False
+    assert inbox_watching({"pid": 1, "at": now + 5, "interval": 2}, now) is True
+
+
+def test_the_file_sits_beside_the_inbox_and_bad_files_read_as_none(tmp_path):
+    assert heartbeat_path("/s/inbox/") == Path("/s/inbox.heartbeat")
+    assert heartbeat_path("relative/inbox") is None and heartbeat_path(None) is None
+    p = tmp_path / "inbox.heartbeat"
+    assert read_heartbeat(p) is None  # no file
+    p.write_text("pid=1\nat=12\ninterval=.5\n")
+    assert read_heartbeat(p) == {"pid": 1, "at": 12.0, "interval": 0.5}
+    p.unlink()
+    os.mkfifo(p)
+    assert read_heartbeat(p) is None  # not a regular file: never blocks
+    p.unlink()
+    for bad in ("", "garbage", "pid=1\nat=x\ninterval=2\n", "pid=1\nat=12\ninterval=0\n", "pid=1\nat=12\n"):
+        p.write_text(bad)
+        assert read_heartbeat(p) is None, bad
+
+
+# ---- RexStatus reads it on its refresh ----
+
+def test_rexstatus_reads_the_beat_through_the_inbox_key(tmp_path):
+    inbox = tmp_path / "state" / "inbox"
+    write_beat(inbox, 1000, interval=30)
+    rex = RexStatus(runner=FakeRunner(ships_with_inbox(tmp_path, {}, inbox)), exe=EXE, background=False)
+    rex.read(tmp_path)
+    assert rex.inbox(tmp_path) == str(inbox)
+    assert rex.heartbeat(tmp_path) == {"pid": 4242, "at": 1000.0, "interval": 30.0}
+
+
+def test_a_failed_ships_read_still_rereads_the_beat(tmp_path):
+    inbox = tmp_path / "state" / "inbox"
+    write_beat(inbox, 1000)
+    clock = [100.0]
+    good = ships_with_inbox(tmp_path, {}, inbox)
+    rex = RexStatus(runner=SeqRunner(good, None, None), exe=EXE, background=False, clock=lambda: clock[0])
+    rex.read(tmp_path)
+    write_beat(inbox, 2000)  # the follower beats on while Rex is down
+    clock[0] += STALE_S + BACKOFF_S  # past the read's staleness too
+    assert rex.read(tmp_path) is None
+    assert rex.inbox(tmp_path) == str(inbox)  # the last good read's path
+    assert rex.heartbeat(tmp_path)["at"] == 2000.0
+
+
+def test_no_agent_session_reads_nothing(tmp_path):
+    rex = RexStatus(runner=FakeRunner("{}"), exe=None, background=False)
+    assert rex.read(tmp_path) is None
+    assert rex.inbox(tmp_path) is None and rex.heartbeat(tmp_path) is None
+
+
+# ---- the snapshot ----
+
+def fleet_at(tmp_path, cwd="root", inbox="default", exe=EXE):
+    root, (alpha, beta) = repo_with_worktrees(tmp_path)
+    cfg = tmp_path / "cfg"
+    paths = {"root": root, "alpha": alpha}
+    for name, p in paths.items():
+        flotilla(cfg, p, "s-" + name)
+    box = tmp_path / "state" / "inbox" if inbox == "default" else inbox
+    run = FakeRunner(ships_with_inbox(root, {"alpha": alpha, "beta": beta}, box))
+    return Fleet(paths[cwd], cfg, rex=RexStatus(runner=run, exe=exe, background=False)), box
+
+
+def test_a_controllers_snapshot_with_a_fresh_beat_reads_watching(tmp_path):
+    fleet, box = fleet_at(tmp_path)
+    write_beat(box, time.time())
+    assert fleet.poll().inbox_watching is True
+
+
+def test_a_controllers_snapshot_with_an_old_beat_reads_not_watching(tmp_path):
+    fleet, box = fleet_at(tmp_path)
+    write_beat(box, time.time() - 600)
+    assert fleet.poll().inbox_watching is False
+
+
+def test_a_controllers_snapshot_with_no_file_reads_not_watching(tmp_path):
+    fleet, _ = fleet_at(tmp_path)
+    assert fleet.poll().inbox_watching is False
+
+
+def test_an_agents_snapshot_has_no_mark(tmp_path):
+    fleet, box = fleet_at(tmp_path, cwd="alpha")
+    write_beat(box, time.time())
+    assert fleet.poll().inbox_watching is None
+
+
+def test_no_agent_session_or_no_inbox_path_has_no_mark(tmp_path):
+    fleet, _ = fleet_at(tmp_path, exe=None)
+    assert fleet.poll().inbox_watching is None
+    other = tmp_path / "other"
+    other.mkdir()
+    fleet, _ = fleet_at(other, inbox=None)
+    assert fleet.poll().inbox_watching is None
+
+
+# ---- the header ----
+
+def snap(watching):
+    return Snapshot("abcdef12", [], 0, None, controller=True, inbox_watching=watching)
+
+
+def test_the_mark_text_and_styles():
+    on, off = inbox_mark(snap(True)), inbox_mark(snap(False))
+    assert on.plain == " · inbox ● watching" and off.plain == " · inbox ○ not watching"
+    styles = {on.plain[s.start:s.end]: str(s.style) for s in on.spans}
+    assert styles["●"] == "green" and styles[" watching"] == "dim"
+    assert {off.plain[s.start:s.end]: str(s.style) for s in off.spans}["○"] == "red"
+    assert inbox_mark(snap(None)).plain == ""
+
+
+def test_a_controllers_header_shows_the_mark(tmp_path):
+    from tests.test_app import OneSnapshot
+
+    async def run(watching):
+        app = AgentPanelApp(OneSnapshot(snap(watching)), tmp_path)
+        async with app.run_test(size=(80, 20)) as pilot:
+            await pilot.pause(0.7)
+            return app.query_one("#header").content
+
+    on = asyncio.run(run(True))
+    assert on.plain.endswith(" · inbox ● watching")
+    assert any(on.plain[s.start:s.end] == "●" and str(s.style) == "green" for s in on.spans)
+    assert asyncio.run(run(False)).plain.endswith(" · inbox ○ not watching")
+    assert "inbox" not in asyncio.run(run(None)).plain

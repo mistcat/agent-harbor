@@ -121,6 +121,7 @@ class Snapshot:
     rex_age: float | None = None  # seconds since the fleet's last good Rex read, None if none (set by Fleet)
     rex_expected: bool = False  # Rex should be answering: the panel runs in Rex, or has read it before (set by Fleet)
     rex_fresh_s: float | None = None  # a read up to this old still decides state, and isn't stale (set by Fleet)
+    inbox_watching: bool | None = None  # a controller's inbox follower beats; None: no mark (set by Fleet)
 
 
 class Watcher:

@@ -6,11 +6,17 @@ is bounded by TIMEOUT_S and runs off the UI thread at most every REFRESH_S on a 
 fleet sounds), AGENT_REFRESH_S on a panel beside an agent (one per agent, showing flags only). A failed or timed-out
 call keeps the last good result (and its age), so one bad read neither drops a blocked flag nor, for FleetCalls,
 ends a blocked episode. Only before the first good read, or once the last good one is older than STALE_S, is the
-result None, and the panel then shows exactly what the transcripts say."""
+result None, and the panel then shows exactly what the transcripts say.
+
+The same refresh also reads the inbox follower's heartbeat file (<inbox>.heartbeat, see bin/agent-session-inbox),
+found through the read's `inbox` key: the last good read's, so a failed `__ships` call still re-reads it. One small
+file, read only, never on the drawing thread."""
 import json
+import math
 import os
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import threading
@@ -32,6 +38,48 @@ CLAUDE_APPS = ("claude-code",)  # a record's effective_app (else app) when it is
 # neither app key: the live check (2026-12-07, Rex 1.0.2-preview.1) saw a native install's records owned by a process
 # named "claude", but other installs run Claude Code as `node`, or behind a LAUNCH_WRAPPER process.
 CLAUDE_OWNER = "claude"
+# The follower counts as watching while its last beat is at most max(BEAT_MIN_S, 5 * interval + BEAT_SLACK_S) old.
+# A pass beats once, then waits up to max(10 s, 3 intervals) on __ships and sleeps one interval, so beats can be
+# 4 intervals (13 s below 3.3 s) apart. The slack covers the beat's whole seconds and a panel read up to one back-off
+# old.
+BEAT_MIN_S = 30.0
+BEAT_SLACK_S = 15.0
+BEAT_MAX_BYTES = 4096
+
+
+def heartbeat_path(inbox) -> Path | None:
+    """The follower's heartbeat file for an inbox path: beside it, trailing slashes dropped. None unless absolute."""
+    if not isinstance(inbox, str) or not inbox.startswith("/") or not inbox.strip("/"):
+        return None
+    return Path(inbox.rstrip("/") + ".heartbeat")
+
+
+def read_heartbeat(path: Path) -> dict | None:
+    """{"pid", "at", "interval"} from a heartbeat file, or None when it is missing, unreadable or malformed."""
+    try:  # non-blocking, and regular files only: a FIFO left at the path must not hang the refresh
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as f:
+            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                return None
+            text = f.read(BEAT_MAX_BYTES).decode("utf-8", "replace")
+    except OSError:
+        return None
+    fields = dict(line.split("=", 1) for line in text.splitlines() if "=" in line)
+    try:
+        beat = {"pid": int(fields["pid"]), "at": float(fields["at"]), "interval": float(fields["interval"])}
+    except (KeyError, ValueError):
+        return None
+    if not (math.isfinite(beat["at"]) and math.isfinite(beat["interval"]) and beat["interval"] > 0):
+        return None
+    return beat
+
+
+def inbox_watching(beat: dict | None, now: float) -> bool:
+    """Whether a follower with this last beat still runs, at wall-clock `now` (see BEAT_MIN_S). A beat from the
+    future counts as fresh."""
+    if beat is None:
+        return False
+    return now - beat["at"] <= max(BEAT_MIN_S, 5 * beat["interval"] + BEAT_SLACK_S)
 
 
 def run_bounded(argv, *, timeout, **kw) -> subprocess.CompletedProcess:
@@ -122,6 +170,7 @@ class RexStatus:
         self._tried: set[Path] = set()  # roots with at least one finished read, good or failed
         self._due: dict[Path, float] = {}
         self._busy: set[Path] = set()
+        self._beats: dict[Path, dict | None] = {}  # each root's last heartbeat read (None: no usable file)
         self._lock = threading.Lock()
 
     def fetch(self, root: Path) -> dict | None:
@@ -139,7 +188,12 @@ class RexStatus:
     def _refresh(self, root: Path, every: float) -> None:
         result = self.fetch(root)
         with self._lock:
+            last = result if result is not None else self._results.get(root)
+        hb = heartbeat_path((last or {}).get("inbox"))
+        beat = read_heartbeat(hb) if hb is not None else None
+        with self._lock:
             now = self.clock()
+            self._beats[root] = beat
             if result is not None:  # a failed read keeps the last good one
                 self._results[root], self._read_at[root] = result, now
             self._due[root] = now + (every if result is not None else BACKOFF_S)
@@ -176,3 +230,14 @@ class RexStatus:
         """Seconds since the last good read for `root`, or None if there has been none."""
         with self._lock:
             return self._age(root)
+
+    def inbox(self, root: Path) -> str | None:
+        """The inbox path from the last good read for `root` (however old), when it has a heartbeat path."""
+        with self._lock:
+            inbox = (self._results.get(root) or {}).get("inbox")
+        return inbox if heartbeat_path(inbox) is not None else None
+
+    def heartbeat(self, root: Path) -> dict | None:
+        """The follower's heartbeat as the last refresh for `root` read it, or None."""
+        with self._lock:
+            return self._beats.get(root)

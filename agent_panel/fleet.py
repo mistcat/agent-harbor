@@ -16,7 +16,8 @@ from dataclasses import replace
 from pathlib import Path
 
 from agent_panel.model import Agent
-from agent_panel.rexstatus import AGENT_REFRESH_S, REFRESH_S, RexStatus, claude_record, state_fresh_s
+from agent_panel.rexstatus import (AGENT_REFRESH_S, REFRESH_S, RexStatus, claude_record, inbox_watching,
+                                   state_fresh_s)
 from agent_panel.session import MAIN_RUNNING_S, Snapshot, Watcher, _epoch, resolve_project
 
 RESCAN_S = 5.0  # how often `git worktree list` is re-run
@@ -314,5 +315,10 @@ class Fleet:
         # before the first read has finished (the first paints): that isn't Rex being gone.
         expected = (self.rex is not None and bool(self.rex.exe) and self._main is not None
                     and self.rex.tried(self._main) and (self.in_rex or age is not None))
+        # Only a controller's panel marks the inbox follower, and only once agent-session has named the inbox.
+        watching = None
+        if self.controller and self.rex is not None and self.rex.inbox(self._main) is not None:
+            watching = inbox_watching(self.rex.heartbeat(self._main), now)
         return replace(snap, agents=agents, controller=self.controller, landed=landed, rex_age=age,
-                       rex_expected=expected, rex_fresh_s=state_fresh_s(every) if age is not None else None)
+                       rex_expected=expected, rex_fresh_s=state_fresh_s(every) if age is not None else None,
+                       inbox_watching=watching)

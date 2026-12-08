@@ -40,6 +40,20 @@ def rex_mark(snap: Snapshot) -> str:
     return ""
 
 
+def inbox_mark(snap: Snapshot) -> Text:
+    """The header's inbox follower mark (Snapshot.inbox_watching): empty when the snapshot has none."""
+    if snap.inbox_watching is None:
+        return Text("")
+    t = Text(" · inbox ")
+    if snap.inbox_watching:
+        t.append("●", style="green")
+        t.append(" watching", style="dim")
+    else:
+        t.append("○", style="red")
+        t.append(" not watching", style="dim")
+    return t
+
+
 class AgentPanelApp(App):
     CSS = """
     #header { height: 1; background: $boost; color: $text; padding: 0 1; }
@@ -150,7 +164,8 @@ class AgentPanelApp(App):
         fleet = f" · {ships} ships" if ships > 1 else ""
         done = f" · {retired} done" if retired else ""
         sid = f" · {snap.session_id[:8]}" if snap.session_id else ""  # none yet: a ship Rex lists before its transcript
-        self._show(header, Text(f"agent-panel{sid} · {self.waiting_dir.name}{fleet}{done}{rex_mark(snap)}"))
+        self._show(header, Text(f"agent-panel{sid} · {self.waiting_dir.name}{fleet}{done}{rex_mark(snap)}")
+                   + inbox_mark(snap))
         width = tree.size.width or self.size.width
         rendered = render_tree(agents, width, self.frame, snap.advisor_model, now=time.time(),
                                max_lines=tree_max_lines(self.size.height))
