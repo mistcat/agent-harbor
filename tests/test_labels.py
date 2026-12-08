@@ -148,3 +148,13 @@ def test_ticket_ids_match_the_shared_cases():
 def test_any_ticket_id_labels_a_ship():
     assert ship_labels(ships("abc-123-x", "phase-2-tests")) == {
         "": "Captain", "abc-123-x": "abc-123", "phase-2-tests": "phase-2"}   # was "agent"/"phase" (design seam 1)
+
+
+def test_a_ticket_id_wider_than_the_clash_cap_is_not_a_label():
+    # implementation-2 is a ticket id for linking (tests/fixtures/ticket-tokens.txt), but at 16 columns it is too wide
+    # for a boat, so the name falls back to the first-word rule, as before TICKET was widened
+    assert ship_labels(ships("implementation-2-cleanup"))["implementation-2-cleanup"] == "agent"
+    labels = ship_labels(ships("implementation-2-cleanup", "implementation-2-docs"))
+    assert all(len(v) <= CLASH_LABEL_MAX for v in labels.values()), labels
+    assert len(set(labels.values())) == len(labels), labels
+    assert ship_labels(ships("feat-12345678-x"))["feat-12345678-x"] == "feat"   # 13 > 11: the first word

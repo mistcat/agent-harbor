@@ -35,9 +35,16 @@ def role(a: Agent) -> str:
     return CREW_LABEL
 
 
+def _ticket(name: str):
+    """The ticket id a worktree name starts with, as a match, unless it is wider than CLASH_LABEL_MAX: such an id
+    (`implementation-2`) still links the queue, but a boat label falls back to the first-word rule."""
+    m = TICKET.match(name)
+    return m if m and len(m.group(0)) <= CLASH_LABEL_MAX else None
+
+
 def _ship_word(name: str) -> str:
     """A worktree name's short label: its ticket id, whole, or its first word when that fits, else SHIP_LABEL."""
-    m = TICKET.match(name)
+    m = _ticket(name)
     if m:
         return m.group(0)
     word = name.split("-", 1)[0]
@@ -48,7 +55,7 @@ def _candidates(name: str) -> list[str]:
     """A worktree name's possible labels, shortest first: its short label (`_ship_word`), then runs of its words from
     the start, a ticket id counting as one word, up to CLASH_LABEL_MAX. Only the last word may be cut to fit, and only
     when CLASH_MIN_CUT of its letters fit (all of a shorter word); a cut run is the last candidate."""
-    m = TICKET.match(name)
+    m = _ticket(name)
     words = ([m.group(0)] if m else []) + [w for w in name[m.end() if m else 0:].split("-") if w]
     out = [_ship_word(name)]
     for k in range(1, len(words) + 1):
