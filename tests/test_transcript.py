@@ -276,3 +276,10 @@ def test_the_line_is_capped():
     s = FileStats()
     fold(s, [user_text("go"), ended("x" * 10_000)], skip_sidechain=True)
     assert len(s.last_message) == LAST_MESSAGE_MAX
+
+
+def test_a_text_block_whose_text_isnt_a_string_is_skipped():
+    odd = assistant("m-odd", "claude-opus-5-5", U1, blocks=[{"type": "text", "text": None}, {"type": "text", "text": 7}])
+    s = FileStats()
+    fold(s, [user_text("go"), odd, ended("Still here.")], skip_sidechain=True)  # the batch after it isn't lost
+    assert s.turn_ended and s.last_message == "Still here."

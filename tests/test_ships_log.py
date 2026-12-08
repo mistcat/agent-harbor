@@ -431,3 +431,44 @@ def test_stacked_and_short_your_turn_shrinks_to_its_minimum_beside_the_logs():
     assert len(turn) == 3 and turn[2].startswith("+3 more")  # title, the oldest item, the more line
     assert len(log) == 3 and log[1].endswith("x3 merged")  # title and 2 of its 3 events
     assert out["harbor"] and out["harbor_h"] == MIN_HARBOR_ROWS
+
+
+# ---- review round 1 ----
+
+def test_a_late_rex_done_after_the_next_prompt_does_not_check_in_again():
+    end_one = iso(NOW + 0.5)  # Rex's done record for turn one: written when that turn ended
+    got = feed(ShipsLog(), snap(ship("a1", rex="working")),
+               snap(ship("a1", ended=True, last="turn one", rex="working")),
+               snap(ship("a1", rex="working")),  # the next prompt reopens the transcript
+               snap(ship("a1", rex="done", rex_since=end_one)),  # Rex's late read of turn one's end
+               snap(ship("a1", rex="working", rex_since=iso(NOW + 4))),
+               snap(ship("a1", ended=True, last="turn two", rex="working", rex_since=iso(NOW + 4))))
+    assert got == [[], ["a1 checked in: turn one"], [], [], [], ["a1 checked in: turn two"]]
+
+
+def test_a_later_turn_that_ends_through_rex_alone_still_checks_in():
+    # Rex never shows turn one's done; turn two ends with Rex's done while the transcript stays open.
+    got = feed(ShipsLog(), snap(ship("a1", rex="working")),
+               snap(ship("a1", ended=True, last="turn one", rex="working")),
+               snap(ship("a1", rex="working")),
+               snap(ship("a1", rex="done", rex_since=iso(NOW + 3.5))))
+    assert got == [[], ["a1 checked in: turn one"], [], ["a1 checked in"]]
+
+
+def test_the_same_done_record_never_logs_twice():
+    done = iso(NOW + 1.5)
+    got = feed(ShipsLog(), snap(ship("a1", rex="working")),
+               snap(ship("a1", rex="done", rex_since=done)),
+               snap(ship("a1", rex="idle", rex_since=done)),  # a gap, or Rex calling it idle
+               snap(ship("a1", rex="done", rex_since=done)))
+    assert got == [[], ["a1 checked in"], [], []]
+
+
+def test_a_block_without_a_time_is_logged_once_per_episode():
+    log = ShipsLog()
+    got = feed(log, snap(ship("a1")), snap(ship("a1", "blocked", msg="q?")), snap(ship("a1", "blocked", msg="q?")),
+               snap(ship("a1")), snap(ship("a1", "blocked", msg="again?")))
+    assert got == [[], ["a1 blocked: q?"], [], [], ["a1 blocked: again?"]]
+    startup = ShipsLog()
+    feed(startup, snap(ship("a2", "blocked", msg="at start")))
+    assert [e.line for e in startup.newest()] == ["a2 blocked: at start"]

@@ -147,7 +147,8 @@ def _epoch(ts) -> float | None:
 def _text(content) -> str:
     if isinstance(content, str):
         return content
-    return "".join(b.get("text", "") for b in content if isinstance(b, dict) and b.get("type") == "text") \
+    return "".join(t for b in content if isinstance(b, dict) and b.get("type") == "text"
+                   and isinstance(t := b.get("text"), str)) \
         if isinstance(content, list) else ""
 
 

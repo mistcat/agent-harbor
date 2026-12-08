@@ -48,7 +48,10 @@ class _Ship:
     rex: str | None = None  # Rex's state for its Claude
     armed: bool = True  # a turn is under way: its end is still to be logged
     checkin: Event | None = None  # this turn's check-in, until the transcript's line fills it in
-    episode: str | None = None  # the blocked episode it is in, if any
+    checked_at: float | None = None  # when its last check-in was logged
+    done_seen: str | None = None  # the updated_at of the last Rex `done` record logged or absorbed
+    blocked: bool = False  # in a blocked episode (its time, `episode`, can be missing)
+    episode: str | None = None  # the blocked episode it is in: its Rex record's updated_at
 
 
 @dataclass
@@ -93,22 +96,34 @@ class ShipsLog:
             done = a.rex_state == "done"
             if quiet and (joined or baseline):
                 st.armed = not (ended or done)
+                st.done_seen = a.rex_since if done else st.done_seen
             else:
                 # A new turn: the transcript reopens it, or Rex says working while the transcript shows no ended
                 # turn (Rex is read less often, so a late `working` can follow the transcript's turn end).
                 if (st.ended and not ended) or (a.rex_state == "working" and st.rex != "working" and not ended):
                     st.armed, st.checkin = True, None
-                rose = (ended and not st.ended) or (done and st.rex != "done")
+                rose = ended and not st.ended
+                if done and st.rex != "done":
+                    # Rex is read every 2 s, so its `done` can arrive after the transcript showed that turn's end
+                    # and even the next prompt. A `done` record written before the last check-in (or one already
+                    # seen) is that old turn's: it is absorbed, and the turn now under way stays armed.
+                    since = _epoch(a.rex_since)
+                    old = a.rex_since is not None and (a.rex_since == st.done_seen or since is not None
+                                                       and st.checked_at is not None and since <= st.checked_at)
+                    rose = rose or not old
+                    st.done_seen = a.rex_since if a.rex_since is not None else st.done_seen
                 if rose and st.armed:
-                    st.armed = False
+                    st.armed, st.checked_at = False, now
                     st.checkin = Event(now, "checkin", _checkin(key, a.last_message if ended else None), key)
                     self._add(out, st.checkin)
                 elif ended and not st.ended and st.checkin is not None and a.last_message:
                     st.checkin.line = _checkin(key, a.last_message)  # the transcript caught up with Rex
             st.ended, st.rex = ended, a.rex_state
             if a.status == "blocked":
-                if a.blocked_at != st.episode and not any(
-                        e.kind == "blocked" and e.ship == key and e.episode == a.blocked_at for e in self._events):
+                # A new episode: a new updated_at, or a block after none (a record without updated_at counts once).
+                # A known updated_at already in the log (a gap in the Rex read) is the same episode.
+                if (not st.blocked or a.blocked_at != st.episode) and not (a.blocked_at is not None and any(
+                        e.kind == "blocked" and e.ship == key and e.episode == a.blocked_at for e in self._events)):
                     question = " ".join((a.blocked_msg or a.blocked_kind or "blocked").split())
                     ev = Event(now, "blocked", f"{key} blocked: {question}", key, a.blocked_at)
                     if quiet:  # on screen from the start: listed, timed from when it blocked, but not new
@@ -117,9 +132,9 @@ class ShipsLog:
                         self._events = deque(sorted(self._events, key=lambda e: e.at))
                     else:
                         self._add(out, ev)
-                st.episode = a.blocked_at
+                st.blocked, st.episode = True, a.blocked_at
             else:
-                st.episode = None
+                st.blocked, st.episode = False, None
         for key in snap.landed:
             self._add(out, Event(now, "merged", f"{key} merged", key))
         if snap.new_shots:
