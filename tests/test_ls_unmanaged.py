@@ -56,3 +56,11 @@ def test_ls_values_columns_on_a_hand_made_worktree(world):
     assert r.returncode == 0, r.stderr
     assert r.stdout == ("%-28s %-36s port %-5s rex %s\n" % ("a1", "agent/a1", "3101", "open")
                         + unmanaged_line("queue", "queue", "port %-5s " % "-") + "\n")
+
+
+def test_ls_lists_a_dot_named_hand_made_worktree(world):
+    new(world, "a1")
+    git(world.repo, "worktree", "add", "-q", "-b", "scratch", str(world.worktrees / ".scratch"), "trunk")
+    r = world.session("ls")
+    assert (r.returncode, r.stderr) == (0, "")
+    assert r.stdout == unmanaged_line(".scratch", "scratch") + "\n" + ls_line("a1", "agent/a1", "open") + "\n"

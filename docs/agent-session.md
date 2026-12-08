@@ -25,7 +25,8 @@ strictly ahead of `origin/<base>`: the controller merges agent branches locally 
 lags. When the local base is behind, has diverged, is equal or doesn't exist, `new` branches from `origin/<base>`, so
 a stale checkout never wins. With `MERGE_TARGET=origin` (branches merge through PRs) it always uses `origin/<base>`.
 `new --brief` follows the same rule. `new` prints which one it used, for example
-`== Branching from master (3 commits ahead of origin/master)` or `== Branching from origin/master`. `--branch B`
+`== Starting from master (3 commits ahead of origin/master)` or `== Starting from origin/master`. It checks out the
+commit it measured, so a tag named like the base can't take its place. `--branch B`
 checks out that branch as it is and prints no such line.
 
 ## Briefs, models and the panel
@@ -249,7 +250,7 @@ Right after `git worktree add`, `new` saves the inbox path in the worktree's own
 even a `new` killed during setup leaves a worktree `done --force` can finish. A worktree whose git dir holds that file or
 a saved Rex ID (`agent-session-rex-id`) counts as made by `agent-session`. A `.env` doesn't count, because it can be
 copied from an agent's worktree; nothing a user copies reaches the git dir. `ls` lists every linked worktree of the
-repo except the main checkout, and marks the others (a hand-made `release-*` one, say) `(not managed)` in place of the
+repo except the main checkout (one `git worktree list`), and marks the others (a hand-made `release-*` one, say) `(not managed)` in place of the
 Rex column. Those in `../<repo>-worktrees/` sort by name with the agents; any elsewhere follow, by path. A worktree
 whose folder is gone isn't listed. `done` leaves the others alone, and on one it says `<name> wasn't made by agent-session; not touching it (remove it with: git worktree remove
 <path>)`. `done` also refuses a name whose path isn't
@@ -268,7 +269,8 @@ A teardown that fails, or can't even be built (say the `LAUNCH_WRAPPER` program 
 `warning: .agent-session/teardown failed: ...`. The removal goes on.
 
 A detached HEAD is checked against the merge target. With `MERGE_TARGET=local` that is the local `<base>`; commits
-already on `origin/<base>` (when it exists) count as kept too, since a brief starts there and the local base can lag it.
+already on `origin/<base>` (when it exists) count as kept too, since a brief starts there
+unless the local base is ahead, and the local base can lag it.
 With `MERGE_TARGET=origin` it is `origin/<base>`. When the ref to check against doesn't exist (a repo with no origin and
 no local `<base>`), `done` refuses: `<path> is detached and <ref> doesn't exist to check it against (use --force to
 abandon)`.

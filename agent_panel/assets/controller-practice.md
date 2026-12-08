@@ -123,7 +123,8 @@ Claude settings (`~/.claude/settings.json`, or the settings folder `CLAUDE_CONFI
 
 Merge the `Stop` entry into any hooks already there. Or wire it per project: put the same entry
 in the project's `.claude/settings.json`. A per-project hook only reaches worktrees whose branch
-contains that settings file, and `new` branches from `origin/<base>`, so push it first.
+contains that settings file. `new` starts from the local base when it is ahead of `origin/<base>`, else from
+`origin/<base>`, and prints which: commit the file where that start will have it.
 
 ## Merging
 

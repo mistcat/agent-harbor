@@ -303,6 +303,14 @@ function M.strip_newlines(s)
   return (s:gsub("\n+$", ""))
 end
 
+-- A directory's real path (`cd <path> && pwd -P`), or nil when it can't be resolved.
+function M.realpath(path)
+  local r = M.run({ "/bin/sh", "-c", 'cd "$1" 2>/dev/null && pwd -P', "sh", path }, { stderr = false })
+  local real = r.ok and M.strip_newlines(r.stdout) or ""
+  if real == "" then return nil end
+  return real
+end
+
 function M.dirname(path)
   local p = path:gsub("/+$", "")
   if p == "" then return "/" end

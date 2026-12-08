@@ -172,21 +172,35 @@ end
 -- origin/<base> (agent branches merge locally and are pushed later, so origin lags), else
 -- origin/<base> (local behind, diverged, equal or missing, so a stale checkout never wins).
 -- MERGE_TARGET=origin repos merge through PRs, so they always start from origin. Says which.
+-- Returns the commit to check out (the one measured, by SHA: a tag named like the base, or a
+-- base that moves meanwhile, can't change it) and the ref's name for the summary and preamble.
 local function start_ref(cfg)
   local remote = "origin/" .. cfg.base
-  if cfg.merge_target ~= "origin" then
-    local r = util.run({ "git", "-C", cfg.root, "rev-list", "--left-right", "--count",
-                         "refs/remotes/" .. remote .. "...refs/heads/" .. cfg.base }, { stderr = false })
-    local behind, ahead = r.stdout:match("^(%d+)%s+(%d+)")
-    behind, ahead = tonumber(behind), tonumber(ahead)
-    if r.ok and behind == 0 and ahead and ahead > 0 then
-      util.say(string.format("== Branching from %s (%d commit%s ahead of %s)", cfg.base, ahead,
-                             ahead == 1 and "" or "s", remote))
-      return cfg.base
+  local function sha(ref)
+    local r = util.run({ "git", "-C", cfg.root, "rev-parse", "--verify", "--quiet", ref .. "^{commit}" },
+                       { stderr = false })
+    local id = r.ok and util.strip_newlines(r.stdout) or ""
+    if id == "" then return nil end
+    return id
+  end
+  local theirs = sha("refs/remotes/" .. remote)
+  if cfg.merge_target ~= "origin" and theirs then
+    local ours = sha("refs/heads/" .. cfg.base)
+    if ours then
+      local r = util.run({ "git", "-C", cfg.root, "rev-list", "--left-right", "--count", theirs .. "..." .. ours },
+                         { stderr = false })
+      local behind, ahead = r.stdout:match("^(%d+)%s+(%d+)")
+      behind, ahead = tonumber(behind), tonumber(ahead)
+      if r.ok and behind == 0 and ahead and ahead > 0 then
+        util.say(string.format("== Starting from %s (%d commit%s ahead of %s)", cfg.base, ahead,
+                               ahead == 1 and "" or "s", remote))
+        return ours, cfg.base
+      end
     end
   end
-  util.say("== Branching from " .. remote)
-  return remote
+  util.say("== Starting from " .. remote)
+  -- Fetched just before, so it exists; the name is kept only if it somehow doesn't (git then says why).
+  return theirs or remote, remote
 end
 
 function M.new(args, cfg, usage)
@@ -254,21 +268,21 @@ function M.new(args, cfg, usage)
   local made = { wt = wt }
   -- The local base branch can lag origin (someone else pushed), so fetch first and fail rather
   -- than start from a stale one; start_ref then picks origin/<base> or a local base that is ahead.
-  local start
+  local start, start_at
   if brief then
     -- Detached at the start ref: no branch, so nothing is journalled as one and none is ever deleted.
     util.must({ "git", "-C", cfg.root, "fetch", "--quiet", "origin", cfg.base })
-    start = start_ref(cfg)
-    util.must({ "git", "-C", cfg.root, "worktree", "add", "--quiet", "--detach", wt, start })
+    start_at, start = start_ref(cfg)
+    util.must({ "git", "-C", cfg.root, "worktree", "add", "--quiet", "--detach", wt, start_at })
   elseif branch ~= "" then
     util.run({ "git", "-C", cfg.root, "fetch", "--quiet", "origin", branch }, { stdout = false, stderr = false })
     util.must({ "git", "-C", cfg.root, "worktree", "add", "--quiet", wt, branch })
   else
     branch = "agent/" .. name
     util.must({ "git", "-C", cfg.root, "fetch", "--quiet", "origin", cfg.base })
-    start = start_ref(cfg)
+    start_at, start = start_ref(cfg)
     -- --no-track: otherwise the branch's upstream becomes origin/<base> and a bare push goes there.
-    util.must({ "git", "-C", cfg.root, "worktree", "add", "--quiet", "--no-track", "-b", branch, wt, start })
+    util.must({ "git", "-C", cfg.root, "worktree", "add", "--quiet", "--no-track", "-b", branch, wt, start_at })
     made.branch = branch
     util.journal("branch", branch)
   end
@@ -328,13 +342,7 @@ function M.new(args, cfg, usage)
   return 0
 end
 
--- A directory's real path (`cd <path> && pwd -P`), or nil when it can't be resolved.
-local function resolve(path)
-  local r = util.run({ "/bin/sh", "-c", 'cd "$1" 2>/dev/null && pwd -P', "sh", path }, { stderr = false })
-  local real = r.ok and util.strip_newlines(r.stdout) or ""
-  if real == "" then return nil end
-  return real
-end
+local resolve = util.realpath
 
 -- The path checks before anything in a worktree folder is stopped or removed (cmrails'
 -- assert_inside_worktrees): <worktrees>/<name> must be a valid agent name, not a symlink, resolve
@@ -540,7 +548,7 @@ function M.done(args, cfg, usage)
       -- Checked against the merge target: the local base, or origin/<base> (fetched above). A ref
       -- that doesn't exist (a repo with no origin) is a clean refusal, never git's own fatal. In
       -- local mode a commit on origin/<base> (when there is one) isn't lost either: a brief starts
-      -- there, and the local base can lag it.
+      -- there unless the local base is ahead of it, and the local base can lag it.
       local function exists(ref)
         return util.run({ "git", "-C", wt, "rev-parse", "--verify", "--quiet", ref },
                         { stdout = false, stderr = false }).ok
