@@ -88,14 +88,88 @@ function M.with_lock(cfg, fn)
     end }, fn)
 end
 
--- Load, change and save the queue under the lock; fn(q) returns what the command prints.
+-- A source's cards, each with its id where the source gives one, or nil and why (no cache yet, gh missing).
+-- Issue and PR cards are #<number> unless their title starts with a key (design seam 1). Also returns the cache
+-- record and the last refresh record (gh-project).
+function M.source_cards(cfg, now)
+  local src = cfg.queue_source
+  local qs = require("agent_session.queue_source")
+  local cache, err, rec = qs.cache(cfg, now)
+  if not cache then return nil, err, nil, rec end
+  local cards = {}
+  for i, c in ipairs(cache.cards) do
+    local card = { key = c.key, title = c.title, fields = c.fields, assignees = c.assignees, kind = c.kind,
+                   number = c.number }
+    if (c.kind == "Issue" or c.kind == "PullRequest") and c.number and not model.title_key(c.title) then
+      card.id = "#" .. tostring(c.number)
+    end
+    cards[i] = card
+  end
+  return cards, cache.error, cache, rec
+end
+
+-- What a write command changes. Local: the queue itself. With a source: the source's items (the cache with the
+-- overlay merged by key), written back into the overlay afterwards (open_work / commit_work).
+local function open_work(cfg, q, now)
+  if not cfg.queue_source then return { work = q } end
+  local seen, text = M.seen(cfg)
+  local cards, err = M.source_cards(cfg, now)
+  if not cards then util.die("source: " .. (err or "not read yet") .. "; run: agent-session queue sync") end
+  local items = model.from_source(cards, q.items, seen, now)
+  local card_after = {}
+  for _, c in ipairs(cards) do card_after[c.key] = c.after ~= nil and #c.after > 0 end
+  return { work = { version = 1, items = items }, seen = seen, seen_text = text, card_after = card_after }
+end
+
+-- The overlay from the worked list: an entry per card that has anything of the user's (or had an entry), plus the
+-- entries of cards that are gone, unless they expired (7 days gone): a write drops those and clears the mark.
+local function commit_work(cfg, q, ctx, now)
+  if not cfg.queue_source then
+    M.save(cfg, q)
+    return
+  end
+  local old, present, out = {}, {}, {}
+  for _, o in ipairs(q.items) do old[o.key] = o end
+  for _, it in ipairs(ctx.work.items) do present[it.key] = true end
+  for key, rec in pairs(ctx.seen) do
+    if rec.overlay_expired then
+      rec.overlay_expired, rec.missing_since = nil, nil
+      old[key] = nil
+    end
+  end
+  for _, o in ipairs(q.items) do
+    if not present[o.key] and old[o.key] then out[#out + 1] = o end
+  end
+  for _, it in ipairs(ctx.work.items) do
+    local after = ctx.card_after[it.key] and {} or (it.after or {})
+    local mine = it.agent or it.branch or #after > 0 or it.done or it.deployed or it.merged_sha
+    if mine or old[it.key] then
+      out[#out + 1] = { key = it.key, id = it.id, title = it.title, agent = it.agent, branch = it.branch,
+                        after = after, done = it.done, deployed = it.deployed, done_at = it.done_at,
+                        merged_sha = it.merged_sha, created_at = (old[it.key] and old[it.key].created_at) or now }
+    end
+  end
+  q.items = out
+  M.save(cfg, q)
+  M.save_seen(cfg, ctx.seen, ctx.seen_text)
+end
+
+-- Load, change and save the queue under the lock; fn(q) returns what the command prints. With a source, fn gets
+-- the source's items and only the overlay is saved.
 local function change(cfg, fn)
   return M.with_lock(cfg, function()
+    local now = os.time()
     local q = M.load(cfg)
-    local out = fn(q)
-    M.save(cfg, q)
+    local ctx = open_work(cfg, q, now)
+    local out = fn(ctx.work)
+    commit_work(cfg, q, ctx, now)
     return out
   end)
+end
+
+-- add, order and rm belong to the source when there is one.
+local function refuse_with_source(cfg)
+  if cfg.queue_source then util.die(model.refusal(cfg.queue_source)) end
 end
 
 local function whole(n)
@@ -156,6 +230,7 @@ local WRITES = {}
 
 function WRITES.add(cfg, argv)
   local f = M.parse_add(argv, 3)
+  refuse_with_source(cfg)
   return change(cfg, function(q)
     local item = model.add(q, f, os.time())
     return "Added " .. item.id .. " at " .. item.order .. "."
@@ -164,6 +239,7 @@ end
 
 function WRITES.order(cfg, argv)
   local f = M.parse_op("order", argv, 3)
+  refuse_with_source(cfg)
   return change(cfg, function(q)
     model.order(q, f.id, f.order)
     return "Moved " .. f.id .. " to " .. model.find(q, f.id).order .. "."
@@ -196,6 +272,7 @@ end
 
 function WRITES.rm(cfg, argv)
   local f = M.parse_op("rm", argv, 3)
+  refuse_with_source(cfg)
   return change(cfg, function(q)
     local key = model.find(q, f.id).key
     model.rm(q, f.id)
@@ -260,11 +337,14 @@ function WRITES.apply(cfg, argv)
   local sid = argv[3]
   if sid == nil or argv[4] ~= nil then usage() end
   return M.with_lock(cfg, function()
+    local now = os.time()
     local q = M.load(cfg)
     local s = M.load_suggestions(cfg)
     local before = #s.suggestions
-    local ok, out = pcall(model.apply, q, s, sid, nil, os.time())
-    if ok then M.save(cfg, q) end       -- the queue first: a failed save keeps the suggestion
+    local ok, ctx = pcall(open_work, cfg, q, now)
+    local out = ctx
+    if ok then ok, out = pcall(model.apply, ctx.work, s, sid, cfg.queue_source, now) end
+    if ok then commit_work(cfg, q, ctx, now) end   -- the queue first: a failed save keeps the suggestion
     if #s.suggestions < before then save_suggestions(cfg, s) end
     if not ok then error(out, 0) end
     return out
@@ -276,22 +356,28 @@ end
 -- Nothing when there is no queue or no such item.
 -- Prints nothing; `done` calls it in a pcall, so a broken queue file never changes what `done` does.
 function M.mark_merged(cfg, agent, sha)
-  if util.read(M.path(cfg, "queue.json")) == nil then return end
+  if cfg.queue_source then
+    if util.read(M.path(cfg, "queue-source.json")) == nil then return end
+  elseif util.read(M.path(cfg, "queue.json")) == nil then
+    return
+  end
   local roster = { { name = agent } }
   for _, name in ipairs(require("agent_session.inspect").agent_names(cfg)) do
     if name ~= agent then roster[#roster + 1] = { name = name } end
   end
   M.with_lock(cfg, function()
+    local now = os.time()
     local q = M.load(cfg)
-    local linked = model.auto_link(q.items, roster)
+    local ctx = open_work(cfg, q, now)
+    local linked = model.auto_link(ctx.work.items, roster)
     local hit = false
-    for i, item in ipairs(q.items) do
+    for i, item in ipairs(ctx.work.items) do
       if linked[i].agent == agent and not item.merged_sha and not item.done then
         item.merged_sha = sha
         hit = true
       end
     end
-    if hit then M.save(cfg, q) end
+    if hit then commit_work(cfg, q, ctx, now) end
   end)
 end
 
@@ -431,7 +517,9 @@ function M.facts(cfg, items, opts, seen)
     if not item.inferred then
       local s = seen[item.key]
       -- A record belongs to one item: a new item that reuses a removed one's key starts fresh.
-      if s and item.created_at and s.created_at and s.created_at ~= item.created_at then s = nil end
+      if s and item.created_at and s.created_at and s.created_at ~= item.created_at then
+        s.branch, s.sha, s.moved, s.merged_at = nil, nil, nil, nil   -- a card's id, title and times stay
+      end
       s = s or {}
       seen[item.key] = s
       s.created_at = item.created_at or s.created_at
@@ -467,6 +555,41 @@ local function stale_refs(cfg)
   return t ~= nil and os.time() - t > 86400
 end
 
+-- A source's items for a read, and its --json `source`. Answers from the cache at once and starts a detached refresh
+-- when one is due (never with no gh: then the error says so). With no cache there are no items, and the overlay's
+-- 7-day clocks don't start: only a successful read can say a card left. gh-project only: a card that left stays,
+-- built from its overlay entry, until derive says whether it is merged (revision decision 2).
+function M.source_items(cfg, q, seen, now)
+  local src = cfg.queue_source
+  local qs = require("agent_session.queue_source")
+  local cards, err, cache, rec = M.source_cards(cfg, now)
+  local gh = qs.gh()
+  if not gh then
+    err = "gh not found"
+  else
+    qs.kick(cfg, cache, rec, now)
+  end
+  local info = { type = src.type, spec = src.spec, name = "GitHub Project " .. src.owner .. "/" .. src.number,
+                 project = src.owner .. "/" .. src.number, filter = src.field and (src.field .. "=" .. src.value),
+                 fetched_at = cache and cache.fetched_at, age = cache and cache.age,
+                 stale = cache and cache.stale or false,
+                 error = err, warnings = {}, cached = cache ~= nil }
+  if not cards then return {}, info end
+  local items = model.from_source(cards, q.items, seen, now)
+  local present = {}
+  for _, it in ipairs(items) do present[it.key] = true end
+  for _, o in ipairs(q.items) do
+    local s = seen[o.key] or {}
+    if not present[o.key] and not s.overlay_expired then
+      items[#items + 1] = { key = o.key, id = s.id or o.id, title = s.title or o.title, agent = o.agent,
+                            branch = o.branch, after = o.after or {}, done = o.done or false,
+                            deployed = o.deployed or false, done_at = o.done_at, merged_sha = o.merged_sha,
+                            created_at = o.created_at, departed = true }
+    end
+  end
+  return items, info
+end
+
 -- The model both the list and --json print from: load, auto-link, facts, derive, inferred rows.
 function M.view(cfg, opts)
   opts = opts or {}
@@ -476,7 +599,9 @@ function M.view(cfg, opts)
   local names = require("agent_session.inspect").agent_names(cfg)
   local roster = {}
   for i, name in ipairs(names) do roster[i] = { name = name } end
-  local items = model.auto_link(q.items, roster)
+  local base, source = q.items, nil
+  if cfg.queue_source then base, source = M.source_items(cfg, q, seen, now) end
+  local items = model.auto_link(base, roster)
   local facts, agents = M.facts(cfg, items, opts, seen)
   local taken = {}
   for _, item in ipairs(items) do
@@ -509,10 +634,14 @@ function M.view(cfg, opts)
   end
   for _, row in ipairs(model.infer(loose, contains)) do items[#items + 1] = row end
   local derived, _ = model.derive(items, facts, now)
+  local kept = {}
+  for _, it in ipairs(derived) do
+    if not it.departed or it.merged then kept[#kept + 1] = it end   -- a departed card stays only while merged
+  end
   M.save_seen(cfg, seen, seen_text)
-  return { now = now, exists = exists, items = derived, agents = agents, epics = model.epics(derived),
+  return { now = now, exists = exists, items = kept, agents = agents, epics = model.epics(kept),
            suggestions = M.load_suggestions(cfg).suggestions, providers = {}, stale_refs = stale_refs(cfg),
-           source = nil }
+           source = source }
 end
 
 local function bool(v) return v and true or false end
@@ -547,18 +676,41 @@ local function print_json(cfg, v)
   end
   local config = util.json_object({ { "nudge", cfg.queue_nudge == "1" }, { "low", cfg.queue_low },
     { "deploy_mode", cfg.deploy_mode }, { "merge_check", cfg.merge_check }, { "merge_target", cfg.merge_target } })
+  local source = nil
+  if v.source then
+    local x = v.source
+    source = util.json_object({ { "type", x.type }, { "spec", x.spec }, { "name", x.name }, { "project", x.project },
+      { "filter", x.filter }, { "file", x.file }, { "heading", x.heading }, { "fetched_at", x.fetched_at },
+      { "age", x.age }, { "stale", bool(x.stale) }, { "error", x.error }, { "warnings", x.warnings or {} } })
+  end
   io.stdout:write(util.json(util.json_object({
     { "version", 1 }, { "now", v.now }, { "exists", v.exists }, { "setup_done", cfg.deploy_mode ~= nil },
-    { "config", config }, { "source", v.source }, { "items", items }, { "epics", epics_json(v.epics) },
+    { "config", config }, { "source", source }, { "items", items }, { "epics", epics_json(v.epics) },
     { "suggestions", sugs }, { "providers", v.providers }, { "stale_refs", v.stale_refs } })), "\n")
 end
 
-local function print_list(v)
+-- The plain list's first line with a source: what it is, or that it is stale, or why there is nothing.
+local function source_line(cfg, x)
+  if not x then return nil end
+  if not x.cached then
+    return "source: " .. cfg.queue_source.name .. " unavailable (" .. (x.error or "not read yet") .. ")"
+  end
+  if x.stale then
+    local age = x.age or 0
+    if age >= 3600 then return "source: stale, " .. math.floor(age / 3600) .. " h old" end
+    return "source: stale, " .. math.floor(age / 60) .. " min old"
+  end
+  return "source: " .. x.spec
+end
+
+local function print_list(cfg, v)
   local out = {}
+  local head = source_line(cfg, v.source)
+  if head then out[#out + 1] = head end
   for _, it in ipairs(v.items) do
     if not it.hidden then out[#out + 1] = model.row(it) end
   end
-  if #v.items == 0 then
+  if #v.items == 0 and not v.source then
     out[#out + 1] = 'queue is empty; add work with: agent-session queue add "<title>"'
   end
   for _, note in ipairs(model.notes(v.items)) do out[#out + 1] = note end
@@ -573,7 +725,7 @@ function M.queue(args, cfg)
   if sub == nil or sub == "--json" then
     if argv[3] ~= nil then usage() end
     local v = M.view(cfg, { rex_state = sub == nil })
-    if sub == "--json" then print_json(cfg, v) else print_list(v) end
+    if sub == "--json" then print_json(cfg, v) else print_list(cfg, v) end
     return 0
   end
   if sub == "suggestions" then
@@ -584,6 +736,23 @@ function M.queue(args, cfg)
     return 0
   end
   if sub == "help" then usage() end
+  if sub == "sync" then
+    if argv[3] ~= nil then usage() end
+    local src = cfg.queue_source
+    if not src then
+      io.stdout:write("no source; the queue's order is its own\n")
+      return 0
+    end
+    local report = require("agent_session.queue_source").refresh(cfg)
+    if report.source.error then util.die("source: " .. report.source.error) end
+    io.stdout:write("source: ", report.source.cards, " cards from ", src.name, "\n")
+    return 0
+  end
+  -- Hidden (not in usage): the detached refresh a read starts. Silent; a refresh already running is no error.
+  if sub == "__refresh" then
+    if cfg.queue_source then pcall(require("agent_session.queue_source").refresh, cfg) end
+    return 0
+  end
   local fn = WRITES[sub]
   if not fn then usage() end
   io.stdout:write(fn(cfg, argv), "\n")

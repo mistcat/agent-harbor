@@ -31,14 +31,18 @@ local function check_agent(name)
   if name ~= nil and not valid_agent(name) then util.die("not an agent name: '" .. tostring(name) .. "'") end
 end
 
--- An id from a title: a leading ABC-123 key, lowercased; else a slug of the title (at most 30 bytes, "item" when
--- nothing is left). Then -2, -3, ... until it isn't in `taken`.
-function M.derive_id(title, taken)
+-- A title's leading ABC-123 key, lowercased and capped, or nil. "Re-2fa" is no key: the digits must end a token.
+function M.title_key(title)
   local word, num, after = (title or ""):match("^%s*(%a+)%-(%d+)(.?)")
-  local base
-  if word and not after:match("%w") then             -- "Re-2fa" is no key: the digits must end a token
-    base = (word:lower() .. "-" .. num):sub(1, ID_MAX):gsub("%-+$", "")
-  else
+  if not word or after:match("%w") then return nil end
+  return ((word:lower() .. "-" .. num):sub(1, ID_MAX):gsub("%-+$", ""))
+end
+
+-- An id from a title: its key (title_key); else a slug of the title (at most 30 bytes, "item" when nothing is
+-- left). Then -2, -3, ... until it isn't in `taken`.
+function M.derive_id(title, taken)
+  local base = M.title_key(title)
+  if not base then
     base = (title or ""):lower():gsub("[^a-z0-9]+", "-"):gsub("^%-+", ""):gsub("%-+$", "")
     base = base:sub(1, ID_MAX):gsub("%-+$", "")
     if base == "" then base = "item" end

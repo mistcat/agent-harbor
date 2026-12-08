@@ -118,7 +118,7 @@ function M.run(argv, opts)
   if not r then
     return { ok = false, code = 127, stdout = "", stderr = tostring(err) }
   end
-  return { ok = r.ok and true or false, code = r.code, signal = r.signal,
+  return { ok = r.ok and true or false, code = r.code, signal = r.signal, timed_out = r.timed_out and true or false,
            stdout = r.stdout or "", stderr = r.stderr or "" }
 end
 
@@ -291,21 +291,27 @@ local function break_stale(dir, stale_s)
 end
 
 -- Run fn holding the lock dir: a directory made with mkdir (atomic) holding its owner's token file. A caller waits
--- up to opts.wait_s for it, checking at most once a second whether it is older than opts.stale_s (by its mtime)
--- and, if so, clearing it (break_stale); then it dies with opts.busy(dir). Afterwards it removes its own token and
--- then the directory, whether fn returned or died; that rmdir can't remove a lock someone else holds now, since
--- theirs has their token in it. The lock's parent directory must exist.
+-- up to opts.wait_s for it (0: no wait), checking at most once a second whether it is older than opts.stale_s (by
+-- its mtime) and, if so, clearing it (break_stale) and trying again at once; then it dies with opts.busy(dir).
+-- Afterwards it removes its own token and then the directory, whether fn returned or died; that rmdir can't remove a
+-- lock someone else holds now, since theirs has their token in it. The lock's parent directory must exist.
 function M.with_lock(dir, opts, fn)
   local deadline = os.time() + opts.wait_s
   local checked = nil
   while not M.run({ "mkdir", dir }, { stderr = false }).ok do
     local now = os.time()
+    local cleared = false
     if checked ~= now then
       checked = now
-      if lock_stale(dir, opts.stale_s) then break_stale(dir, opts.stale_s) end
+      if lock_stale(dir, opts.stale_s) then
+        break_stale(dir, opts.stale_s)
+        cleared = true  -- try mkdir again at once, even with no wait left
+      end
     end
-    if now >= deadline then M.die(opts.busy(dir)) end
-    M.run({ "sleep", "0.1" })
+    if not cleared then
+      if now >= deadline then M.die(opts.busy(dir)) end
+      M.run({ "sleep", "0.1" })
+    end
   end
   local token = dir .. "/" .. M.basename(M.tmp_name("owner"))
   M.write_atomic(token, "")

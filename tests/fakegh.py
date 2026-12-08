@@ -71,7 +71,10 @@ def install(world, *, pages=None, prs=None, auth=0, delay=0.0, fail_page=None) -
     d = world.fakes.dir
     after = {}
     for i, p in enumerate(pages or []):
-        cursor = _items(p)["pageInfo"].get("endCursor")
+        try:
+            cursor = _items(p)["pageInfo"].get("endCursor")
+        except (KeyError, TypeError):            # a page with no items (an error answer): nothing follows it
+            cursor = None
         if cursor:
             after[cursor] = i + 1
     prs = None if prs is None else {b: [{**p, "headRefName": p.get("headRefName") or b} for p in lst]
