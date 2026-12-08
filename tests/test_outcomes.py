@@ -1142,6 +1142,7 @@ def test_new_full_output(world):
     r = new(world, "a1")
     wt, sid = world.wt("a1"), world.sid_of("proj-a1")
     assert r.stdout == (f"== Creating worktree {wt}\n"
+                        "== Branching from origin/trunk\n"
                         "== Copying git-ignored files\n"
                         "== Opening Rex session 'proj-a1'\n"
                         "\n"

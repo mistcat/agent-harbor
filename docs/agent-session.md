@@ -1,7 +1,7 @@
 # agent-session
 
 Run parallel Claude agents on one repo from any git repo. Each agent gets its own worktree
-(`../<repo>-worktrees/<name>`, branch `agent/<name>` off origin's default branch) and Rex session; a
+(`../<repo>-worktrees/<name>`, branch `agent/<name>` off the base branch, origin's default) and Rex session; a
 controller session coordinates them.
 
 Every subcommand runs as Lua through `rex do`, so Rex must be running. Only `inbox` is still bash. For where the
@@ -18,11 +18,21 @@ agent-session panel [name]
 agent-session todo [--json | add LINE [--detail TEXT | --detail-file FILE] [--where TEXT] | done ID]
 ```
 
+## Where `new` starts
+
+`new` fetches `origin/<base>` first and fails if it can't. It then branches from the local `<base>` when that is
+strictly ahead of `origin/<base>`: the controller merges agent branches locally and pushes later, so origin often
+lags. When the local base is behind, has diverged, is equal or doesn't exist, `new` branches from `origin/<base>`, so
+a stale checkout never wins. With `MERGE_TARGET=origin` (branches merge through PRs) it always uses `origin/<base>`.
+`new --brief` follows the same rule. `new` prints which one it used, for example
+`== Branching from master (3 commits ahead of origin/master)` or `== Branching from origin/master`. `--branch B`
+checks out that branch as it is and prints no such line.
+
 ## Briefs, models and the panel
 
 `new --brief` makes a read-only analysis session instead of a coding one. It needs `--prompt` or `--prompt-file`
-and can't be combined with `--branch` or `--server`. The worktree is a detached checkout of `origin/<base>` (fetched
-first), with no branch. Its preamble tells the agent to write only the files its task names, under
+and can't be combined with `--branch` or `--server`. The worktree is a detached checkout of `origin/<base>`, or of the local base when it is ahead
+(see [Where `new` starts](#where-new-starts)), with no branch. Its preamble tells the agent to write only the files its task names, under
 `<repo>/<BRIEF_DIR>/` (default `docs/briefs`), to revert any experiments so `git status --porcelain` is empty, and not to commit, push, open a PR or
 comment on GitHub. Put project rules for briefs in `.agent-session/brief-rules.md`. A brief's report leaves the main
 checkout's tree dirty until the controller commits or moves it. `done` on a brief skips the merge check and the

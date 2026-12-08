@@ -75,7 +75,7 @@ local function open_session(cfg, made, name, wt, branch, prompt, claude, values,
   end
   if prompt ~= "" then
     local vars = values and values.vars
-    local preamble = brief and prompts.brief_preamble(cfg, wt, vars) or prompts.preamble(cfg, wt, branch, vars)
+    local preamble = brief and prompts.brief_preamble(cfg, wt, vars, brief) or prompts.preamble(cfg, wt, branch, vars)
     agent[#agent + 1] = preamble .. "\n" .. prompt
   end
   local layout = { block = { flavor = panel.FLAVOR, label = rexids.CLAUDE_LABEL,
@@ -168,6 +168,27 @@ local function run_setup(cfg, made, name, wt, gd, branch, server, brief)
   return values
 end
 
+-- Where `new` starts an agent (after the fetch): the local base when it is strictly ahead of
+-- origin/<base> (agent branches merge locally and are pushed later, so origin lags), else
+-- origin/<base> (local behind, diverged, equal or missing, so a stale checkout never wins).
+-- MERGE_TARGET=origin repos merge through PRs, so they always start from origin. Says which.
+local function start_ref(cfg)
+  local remote = "origin/" .. cfg.base
+  if cfg.merge_target ~= "origin" then
+    local r = util.run({ "git", "-C", cfg.root, "rev-list", "--left-right", "--count",
+                         "refs/remotes/" .. remote .. "...refs/heads/" .. cfg.base }, { stderr = false })
+    local behind, ahead = r.stdout:match("^(%d+)%s+(%d+)")
+    behind, ahead = tonumber(behind), tonumber(ahead)
+    if r.ok and behind == 0 and ahead and ahead > 0 then
+      util.say(string.format("== Branching from %s (%d commit%s ahead of %s)", cfg.base, ahead,
+                             ahead == 1 and "" or "s", remote))
+      return cfg.base
+    end
+  end
+  util.say("== Branching from " .. remote)
+  return remote
+end
+
 function M.new(args, cfg, usage)
   local argv = args.argv
   local name = argv[2]
@@ -232,20 +253,22 @@ function M.new(args, cfg, usage)
   util.must({ "mkdir", "-p", cfg.worktrees })
   local made = { wt = wt }
   -- The local base branch can lag origin (someone else pushed), so fetch first and fail rather
-  -- than start from a stale one.
+  -- than start from a stale one; start_ref then picks origin/<base> or a local base that is ahead.
+  local start
   if brief then
-    -- Detached at origin/<base>: no branch, so nothing is journalled as one and none is ever deleted.
+    -- Detached at the start ref: no branch, so nothing is journalled as one and none is ever deleted.
     util.must({ "git", "-C", cfg.root, "fetch", "--quiet", "origin", cfg.base })
-    util.must({ "git", "-C", cfg.root, "worktree", "add", "--quiet", "--detach", wt, "origin/" .. cfg.base })
+    start = start_ref(cfg)
+    util.must({ "git", "-C", cfg.root, "worktree", "add", "--quiet", "--detach", wt, start })
   elseif branch ~= "" then
     util.run({ "git", "-C", cfg.root, "fetch", "--quiet", "origin", branch }, { stdout = false, stderr = false })
     util.must({ "git", "-C", cfg.root, "worktree", "add", "--quiet", wt, branch })
   else
     branch = "agent/" .. name
     util.must({ "git", "-C", cfg.root, "fetch", "--quiet", "origin", cfg.base })
+    start = start_ref(cfg)
     -- --no-track: otherwise the branch's upstream becomes origin/<base> and a bare push goes there.
-    util.must({ "git", "-C", cfg.root, "worktree", "add", "--quiet", "--no-track", "-b", branch, wt,
-                "origin/" .. cfg.base })
+    util.must({ "git", "-C", cfg.root, "worktree", "add", "--quiet", "--no-track", "-b", branch, wt, start })
     made.branch = branch
     util.journal("branch", branch)
   end
@@ -281,7 +304,7 @@ function M.new(args, cfg, usage)
     sid = open_session(cfg, made, name, wt, branch, prompt, claude, values,
                        server and { name = name, wt = wt, branch = branch, mode = "agent", server = true,
                                     values_file = hooks.values_path(wt, gd) },
-                       brief, model, advisor)
+                       brief and start, model, advisor)
   end)
   if not ok then rollback(cfg, made, err) end
   -- Set up: from here a signal (say while the summary prints) must undo nothing, so tell the
@@ -291,7 +314,7 @@ function M.new(args, cfg, usage)
   io.stdout:write("\n",
     "Ready.\n",
     "  worktree:  ", wt, "\n",
-    "  branch:    ", brief and ("none (detached at origin/" .. cfg.base .. ", read-only brief)") or branch, "\n")
+    "  branch:    ", brief and ("none (detached at " .. start .. ", read-only brief)") or branch, "\n")
   for _, r in ipairs(values and values.ready or {}) do
     io.stdout:write(string.format("  %-11s%s\n", r[1] .. ":", r[2]))
   end

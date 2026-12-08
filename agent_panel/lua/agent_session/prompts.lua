@@ -48,11 +48,12 @@ end
 -- The preamble put before a brief's task (`new --brief`); the caller adds "\n" and the task. Ported
 -- from the cmrails bash brief_preamble, with origin/<base> and <root>/<brief_dir>/ for its fixed
 -- paths; what was cmrails-specific lives in brief-rules.md (filled with vars, like agent-rules.md).
-function M.brief_preamble(cfg, wt, vars)
+-- `start` is the ref the checkout is detached at (default origin/<base>).
+function M.brief_preamble(cfg, wt, vars, start)
   local rules = config.text(cfg, "brief-rules.md")
   if vars then rules = M.fill(rules, vars, "brief-rules.md") end
   return util.strip_newlines(table.concat({
-    "You are doing read-only analysis in a detached checkout of origin/", cfg.base, " at ", wt, ". Before\n",
+    "You are doing read-only analysis in a detached checkout of ", start or ("origin/" .. cfg.base), " at ", wt, ". Before\n",
     "anything else, run `pwd` and confirm it is ", wt, ".\n",
     "\n",
     "- Don't change the app. The only files you may write are the output file(s) your\n",

@@ -82,6 +82,12 @@ function TestPrompts:test_brief_preamble_without_rules()
   lu.assertStrContains(got, "come back empty.\n- Don't commit, push, open PRs or comment on GitHub.\n- When you stop")
 end
 
+function TestPrompts:test_brief_preamble_names_its_start_ref()
+  self.cfg.brief_dir = "docs/briefs"
+  local got = prompts.brief_preamble(self.cfg, WT, nil, "trunk")
+  lu.assertStrContains(got, "You are doing read-only analysis in a detached checkout of trunk at " .. WT .. ". Before\n")
+end
+
 function TestPrompts:test_controller_prompt()
   lu.assertEquals(prompts.controller(self.cfg, ""),
                   golden("controller-prompt.txt", { ROOT = ROOT, PRACTICE_DOC = DOC }))
