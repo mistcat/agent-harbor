@@ -7,8 +7,8 @@
 #   agent-session-inbox <inbox> [--wait [--timeout <seconds>] | --follow [--interval <seconds>] | --peek | --count]
 #
 # Unread reports are the files in the inbox, oldest first; reading one moves it to inbox/read/.
-# Each prints whole up to REPORT_LINES (80) lines; a longer one prints that many, then
-# "… N more lines: <its file>".
+# Each prints whole up to REPORT_LINES (80) lines and REPORT_BYTES (16 KiB); a longer one prints
+# what fits, then "… N more lines: <its file>" (or "… N more bytes: <its file>").
 #
 # `--follow` also reports agents whose Claude is blocked (a question or a permission prompt). Each pass
 # it reads every ship from `agent-session __ships --json` (the launcher beside this script, by absolute
@@ -81,11 +81,37 @@ inbox_entries() { # unread reports, oldest first (by the <epoch> suffix the hook
 WARNED=$'\n' # reports already warned about, one per line, so a stuck one warns only once
 PRINTED=0    # reports the last print_inbox actually printed
 
-REPORT_LINES=80 # what is printed of a report; the rest stays in its file
-clip() { # clip <text> <path>: the first REPORT_LINES lines of a report, then "… N more lines: <path>"
-  # The path through the environment: awk -v would expand backslashes in it.
-  printf '%s' "$1" | REPORT_PATH="$2" awk -v max="$REPORT_LINES" 'NR <= max { print } END { if (NR > max)
-    printf "\342\200\246 %d more line%s: %s\n", NR - max, (NR - max == 1 ? "" : "s"), ENVIRON["REPORT_PATH"] }'
+REPORT_LINES=80    # what is printed of a report, in lines and in bytes; the rest stays in its file
+REPORT_BYTES=16384
+# clip <text> <path>: a report as printed. Whole (byte for byte) when it fits both limits. Else the
+# whole lines that fit, or, when the first line alone is too long, its start cut at a character;
+# then "… N more lines: <path>", or "… N more bytes: <path>" when the byte limit cut it.
+clip() {
+  local nl=0
+  [[ "${1: -1}" == $'\n' ]] && nl=1
+  # LC_ALL=C: lengths in bytes. The path through the environment: awk -v would expand backslashes.
+  printf '%s' "$1" | LC_ALL=C REPORT_PATH="$2" awk -v max="$REPORT_LINES" -v maxb="$REPORT_BYTES" -v nl="$nl" '
+    function cont(c) { return c >= "\200" && c <= "\277" } # a UTF-8 continuation byte
+    {
+      len = length($0) + 1
+      if (cut) { rest += len; more++; next }
+      if (NR > max) { cut = "lines"; more = 1; rest = len; next }
+      if (used + len > maxb) {
+        cut = "bytes"; more = 1; rest = len
+        if (NR == 1) {
+          keep = maxb - 1
+          while (keep > 0 && cont(substr($0, keep + 1, 1))) keep--
+          printf "%s", substr($0, 1, keep); printed = 1; rest = len - keep
+        }
+        next
+      }
+      printf "%s%s", (printed ? "\n" : ""), $0; printed = 1; used += len
+    }
+    END {
+      if (printed && (cut || nl)) printf "\n"
+      if (cut == "lines") printf "\342\200\246 %d more line%s: %s\n", more, (more == 1 ? "" : "s"), ENVIRON["REPORT_PATH"]
+      if (cut == "bytes") printf "\342\200\246 %d more bytes: %s\n", rest - (nl ? 0 : 1), ENVIRON["REPORT_PATH"]
+    }'
 }
 
 print_reports() { # print_reports <entries>: claim each report by moving it to read/, then print it
@@ -110,9 +136,7 @@ print_reports() { # print_reports <entries>: claim each report by moving it to r
       echo "agent-session: can't read $dest" >&2
       continue
     fi
-    if (( $(printf '%s' "${body%.}" | awk 'END { print NR }') > REPORT_LINES )); then
-      body="$(clip "${body%.}" "$dest" && echo .)"
-    fi
+    body="$(clip "${body%.}" "$dest" && echo .)"
     # cmd_inbox ignores SIGPIPE, so a write to a reader that has already gone fails here instead
     # of killing us with the report archived: put that report back unread and stop. This can't
     # save reports the pipe buffer already accepted before the reader went (`inbox | head`
@@ -378,9 +402,7 @@ peek_inbox() { # print every readable unread report without claiming it
   if [[ -n "$entries" ]]; then
     while IFS= read -r f; do
       body="$(cat "$f" 2>/dev/null && echo .)" || continue
-      if (( $(printf '%s' "${body%.}" | awk 'END { print NR }') > REPORT_LINES )); then
-        body="$(clip "${body%.}" "$f" && echo .)"
-      fi
+      body="$(clip "${body%.}" "$f" && echo .)" || continue
       printf '== %s\n%s\n' "$(basename "$f")" "${body%.}"
       n=$((n + 1))
     done <<<"$entries"

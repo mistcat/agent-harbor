@@ -9,8 +9,9 @@
 # (agent-session-inbox). Env vars, when both are set, win. Then writes one file
 # <inbox>/<name>-<epoch> (<name>-<epoch>.<pid> if that is taken; never overwriting) with the agent's name,
 # the time and its whole last message (from the hook input, else the transcript; no message, no
-# file), for `agent-session inbox` to read. A message over MAX_LINES (2000) lines keeps its first
-# MAX_LINES and ends with a line saying how many were cut.
+# file), for `agent-session inbox` to read. A message over MAX_LINES (2000) lines or MAX_BYTES
+# (1 MiB) keeps what fits (whole lines, or the first line's start cut at a character when it alone
+# is too long) and ends with a line saying how much was cut.
 # Fires on every turn end, so a report means "look at this agent", not necessarily "it
 # finished". Because it no-ops everywhere else, it can be wired once in user-level settings.
 #
@@ -20,6 +21,7 @@
 
 name="${AGENT_SESSION_NAME:-}" inbox="${AGENT_SESSION_INBOX:-}"
 MAX_LINES=2000
+MAX_BYTES=1048576
 
 # The controller's Claude (AGENT_SESSION_ROLE=controller, set by `agent-session controller`)
 # instead writes the hook input's session_id to AGENT_SESSION_CONTROLLER_ID_FILE, so `controller`
@@ -121,8 +123,28 @@ if [[ -n "${CLAUDE_PROJECT_DIR:-}" ]] && wired_elsewhere 2>/dev/null; then exit 
   fi
   [[ "$message" =~ [^[:space:]] ]] || exit 0
   # The safety cap (awk reads it all, so nothing upstream sees a closed pipe).
-  message="$(awk -v max="$MAX_LINES" 'NR <= max { print } END { if (NR > max)
-    printf "\342\200\246 %d more line%s cut: a report keeps the first %d lines\n", NR - max, (NR - max == 1 ? "" : "s"), max }' <<<"$message")"
+  # LC_ALL=C: lengths in bytes.
+  message="$(LC_ALL=C awk -v max="$MAX_LINES" -v maxb="$MAX_BYTES" '
+    function cont(c) { return c >= "\200" && c <= "\277" } # a UTF-8 continuation byte
+    {
+      len = length($0) + 1
+      if (cut) { rest += len; more++; next }
+      if (NR > max) { cut = "lines"; more = 1; rest = len; next }
+      if (used + len > maxb) {
+        cut = "bytes"; more = 1; rest = len
+        if (NR == 1) {
+          keep = maxb - 1
+          while (keep > 0 && cont(substr($0, keep + 1, 1))) keep--
+          print substr($0, 1, keep); rest = len - keep
+        }
+        next
+      }
+      print; used += len
+    }
+    END {
+      if (cut == "lines") printf "\342\200\246 %d more line%s cut: a report keeps the first %d lines\n", more, (more == 1 ? "" : "s"), max
+      if (cut == "bytes") printf "\342\200\246 %d more bytes cut: a report keeps the first 1 MiB\n", rest
+    }' <<<"$message")"
   mkdir -p "$inbox" || exit 0
   file="$inbox/$name-$(date +%s)"
   tmp="$inbox/.${file##*/}.hook.$$.tmp" # this writer's own: the follower writes reports here too

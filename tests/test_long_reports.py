@@ -98,3 +98,37 @@ def test_follow_clips_a_long_report(world, box):
         assert f.read(expected.count("\n")) == expected
     finally:
         f.stop()
+
+
+def test_inbox_caps_bytes_inside_one_long_line(world, box):
+    (box / "a-100").write_text("x" * 40000 + "\n")
+    r = world.session("inbox")
+    assert r.stdout == ("== a-100\n" + "x" * 16383 + "\n"
+                        + f"{MORE} {40001 - 16383} more bytes: {box / 'read' / 'a-100'}\n\n")
+
+
+def test_a_byte_cut_never_splits_a_character(world, box):
+    (box / "a-100").write_text("é" * 20000 + "\n")  # two bytes each
+    r = world.session("inbox", "--peek")
+    shown = r.stdout.split("\n")[1]
+    assert shown == "é" * 8191
+    assert f"{MORE} {40001 - 16382} more bytes: {box / 'a-100'}\n" in r.stdout
+
+
+def test_a_byte_cut_after_whole_lines_stops_at_a_line(world, box):
+    text = "".join(f"{i:04d}" + "y" * 995 + "\n" for i in range(50))  # 1000-byte lines
+    (box / "a-100").write_text(text)
+    r = world.session("inbox")
+    kept = "".join(text.splitlines(keepends=True)[:16])
+    assert r.stdout == f"== a-100\n{kept}{MORE} {len(text) - len(kept)} more bytes: {box / 'read' / 'a-100'}\n\n"
+
+
+def test_a_report_without_a_final_newline_prints_as_before(world, box):
+    (box / "a-100").write_text("short report")
+    assert world.session("inbox").stdout == "== a-100\nshort report\n"
+
+
+def test_hook_caps_a_message_at_1_mib(hook_env, tmp_path):
+    body = run_hook(hook_env, tmp_path / "box", {"last_assistant_message": "z" * 2_000_000})
+    keep = 1024 * 1024 - 1
+    assert body == "z" * keep + "\n" + f"{MORE} {2_000_001 - keep} more bytes cut: a report keeps the first 1 MiB\n"
