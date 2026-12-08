@@ -202,6 +202,29 @@ function WRITES.rm(cfg, argv)
   end)
 end
 
+-- `done`'s hook: after it deletes agent's merged branch, every item linked to agent (explicitly, or by name when
+-- it has no explicit link) gets merged_sha = sha, under the lock. Nothing when there is no queue or no such item.
+-- Prints nothing; `done` calls it in a pcall, so a broken queue file never changes what `done` does.
+function M.mark_merged(cfg, agent, sha)
+  if util.read(M.path(cfg, "queue.json")) == nil then return end
+  local roster = { { name = agent } }
+  for _, name in ipairs(require("agent_session.inspect").agent_names(cfg)) do
+    if name ~= agent then roster[#roster + 1] = { name = name } end
+  end
+  M.with_lock(cfg, function()
+    local q = M.load(cfg)
+    local linked = model.auto_link(q.items, roster)
+    local hit = false
+    for i, item in ipairs(q.items) do
+      if linked[i].agent == agent then
+        item.merged_sha = sha
+        hit = true
+      end
+    end
+    if hit then M.save(cfg, q) end
+  end)
+end
+
 -- queue-seen.json: what reads learn, by item key: { id, title, branch, sha, moved, merged_at, card_seen_at,
 -- missing_since, overlay_expired }. Never queue.json.
 local SEEN_FIELDS = { "id", "title", "branch", "sha", "moved", "merged_at", "card_seen_at", "missing_since",

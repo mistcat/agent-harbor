@@ -624,10 +624,20 @@ function M.done(args, cfg, usage)
   prune()
   if branch ~= "" and branch ~= cfg.base then
     local target = origin_mode and ("origin/" .. cfg.base) or cfg.base
+    -- The tip and whether the branch ever moved, read before it is deleted, for the queue (silently).
+    local tip = util.run({ "git", "-C", cfg.root, "rev-parse", "--verify", "-q", "refs/heads/" .. branch },
+                         { stderr = false })
+    local log = util.run({ "git", "-C", cfg.root, "reflog", "show", "--format=%H", "refs/heads/" .. branch },
+                         { stderr = false })
     local merged = util.sh({ "git", "-C", cfg.root, "merge-base", "--is-ancestor", branch, target }).ok
       and util.sh({ "git", "-C", cfg.root, "branch", "-D", branch }).ok
     if merged then
       util.say("== Deleted merged branch " .. branch)
+      local sha = tip.ok and util.strip_newlines(tip.stdout) or ""
+      local _, entries = log.stdout:gsub("[^\n]+", "")
+      if sha ~= "" and entries > 1 then
+        pcall(function() require("agent_session.queue").mark_merged(cfg, name, sha) end)
+      end
     else
       util.say("== Kept branch " .. branch .. " (not merged into " .. target .. ")")
     end

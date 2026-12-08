@@ -220,3 +220,48 @@ def test_the_plain_list_reads_rex_state_and_json_does_not(world):
     q(world, "add", "One", "--agent", "a2")
     assert q(world).stdout.splitlines()[0] == "1  one  One  a2  blocked"
     assert qjson(world)["items"][0]["state"] == "open"       # the panel takes Rex's state from its own roots
+
+
+def test_done_marks_the_linked_item_merged(world):
+    new(world, "a1")
+    q(world, "add", "One", "--agent", "a1")
+    commit(world, "a1")
+    sha = git(world.wt("a1"), "rev-parse", "HEAD")
+    merge(world, "a1")
+    r = world.session("done", "a1")
+    assert r.stdout.splitlines()[-1] == "== Deleted merged branch agent/a1" and r.stderr == ""
+    assert json.loads(state_file(world, "queue.json").read_text())["items"][0]["merged_sha"] == sha
+    assert qjson(world)["items"][0]["state"] == "merged"
+
+
+def test_done_marks_an_auto_linked_item_merged(world):
+    new(world, "def-127-loop")
+    q(world, "add", "DEF-127 : Loop")
+    commit(world, "def-127-loop")
+    sha = git(world.wt("def-127-loop"), "rev-parse", "HEAD")
+    merge(world, "def-127-loop")
+    assert world.session("done", "def-127-loop").returncode == 0
+    item = json.loads(state_file(world, "queue.json").read_text())["items"][0]
+    assert (item["merged_sha"], item["agent"]) == (sha, None)
+
+
+def test_done_on_a_branch_that_never_moved_marks_nothing(world):
+    new(world, "a1")
+    q(world, "add", "One", "--agent", "a1")
+    r = world.session("done", "a1")
+    assert r.stdout.splitlines()[-1] == "== Deleted merged branch agent/a1"
+    assert json.loads(state_file(world, "queue.json").read_text())["items"][0]["merged_sha"] is None
+
+
+def test_done_with_no_queue_or_a_broken_one_is_unchanged(world):
+    new(world, "a1")
+    r = world.session("done", "a1")
+    assert r.returncode == 0 and not state_file(world, "queue.json").exists()
+    new(world, "a2")
+    commit(world, "a2")
+    merge(world, "a2")
+    f = state_file(world, "queue.json")
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text("{nope")
+    r = world.session("done", "a2")
+    assert (r.returncode, r.stderr) == (0, "") and f.read_text() == "{nope"
