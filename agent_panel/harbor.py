@@ -310,7 +310,7 @@ def render_harbor(agents: list[Agent], boats: dict[str, Boat], width: int, heigh
                     grid[top - 1][zx + i] = (ch, FLAG_STYLE if a.status == "blocked" else "grey50")
     over = len(agents) - len(docked(agents)) - len(boats)
     more = f"+{over} more"[:width] if over > 0 else ""
-    _draw_dock(grid, docked(agents), width - len(more) - 1 if more else width, lab, ship_labels(agents) if lab else {})
+    _draw_dock(grid, docked(agents), width - len(more) - 1 if more else width, lab)
     if shots or flash:
         from agent_panel.effects import gunport, overlay  # effects imports Boat from here
 
@@ -332,11 +332,11 @@ def _bob(agent_id: str, frame: int, sprite: list[str]) -> int:
     return ((frame // 4) + sum(map(ord, agent_id))) % 2 if len(sprite) <= LANE_H - 2 else 0
 
 
-def _draw_dock(grid, moored: list[Agent], room: int, lab: bool = False, names: dict[str, str] | None = None) -> None:
+def _draw_dock(grid, moored: list[Agent], room: int, lab: bool = False) -> None:
     """The pier at the right end of lane 0, with the newest finished boats fanned against it like a deck of
     cards and a count of the ones that don't fit. Below 40 columns only the count is shown, top left, in at
     most `room` columns (the overflow count holds the right end of that row): shortened to "+N", or dropped.
-    With labels, the pile's ships are named once under it when the names fit."""
+    With labels, the pile's roles are named once under it when the names fit."""
     height, width = len(grid), len(grid[0])
     cards, pier = dock_size(width)
     hidden = len(moored) - min(len(moored), cards)
@@ -370,7 +370,7 @@ def _draw_dock(grid, moored: list[Agent], room: int, lab: bool = False, names: d
                 if ch != " " and top + dy >= 0 and x0 <= x + dx < px:
                     grid[top + dy][x + dx] = (ch, model_color(a.model) if ch == SAIL else "grey50")
     if lab and shown:
-        text = " ".join(dict.fromkeys(boat_label(a, names or {}) for a in shown))
+        text = " ".join(dict.fromkeys(role(a) for a in shown))  # moored boats are subagents: their roles
         if 0 < len(text) <= px - x0:
             for i, ch in enumerate(text):
                 grid[hull_y + 1][px - 1 - len(text) + i + 1] = (ch, LABEL_STYLE)

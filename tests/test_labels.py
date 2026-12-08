@@ -147,3 +147,16 @@ def test_parked_boats_slide_rather_than_jump_when_a_label_widens(a_x, b_x):
     for k, x in (("deps-gems/main", a_x), ("tools-x/main", b_x)):
         assert boats[k].lane == 2 and abs(boats[k].x - x) <= 5, {k: (b.x, b.lane) for k, b in boats.items()}
     no_overlap(joined, boats, 100, 30, 0)
+
+
+def test_rendering_does_not_work_the_ship_labels_out_again(monkeypatch):
+    # layout() names the ships once a frame; the dock names its subagents by role and needs no ship labels.
+    import agent_panel.harbor as harbor
+    from tests.test_tree import ag
+    ags = ships("harbor-prune") + [ag(f"d{i}", "main", 1, "Review the diff", status="done") for i in range(2)]
+    boats, _ = layout(ags, 100, 17, {})
+    calls = []
+    monkeypatch.setattr(harbor, "ship_labels", lambda agents: calls.append(1) or {})
+    lines = render_harbor(ags, boats, 100, 17, 0).plain.split("\n")
+    assert not calls
+    assert lines[-2][harbor.dock_x(100):].split("║")[0].strip() == "review"
