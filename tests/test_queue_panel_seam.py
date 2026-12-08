@@ -49,3 +49,14 @@ def test_a_stale_gh_project_cache_answers_at_once_and_refreshes_on_its_own(world
     assert time.monotonic() - start < 3
     assert view is not None and [i["id"] for i in view.items if not i["inferred"]] == ["feat-23"]
     wait_for(lambda: json.loads(state_file(world, "queue-source.json").read_text())["fetched_at"] > before, 10)
+
+
+def test_an_unlinked_agent_is_off_list_through_the_real_launcher(world):
+    """The real `queue --json` lists an unlinked worktree as an inferred row naming itself; Up next still puts it on
+    the off-list line."""
+    from agent_panel.upnext import off_list, roots
+    new(world, "deps-gems")
+    assert q(world, "add", "CSV export", "--id", "feat-23").returncode == 0
+    fleet, _ = panel_fleet(world, "deps-gems")
+    snap = fleet.poll()
+    assert [a.worktree for a in off_list(snap.queue, roots(snap.agents))] == ["deps-gems"]

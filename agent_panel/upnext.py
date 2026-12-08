@@ -52,9 +52,12 @@ def unstarted(view: UpNextView) -> int:
 
 
 def off_list(view: UpNextView, rts: list[Agent]) -> list[Agent]:
-    """The roots no item links or matches, over every item (finished and hidden ones too), in roster order."""
+    """The roots no item links or matches, over every item (finished and hidden ones too), in roster order. An
+    inferred row (the git fallback lists each unlinked worktree as one, its `agent` itself) is not a link."""
     known = set()
     for i in view.items:
+        if i.get("inferred"):
+            continue
         if i.get("agent"):
             known.add(i["agent"])
         known.update(m for m in i.get("matches") or () if isinstance(m, str))

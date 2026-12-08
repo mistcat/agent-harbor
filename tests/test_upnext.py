@@ -254,3 +254,10 @@ def test_coal_and_source_cues():
     assert source_cue(view(source=gh)) == "acme/7 stale 12m"
     assert source_cue(view(source={**gh, "stale": False})) == "" and source_cue(view(source=ROADMAP)) == ""
     assert source_cue(view()) == "" and source_cue(UNREAD) == ""
+
+
+def test_an_inferred_row_does_not_link_its_own_agent():
+    """`queue --json` lists every unlinked agent worktree as an inferred row whose `agent` is itself (the git
+    fallback); that row is not a link, so the ship is still off-list."""
+    v = view(items=(item("a-1", "A"), item("other", "agent/other", agent="other", inferred=True, state="open")))
+    assert [a.worktree for a in off_list(v, [ship("other", "idle")])] == ["other"]
