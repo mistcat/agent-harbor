@@ -15,6 +15,7 @@ agent-session peek <name> [lines]
 agent-session inbox [--wait [--timeout SECONDS] | --follow [--interval SECONDS] | --peek | --count]
 agent-session controller [--fresh] [--model M] [--advisor M] [prompt...]
 agent-session panel [name]
+agent-session todo [--json | add LINE [--detail TEXT | --detail-file FILE] [--where TEXT] | done ID]
 ```
 
 ## Briefs, models and the panel
@@ -168,6 +169,26 @@ Read the output with something that keeps reading until the command ends, such a
 Claude Code's Monitor tool, not `| head`. A report counts as read once it is written to the output: if the
 reader has already gone, that write fails, the report goes back to the inbox and the command exits 1. But
 reports already accepted by a pipe's buffer when the reader quits are archived unseen.
+
+## What waits on you: `todo`
+
+`agent-session todo` lists what waits on you in this repo. It lists every agent whose Claude is blocked first: its
+name, the kind of wait, how long it has waited and its whole question, as Rex has it. Then it lists the controller's
+asks, oldest first. Each ask shows its id, its age, its one line, where to answer and its detail. The first line says
+the list covers this repo only. `todo --json` prints the same list as JSON, for scripts.
+
+The controller keeps its asks with two more forms:
+
+- `agent-session todo add "approve merge: label-fix" --detail "What it merges and what I recommend" --where "controller chat"`
+  adds an ask and prints its id (`t1`, `t2`, and so on). The detail can come from a file instead, with
+  `--detail-file`. The line is what the panel shows, so keep it to about 60 characters.
+- `agent-session todo done t1` removes an ask once you have answered it. An unknown id is an error.
+
+The asks live in `todo.json` in the repo's agent-session state directory (`~/.local/state/agent-session/<repo>/`),
+never in the repo. Writes go through a temp file and a rename. Ids are never reused. `add` and `done` refuse in an
+agent's session (one with `AGENT_SESSION_NAME` set): only the controller writes asks. A file that can't be parsed is
+reported and left as it is, and `add` won't overwrite it. A controller's agent-panel shows the same list in its Your
+turn box.
 
 ## Controller resume
 
