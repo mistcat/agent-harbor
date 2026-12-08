@@ -115,7 +115,7 @@ Quit with ctrl+q.
 agent-panel only reads transcript files under the Claude config dir. It never writes there, installs hooks, edits settings, sends input to a session or touches the network. It runs these commands:
 
 - `git worktree list`, read-only, every few seconds to find the fleet. A controller's panel also reads each worktree's branch and commit from it, and when one leaves, checks with read-only git (`symbolic-ref`, `rev-parse --verify`, `merge-base --is-ancestor`) whether its work was merged.
-- `agent-session __ships --json`, at most every 2 seconds on a controller's panel and every 10 on an agent's, never on the drawing thread, with `AGENT_SESSION_NO_AUTOSTART=1` so it never starts a Rex server, a 2-second limit and its errors discarded. It only lists Rex sessions and reads their program status (read-only Rex API calls); it creates, closes, focuses and types into nothing. The launcher makes and removes its own temp files.
+- `agent-session __ships --json`, one per repo (the flagship's and each `--also-repo`, run in that repo's main checkout), at most every 2 seconds on a controller's panel and every 10 on an agent's, never on the drawing thread, with `AGENT_SESSION_NO_AUTOSTART=1` so it never starts a Rex server, a 2-second limit and its errors discarded. It only lists Rex sessions and reads their views and program status (read-only Rex API calls), through one `session.attach_all` that Rex lists as no client of any session; it creates, closes, focuses and types into nothing. The launcher makes and removes its own temp files.
 - `afplay` to play the bundled WAVs (`--no-sound` turns all sound off).
 
 Playing sound is its one side effect besides drawing.
