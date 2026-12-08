@@ -144,7 +144,8 @@ local function questions(cfg)
   return f
 end
 
--- Local items carried over to a source's items by id: { entries (overlay), dropped ids }.
+-- Local items carried over to a source's items by id, with their links, after ids and marks: { entries
+-- (overlay), dropped ids }.
 local function carry_over(q, items)
   local by_id = {}
   for _, it in ipairs(items) do by_id[it.id] = it end
@@ -152,8 +153,12 @@ local function carry_over(q, items)
   for _, o in ipairs(q.items) do
     local it = by_id[o.id]
     if it then
+      local after = {}
+      for _, a in ipairs(o.after or {}) do
+        if by_id[a] then after[#after + 1] = a end            -- a link to an item that has no card goes with it
+      end
       entries[#entries + 1] = { key = it.key, id = it.id, title = it.title, agent = o.agent, branch = o.branch,
-                                after = {}, done = o.done, deployed = o.deployed, done_at = o.done_at,
+                                after = after, done = o.done, deployed = o.deployed, done_at = o.done_at,
                                 merged_sha = o.merged_sha, created_at = o.created_at }
     else
       dropped[#dropped + 1] = o.id
@@ -212,7 +217,7 @@ function M.setup(args, cfg, usage)
         items = cards and model.from_source(cards, {}, {}, now) or nil
       end
       if err then
-        if #q.items > 0 then
+        if #q.items > 0 and not (cfg.queue_source and cfg.queue_source.spec == src.spec) then
           util.die("source: " .. err .. "; nothing changed, since the local items couldn't be carried over")
         end
         warnings[#warnings + 1] = "source: " .. err
@@ -231,7 +236,9 @@ function M.setup(args, cfg, usage)
         items = r.cards
       end
     end
-    if items and #q.items > 0 then
+    -- The same source as now: its overlay already belongs to it (departed cards and their merges included).
+    local same = cfg.queue_source and cfg.queue_source.spec == src.spec
+    if items and #q.items > 0 and not same then
       local entries, dropped = carry_over(q, items)
       for _, id in ipairs(dropped) do out[#out + 1] = "dropped local item '" .. id .. "' (no matching card)" end
       overlay = entries

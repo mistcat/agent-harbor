@@ -354,3 +354,68 @@ def test_a_card_with_no_readable_content_is_skipped_not_a_failed_read(world):
     broken = {"isArchived": False, "content": {"__typename": "DraftIssue", "title": "No id"}}
     fakegh.install(world, pages=two_pages([*CARDS, broken]))
     assert q(world, "sync").returncode == 1                   # an unknown shape still fails the read
+
+
+# Phase A whole-branch review.
+
+def test_a_write_never_brings_back_an_expired_departed_card(world):
+    source(world)
+    fakegh.install(world, pages=two_pages(CARDS))
+    q(world, "sync")
+    new(world, "def-127-loop")
+    commit(world, "def-127-loop")
+    merge(world, "def-127-loop")
+    assert qjson(world)["items"][0]["state"] == "merged"
+    fakegh.install(world, pages=two_pages(CARDS[1:]))
+    q(world, "sync")
+    qjson(world)
+    backdate_seen(world, "PVTI_test_1", "missing_since", 8 * 86400)
+    assert ids(world) == ["feat-255", "loose-card"]          # expired
+    assert q(world, "link", "feat-255", "zz").returncode == 0
+    assert ids(world) == ["feat-255", "loose-card"]          # still gone after a write
+    rec = json.loads(state_file(world, "queue-seen.json").read_text())["items"]["PVTI_test_1"]
+    assert rec.get("overlay_expired") is True
+
+
+def test_a_returned_expired_card_can_be_linked_again(world):
+    source(world)
+    fakegh.install(world, pages=two_pages(CARDS))
+    q(world, "sync")
+    q(world, "link", "def-127", "a1")
+    fakegh.install(world, pages=two_pages(CARDS[1:]))
+    q(world, "sync")
+    qjson(world)
+    backdate_seen(world, "PVTI_test_1", "missing_since", 8 * 86400)
+    qjson(world)
+    fakegh.install(world, pages=two_pages(CARDS))
+    q(world, "sync")
+    assert qjson(world)["items"][0]["agent"] is None
+    q(world, "link", "def-127", "a2")
+    assert qjson(world)["items"][0]["agent"] == "a2"
+
+
+def test_setup_with_the_same_source_keeps_the_overlay(world):
+    source(world)
+    fakegh.install(world, pages=two_pages(CARDS))
+    q(world, "sync")
+    q(world, "after", "feat-255", "def-127")
+    q(world, "link", "loose-card", "a9")
+    q(world, "done", "def-127")
+    before = json.loads(state_file(world, "queue.json").read_text())["items"]
+    r = q(world, "setup", "--manual", "--source", "gh-project acme/7 List=Focus")
+    assert r.returncode == 0 and "dropped" not in r.stdout
+    assert json.loads(state_file(world, "queue.json").read_text())["items"] == before
+
+
+def test_setup_carries_after_links_over_to_a_source(world):
+    conf(world, "")
+    (world.repo / ".agent-session" / "config").write_text("DEPLOY_MODE=manual\n")
+    q(world, "add", "DEF-127 : Loop")
+    q(world, "add", "FEAT-255 : Panel", "--after", "def-127")
+    q(world, "add", "Only local", "--id", "local-1")
+    q(world, "after", "def-127", "local-1")
+    fakegh.install(world, pages=two_pages(CARDS))
+    r = q(world, "setup", "--manual", "--source", "gh-project acme/7 List=Focus")
+    assert r.returncode == 0 and "dropped local item 'local-1' (no matching card)\n" in r.stdout
+    items = {i["id"]: i for i in qjson(world)["items"] if not i["inferred"]}
+    assert (items["feat-255"]["after"], items["def-127"]["after"]) == (["def-127"], [])   # local-1 isn't a card

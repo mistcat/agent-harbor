@@ -138,14 +138,21 @@ local function open_work(cfg, q, now)
     util.die("source: " .. (err or "not read yet") .. "; run: agent-session queue sync")
   end
   local items = model.from_source(cards, q.items, seen, now)
-  if cfg.queue_source.type == "gh-project" then M.add_departed(items, q, seen, now) end
+  local departed = {}
+  if cfg.queue_source.type == "gh-project" then
+    local n = #items
+    M.add_departed(items, q, seen, now)
+    for i = n + 1, #items do departed[items[i].key] = true end
+  end
   local card_after = {}
   for _, c in ipairs(cards) do card_after[c.key] = c.after ~= nil and #c.after > 0 end
-  return { work = { version = 1, items = items }, seen = seen, seen_text = text, card_after = card_after }
+  return { work = { version = 1, items = items }, seen = seen, seen_text = text, card_after = card_after,
+           departed = departed }
 end
 
 -- The overlay from the worked list: an entry per card that has anything of the user's (or had an entry), plus the
--- entries of cards that are gone, unless they expired (7 days gone): a write drops those and clears the mark.
+-- entries of cards that are gone, unless they expired (7 days gone): a write drops those, and clears the mark only
+-- for a card that came back.
 local function commit_work(cfg, q, ctx, now)
   if not cfg.queue_source then
     M.save(cfg, q)
@@ -154,10 +161,13 @@ local function commit_work(cfg, q, ctx, now)
   local old, present, out = {}, {}, {}
   for _, o in ipairs(q.items) do old[o.key] = o end
   for _, it in ipairs(ctx.work.items) do present[it.key] = true end
+  ctx.departed = ctx.departed or {}
   for key, rec in pairs(ctx.seen) do
     if rec.overlay_expired then
-      rec.overlay_expired, rec.missing_since = nil, nil
-      old[key] = nil
+      old[key] = nil                                   -- the expired entry is dropped either way
+      -- The mark clears only for a card that is back on the board (so it can be linked again); a card still gone
+      -- stays expired, so a write never brings back a departed row.
+      if present[key] and not ctx.departed[key] then rec.overlay_expired, rec.missing_since = nil, nil end
     end
   end
   for _, o in ipairs(q.items) do
