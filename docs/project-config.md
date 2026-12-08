@@ -36,7 +36,7 @@ Config keys. A value with no default listed behaves as if the key were absent.
 | `DEPLOY_MODE` | `branch`, `tag` or `manual`: how the queue tells a merged item is deployed. `queue setup` records it, so setup isn't asked again | none (the first `queue` use prints a notice) |
 | `DEPLOY_REF` | A local ref (e.g. `production`): a merged item whose landed commit is an ancestor of it is deployed. Letters, digits, `.`, `_`, `/`, `-`, not starting with `-` | none |
 | `DEPLOY_TAG_PATTERN` | A tag glob without spaces (e.g. `v*`): a merged item is deployed once a matching tag contains it. With `DEPLOY_REF` too, either one counts | none |
-| `MERGE_CHECK` | `git`, `gh` or `manual`: how the queue tells an item is merged. `git` reads ancestry; `gh` also asks GitHub for a merged PR (for squash merges); `manual` trusts only `done` and `queue done` | `git` |
+| `MERGE_CHECK` | `git`, `gh` or `manual`: how the queue tells an item is merged. `git` reads ancestry; `gh` also asks GitHub for a merged PR (for squash merges); `manual` asks GitHub nothing: ancestry still counts, and `done` and `queue done` mark the rest | `git` |
 | `QUEUE_NUDGE` | `0` or `1`: the panel's nudge when the queue runs low | `1` |
 | `QUEUE_LOW` | A whole number: nudge when this many or fewer unstarted items are left while an agent is idle | `1` |
 | `QUEUE_SOURCE` | Where the queue's order comes from: `gh-project <owner>/<number> [<field>=<value>]` (a GitHub Project, optionally only the cards whose field has that value) or `roadmap-file <path> ["<heading>"]` (a table under that heading in a Markdown file; relative path, no `..`). Without it, the order is the one `agent-session queue` keeps | none (local) |
