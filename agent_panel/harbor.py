@@ -1,6 +1,6 @@
 """Pure harbor layout and rendering: agents -> boats -> Rich Text."""
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from rich.cells import cell_len
 from rich.text import Text
@@ -251,7 +251,7 @@ def layout(agents: list[Agent], width: int, height: int, prev: dict[str, Boat]) 
             old = olds.get(a.id)
             x = _slide(old, [*boats.values(), *later], width) if a.id in grew else None
             if x is not None:
-                boats[a.id] = Boat(a.id, x, old.lane, old.direction, old.tier, old.flagship, old.label, old.labelled)
+                boats[a.id] = replace(old, x=x)
                 continue
             t = tier(a.burn)
             order = allowed(a)  # lowest lane first

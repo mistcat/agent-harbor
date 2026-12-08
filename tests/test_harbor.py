@@ -724,8 +724,8 @@ def test_ticket_ids_ignore_case():
 
 
 def test_ships_with_the_same_label_are_numbered():
-    # Only ships still alike after the next word is added (see test_labels.py). A ticket id stays whole and takes
-    # the number past LABEL_MAX; other labels keep the cap.
+    # Only ships that can't be told apart by their names' words (see test_labels.py). The number goes after the
+    # label without cutting it, so a numbered label may run past the cap ("integration-1", "def-127-a-1").
     assert ship_labels(ships("def-127-a", "a:def-127-a")) == {"": "Captain", "def-127-a": "def-127-a-1",
                                                              "a:def-127-a": "def-127-a-2"}
     assert ship_labels(ships("feat-255-a", "a:feat-255-a"))["a:feat-255-a"] == "feat-255-a-2"
