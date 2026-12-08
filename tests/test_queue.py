@@ -99,3 +99,38 @@ def test_json_shape(world):
     assert item["matches"] == [] and item["finished"] is False
     assert data["config"] == {"nudge": True, "low": 1, "deploy_mode": "manual", "merge_check": "git",
                               "merge_target": "local"}
+
+
+def test_suggestions_change_nothing_until_applied(world):
+    q(world, "add", "One", "--id", "one")
+    assert q(world, "suggest", "add", "Two", "--id", "two", "--at", "1").stdout == 'Suggested s1: add "Two"\n'
+    assert q(world, "suggest", "link", "one", "a1").stdout == "Suggested s2: link one a1\n"
+    assert [i["id"] for i in qjson(world)["items"]] == ["one"]
+    assert q(world).stdout.splitlines()[-2:] == ['?  s1  add "Two"', "?  s2  link one a1"]
+    assert q(world, "suggestions").stdout == 's1  add "Two"\ns2  link one a1\n'
+    assert [(s["sid"], s["op"], s["agent"], s["text"]) for s in qjson(world)["suggestions"]] == [
+        ("s1", "add", None, 'add "Two"'), ("s2", "link", "a1", "link one a1")]
+    assert q(world, "apply", "s1").stdout == 'Applied s1: add "Two"\n'
+    assert q(world, "reject", "s2").stdout == "Rejected s2.\n"
+    data = qjson(world)
+    assert [(i["order"], i["id"]) for i in data["items"]] == [(1, "two"), (2, "one")] and data["suggestions"] == []
+    assert q(world, "suggest", "done", "one", "--deployed").stdout == "Suggested s3: done one --deployed\n"
+
+
+def test_apply_fails_loudly_and_drops_the_suggestion(world):
+    q(world, "add", "One", "--id", "def-128")
+    q(world, "suggest", "done", "def-128")
+    q(world, "rm", "def-128")
+    r = q(world, "apply", "s1")
+    assert (r.returncode, r.stderr) == (1, "agent-session: item def-128 no longer exists\n")
+    assert qjson(world)["suggestions"] == []
+    assert q(world, "apply", "s9").stderr == "agent-session: no suggestion 's9'\n"
+
+
+def test_a_malformed_suggestion_is_refused_when_made(world):
+    for args in (("suggest", "order", "x", "two"), ("suggest", "add"), ("suggest", "bogus", "x")):
+        r = q(world, *args)
+        assert r.returncode == 1 and r.stdout.startswith(QUEUE_USAGE_FIRST)
+    r = q(world, "suggest", "link", "one", "Bad Name")
+    assert (r.returncode, r.stderr) == (1, "agent-session: not an agent name: 'Bad Name'\n")
+    assert q(world, "suggestions").stdout == ""

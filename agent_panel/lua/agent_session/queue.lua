@@ -202,6 +202,69 @@ function WRITES.rm(cfg, argv)
   end)
 end
 
+-- queue-suggestions.json: { version, next_sid, suggestions }. Missing is empty; unparseable dies.
+function M.load_suggestions(cfg)
+  local path = M.path(cfg, "queue-suggestions.json")
+  local data = read_json(path)
+  if data == nil then return { version = 1, next_sid = 1, suggestions = {} } end
+  if type(data.suggestions) ~= "table" then util.die(path .. " is not valid JSON; fix or remove it") end
+  for _, sug in ipairs(data.suggestions) do
+    if type(sug) ~= "table" or type(sug.sid) ~= "string" then util.die(path .. " is not valid JSON; fix or remove it") end
+  end
+  return data
+end
+
+local function save_suggestions(cfg, s)
+  write(M.path(cfg, "queue-suggestions.json"), model.encode_suggestions(s))
+end
+
+function WRITES.suggest(cfg, argv)
+  local op = argv[3]
+  local f
+  if op == "add" then
+    f = M.parse_add(argv, 4)
+  elseif op == "order" or op == "link" or op == "after" or op == "done" then
+    f = M.parse_op(op, argv, 4)
+  else
+    usage()
+  end
+  return M.with_lock(cfg, function()
+    local s = M.load_suggestions(cfg)
+    local sid = model.suggest(s, op, f, os.time())
+    save_suggestions(cfg, s)
+    local sug = s.suggestions[#s.suggestions]
+    return "Suggested " .. sid .. ": " .. model.suggestion_text(sug)
+  end)
+end
+
+function WRITES.reject(cfg, argv)
+  local sid = argv[3]
+  if sid == nil or argv[4] ~= nil then usage() end
+  return M.with_lock(cfg, function()
+    local s = M.load_suggestions(cfg)
+    model.reject(s, sid)
+    save_suggestions(cfg, s)
+    return "Rejected " .. sid .. "."
+  end)
+end
+
+-- Apply: re-validated against the queue as it is now. The suggestion is dropped whether it applies or not; the
+-- queue is saved only when it did.
+function WRITES.apply(cfg, argv)
+  local sid = argv[3]
+  if sid == nil or argv[4] ~= nil then usage() end
+  return M.with_lock(cfg, function()
+    local q = M.load(cfg)
+    local s = M.load_suggestions(cfg)
+    local before = #s.suggestions
+    local ok, out = pcall(model.apply, q, s, sid, nil, os.time())
+    if #s.suggestions < before then save_suggestions(cfg, s) end
+    if not ok then error(out, 0) end
+    M.save(cfg, q)
+    return out
+  end)
+end
+
 -- `done`'s hook: after it deletes agent's merged branch, every item linked to agent (explicitly, or by name when
 -- it has no explicit link) gets merged_sha = sha, under the lock. Nothing when there is no queue or no such item.
 -- Prints nothing; `done` calls it in a pcall, so a broken queue file never changes what `done` does.
@@ -434,7 +497,8 @@ function M.view(cfg, opts)
   local derived, _ = model.derive(items, facts, now)
   M.save_seen(cfg, seen, seen_text)
   return { now = now, exists = exists, items = derived, agents = agents, epics = model.epics(derived),
-           suggestions = {}, providers = {}, stale_refs = stale_refs(cfg), source = nil }
+           suggestions = M.load_suggestions(cfg).suggestions, providers = {}, stale_refs = stale_refs(cfg),
+           source = nil }
 end
 
 local function bool(v) return v and true or false end
@@ -462,12 +526,17 @@ end
 local function print_json(cfg, v)
   local items = {}
   for i, it in ipairs(v.items) do items[i] = item_json(it) end
+  local sugs = {}
+  for i, sug in ipairs(v.suggestions) do
+    sugs[i] = util.json_object({ { "sid", sug.sid }, { "op", sug.op }, { "id", sug.id }, { "title", sug.title },
+      { "order", sug.order }, { "agent", sug.agent }, { "other", sug.other }, { "text", model.suggestion_text(sug) } })
+  end
   local config = util.json_object({ { "nudge", cfg.queue_nudge == "1" }, { "low", cfg.queue_low },
     { "deploy_mode", cfg.deploy_mode }, { "merge_check", cfg.merge_check }, { "merge_target", cfg.merge_target } })
   io.stdout:write(util.json(util.json_object({
     { "version", 1 }, { "now", v.now }, { "exists", v.exists }, { "setup_done", cfg.deploy_mode ~= nil },
     { "config", config }, { "source", v.source }, { "items", items }, { "epics", epics_json(v.epics) },
-    { "suggestions", v.suggestions }, { "providers", v.providers }, { "stale_refs", v.stale_refs } })), "\n")
+    { "suggestions", sugs }, { "providers", v.providers }, { "stale_refs", v.stale_refs } })), "\n")
 end
 
 local function print_list(v)
@@ -479,6 +548,7 @@ local function print_list(v)
     out[#out + 1] = 'queue is empty; add work with: agent-session queue add "<title>"'
   end
   for _, note in ipairs(model.notes(v.items)) do out[#out + 1] = note end
+  for _, sug in ipairs(v.suggestions) do out[#out + 1] = "?  " .. sug.sid .. "  " .. model.suggestion_text(sug) end
   if v.stale_refs then out[#out + 1] = "refs may be stale (last fetch over a day ago); run: git fetch" end
   if #out > 0 then io.stdout:write(table.concat(out, "\n"), "\n") end
 end
@@ -492,6 +562,14 @@ function M.queue(args, cfg)
     if sub == "--json" then print_json(cfg, v) else print_list(v) end
     return 0
   end
+  if sub == "suggestions" then
+    if argv[3] ~= nil then usage() end
+    for _, sug in ipairs(M.load_suggestions(cfg).suggestions) do
+      io.stdout:write(sug.sid, "  ", model.suggestion_text(sug), "\n")
+    end
+    return 0
+  end
+  if sub == "help" then usage() end
   local fn = WRITES[sub]
   if not fn then usage() end
   io.stdout:write(fn(cfg, argv), "\n")
