@@ -26,6 +26,10 @@ CALL_OUT = "Fire!"
 FLAG = "⚑" if cell_len("⚑") == 1 else "!"  # a blocked ship flies it, with its kind, where an idle one shows zzz
 FLAG_STYLE = "bold red"  # a signal flag; yellow is the skull's alone
 KEEP_DONE_S = 180  # a done subagent leaves the tree and the harbor this long after it finished
+# The coal pile on the quay (fleet queue Phase B): its size follows the queue's unstarted items, in three steps.
+COAL_W = 7
+COAL_STYLE = "grey42"
+_COAL = ((6, ["  ▄▆▄  ", " ▅███▅ ", "▆█████▆"]), (3, [" ▄▆▄ ", "▅███▅"]), (1, ["▄▆▄"]))
 # Captain facing right (stern on the left, flotilla astern); mirrored when sailing left.
 # Rows: tricorn crown, brim with skull, head (and arm), body.
 _HAT = [" ▄▄▄ ", "▀▀" + SKULL + "▀▀"]
@@ -240,14 +244,46 @@ def layout(agents: list[Agent], width: int, height: int, prev: dict[str, Boat]) 
     return boats, len(sailors) - len(boats)
 
 
+def coal_pile(n: int) -> list[str]:
+    """The coal pile's rows for `n` unstarted queue items, bottom row last, each at most COAL_W wide: three sizes
+    (1 to 2, 3 to 5, 6 or more); [] for none."""
+    for least, rows in _COAL:
+        if n >= least:
+            return list(rows)
+    return []
+
+
+def _draw_coal(grid, n: int, lab: bool) -> None:
+    """The pile on the quay, right-aligned in the last COAL_W columns, standing on lane 0's hull row. Drawn before
+    the boats and the pier, so any of them wins a shared cell."""
+    height, width = len(grid), len(grid[0])
+    rows = coal_pile(n)
+    if not rows or width < LABEL_MIN_W:
+        return
+    base = hull_row(height, 0, lab) - 1  # on the planks
+    for i, row in enumerate(reversed(rows)):
+        y = base - i
+        if not 0 <= y < height - 1:
+            continue
+        line = row.center(COAL_W)
+        for dx, ch in enumerate(line):
+            x = width - COAL_W + dx
+            if ch != " " and 0 <= x < width and grid[y][x][0] == " ":
+                grid[y][x] = (ch, COAL_STYLE)
+
+
 def render_harbor(agents: list[Agent], boats: dict[str, Boat], width: int, height: int, frame: int,
-                  shots=(), flash: bool = False, captain: bool = True) -> Text:
+                  shots=(), flash: bool = False, captain: bool = True, coal: int | None = None) -> Text:
+    """The harbor in `width` x `height` cells. `coal`: the queue's unstarted items, for the coal pile on the quay
+    (None or 0: no pile, as before the queue)."""
     width, height = max(width, 1), max(height, 1)
     grid = [[(" ", "")] * width for _ in range(height)]
     grid[height - 1] = [("~", "dodger_blue3")] * width
     by_id = {a.id: a for a in agents}
     active = active_ids(agents)
     lab = labelled(agents, width, height)
+    if coal:
+        _draw_coal(grid, coal, lab)
     for b in sorted(boats.values(), key=lambda b: b.flagship):  # the flagship last, so a crossing boat can't hide the captain
         a = by_id.get(b.agent_id)
         if a is None:

@@ -980,3 +980,72 @@ def test_a_ship_without_transcript_draws_a_boat():
     boats, _ = layout(agents, 60, 12, {})
     assert "beta/main" in boats
     render_harbor(agents, boats, 60, 12, 0)
+
+
+# ---- the coal pile (fleet queue Phase B, Task 18): its size follows the unstarted items ----
+
+def test_no_coal_argument_draws_today_s_harbor():
+    from agent_panel.harbor import render_harbor as rh
+    ags = agents(4)
+    boats, _ = layout(ags, 60, 10, {})
+    assert rh(ags, boats, 60, 10, 0, coal=None) == rh(ags, boats, 60, 10, 0)
+    assert rh(ags, boats, 60, 10, 0, coal=0) == rh(ags, boats, 60, 10, 0)
+
+
+def test_the_pile_grows_with_the_queue():
+    from agent_panel.harbor import coal_pile
+    sizes = [sum(len(r.strip()) for r in coal_pile(n)) for n in (0, 1, 3, 6, 20)]
+    assert sizes[0] == 0 and sizes == sorted(sizes) and sizes[1] < sizes[2] < sizes[3] == sizes[4]
+    assert coal_pile(2) == coal_pile(1) and coal_pile(5) == coal_pile(3)
+    assert all(len(r) <= 7 for n in (1, 3, 6) for r in coal_pile(n)) and len(coal_pile(20)) <= 3
+
+
+def grid_of(text):
+    return [list(line) for line in text.plain.split("\n")]
+
+
+def test_the_pile_sits_on_the_quay_and_never_covers_a_boat():
+    for width, height, n in ((60, 10, 4), (80, 12, 7), (100, 9, 12)):
+        ags = agents(n, burn=300_000)
+        ags += [ag(f"d{i}", "main", 1, "review", status="done", finished_at=1.0) for i in range(3)]  # moored at the pier
+        boats, _ = layout(ags, width, height, {})
+        bare = grid_of(render_harbor(ags, boats, width, height, 0, coal=None))
+        coal = grid_of(render_harbor(ags, boats, width, height, 0, coal=6))
+        changed = [(y, x) for y in range(height) for x in range(width) if bare[y][x] != coal[y][x]]
+        assert changed, (width, height)  # the pile shows
+        for y, x in changed:
+            assert x >= width - 7 and y < height - 1, (width, y, x)  # the rightmost 7 columns, above the water
+            assert bare[y][x] == " ", (width, y, x)  # only on empty cells: every boat, card and plank is unchanged
+
+
+def test_no_pile_below_the_label_width():
+    from agent_panel.harbor import LABEL_MIN_W
+    ags = agents(2)
+    boats, _ = layout(ags, LABEL_MIN_W - 1, 10, {})
+    assert render_harbor(ags, boats, LABEL_MIN_W - 1, 10, 0, coal=6) == render_harbor(ags, boats, LABEL_MIN_W - 1, 10, 0)
+
+
+def test_the_app_draws_the_pile_on_a_controller_with_a_queue():
+    from agent_panel.session import Snapshot
+    from tests.upnexthelp import item, view
+
+    def harbor(queue):
+        s = Snapshot("abcdef12", [ag("main", None, 0, "main", status="idle")], 0, None, controller=True, todo=(),
+                     queue=queue)
+
+        async def go():
+            app = AgentPanelApp(OneSnapshotHarbor(s), Path("/proj/demo"))
+            async with app.run_test(size=(100, 30)) as pilot:
+                await pilot.pause(0.5)
+                return str(app.query_one("#harbor").content)
+        return asyncio.run(go())
+    piled = harbor(view(items=tuple(item(f"feat-{n}") for n in range(6))))
+    assert "█" in piled and "█" not in harbor(None)
+
+
+class OneSnapshotHarbor:
+    def __init__(self, snap):
+        self.snap = snap
+
+    def poll(self, now=None):
+        return self.snap

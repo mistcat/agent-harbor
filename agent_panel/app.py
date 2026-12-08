@@ -12,7 +12,7 @@ from agent_panel.band import (MIN_HARBOR_ROWS, render_your_turn, your_turn_items
 from agent_panel.shipslog import ShipsLog, log_min_rows, log_rows, render_log
 from agent_panel.labels import ship_labels
 from agent_panel.upnext import (available, budget, coal_cue, render_up_next, roots, source_cue, stale_off_list,
-                                up_next_lines)
+                                unstarted, up_next_lines)
 
 from agent_panel.effects import FLASH_FRAMES, Shot, advance, fire
 from agent_panel.harbor import KEEP_DONE_S, Boat, flagship_boat, layout, render_harbor, retire, step
@@ -310,7 +310,8 @@ class AgentPanelApp(App):
         cues = (coal_cue(view, idle), source_cue(view)) if view is not None and not upnext else ()
         self._show(header, fit_header(parts, snap, header.size.width, cues))
         self._show(tree, rendered)
-        self.paint_harbor(agents, tree_h, band + upnext)
+        coal = unstarted(view) if view is not None and not view.unread else None
+        self.paint_harbor(agents, tree_h, band + upnext, coal)
 
     def paint_up_next(self, view, ships: list[Agent], rows: int, now: float, names: dict[str, str], idle: int) -> None:
         """Up next in `rows` rows, its title included, the pane's full width."""
@@ -345,9 +346,9 @@ class AgentPanelApp(App):
             log.styles.padding = (0, 0, 0, gap)
             self._show(log, render_log(events, self.snapshot, log_w, log_rows_))
 
-    def paint_harbor(self, agents: list[Agent], tree_h: int, band: int = 0) -> None:
+    def paint_harbor(self, agents: list[Agent], tree_h: int, band: int = 0, coal: int | None = None) -> None:
         """The harbor in the rows below the header, the table (`tree_h` rows on screen), Up next and the band (`band`
-        counts both)."""
+        counts both). `coal`: the queue's unstarted items, for the coal pile (None: no queue read)."""
         harbor = self.query_one("#harbor", Static)
         rows = self.size.height - 1 - tree_h - band
         harbor.display = rows >= MIN_HARBOR_ROWS
@@ -356,7 +357,8 @@ class AgentPanelApp(App):
         width = self.size.width
         self.boats, _ = layout(agents, width, rows, self.boats)
         step(self.boats, agents, self._dt, width)
-        self._show(harbor, render_harbor(agents, self.boats, width, rows, self.frame, self.shots, self.flash > 0, self.captain))
+        self._show(harbor, render_harbor(agents, self.boats, width, rows, self.frame, self.shots, self.flash > 0, self.captain,
+                                                   coal))
 
     def _show(self, widget: Static, text: Text) -> None:
         if self._shown.get(widget.id) != text:
