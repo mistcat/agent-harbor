@@ -41,7 +41,8 @@ def test_done_refuses_worktree_without_saved_id(world):
     assert wt.exists() and listed(world, wt)
     assert other in [s["session_id"] for s in world.server.sessions()]
     assert git(world.repo, "branch", "--list", "rel")
-    assert world.session("ls").stdout == ls_line("a1", "agent/a1", "open") + "\n"
+    assert world.session("ls").stdout == (ls_line("a1", "agent/a1", "open") + "\n"
+                                          + f"{'release-1':<28} {'rel':<36} (not managed)\n")
 
 
 def test_done_refuses_symlinked_worktree(world):
@@ -69,13 +70,14 @@ def test_done_refuses_folder_git_doesnt_list(world):
 
 
 def test_copied_env_does_not_mark_a_hand_made_worktree(world):
-    """A hand-made worktree given an agent's .env (with its AGENT_SESSION_REX_ID) isn't an agent: `ls` leaves it
-    out and `done` refuses it, so the donor agent's session stays open."""
+    """A hand-made worktree given an agent's .env (with its AGENT_SESSION_REX_ID) isn't an agent: `ls` marks it
+    `(not managed)` and `done` refuses it, so the donor agent's session stays open."""
     new(world, "a1")
     donor = world.sid_of("proj-a1")
     wt = hand_made(world, "hotfix", "hotfix")
     (wt / ".env").write_text((world.wt("a1") / ".env").read_text())
-    assert world.session("ls").stdout == ls_line("a1", "agent/a1", "open") + "\n"
+    assert world.session("ls").stdout == (ls_line("a1", "agent/a1", "open") + "\n"
+                                          + f"{'hotfix':<28} {'hotfix':<36} (not managed)\n")
     r = world.session("done", "hotfix")
     assert (r.returncode, r.stdout) == (1, "")
     assert r.stderr == ("agent-session: hotfix wasn't made by agent-session; not touching it "

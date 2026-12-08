@@ -34,22 +34,101 @@ function M.agent_names(cfg)
   return names
 end
 
-function M.ls(args, cfg)
-  for _, name in ipairs(M.agent_names(cfg)) do
-    local wt = cfg.worktrees .. "/" .. name
-    local branch = util.strip_newlines(util.sh({ "git", "-C", wt, "branch", "--show-current" }).stdout)
-    local state = rexids.agent_sid(cfg, name) and "open" or "closed"
-    -- LS_VALUES columns, "<label> <value>" each, from the values setup saved ("-" when missing).
-    local cols = ""
-    if #cfg.ls_values > 0 then
-      local saved = {}
-      local ok, values = pcall(hooks.read_values, wt)
-      for _, kv in ipairs(ok and values.vars or {}) do saved[kv[1]] = kv[2] end
-      for _, c in ipairs(cfg.ls_values) do
-        cols = cols .. string.format("%s %-5s ", c.label, saved[c.key] or "-")
+-- A directory's real path (`cd <path> && pwd -P`), or nil when it can't be resolved.
+local function real(path)
+  local r = util.run({ "/bin/sh", "-c", 'cd "$1" 2>/dev/null && pwd -P', "sh", path }, { stderr = false })
+  local p = r.ok and util.strip_newlines(r.stdout) or ""
+  if p == "" then return nil end
+  return p
+end
+
+-- The repo's other linked worktrees, the ones `new` didn't make (`git worktree list`, less the main
+-- checkout, the agents and any whose folder is gone): { name, branch } each. Two lists: those directly
+-- in cfg.worktrees, named by folder, and those elsewhere, named by path.
+local function unmanaged(cfg, agents)
+  local inside, outside = {}, {}
+  local r = util.run({ "git", "-C", cfg.root, "worktree", "list", "--porcelain", "-z" }, { stderr = false })
+  if not r.ok then return inside, outside end
+  local skip = {}
+  for _, name in ipairs(agents) do
+    local p = real(cfg.worktrees .. "/" .. name)
+    if p then skip[p] = true end
+  end
+  local home = real(cfg.worktrees)
+  local first, entry = true, {}
+  local function finish()
+    if entry.path then
+      if first then
+        first = false -- git lists the main checkout first
+      elseif not entry.bare then
+        local p = real(entry.path)
+        if p and not skip[p] then
+          local dir, base = p:match("^(.*)/([^/]+)$")
+          if home and dir == home then
+            inside[#inside + 1] = { name = base, branch = entry.branch or "" }
+          else
+            outside[#outside + 1] = { name = entry.path, branch = entry.branch or "" }
+          end
+        end
       end
     end
-    io.stdout:write(string.format("%-28s %-36s %srex %s\n", name, branch, cols, state))
+    entry = {}
+  end
+  for field in r.stdout:gmatch("([^%z]*)%z") do
+    if field == "" then
+      finish()
+    else
+      local key, val = field:match("^(%S+) ?(.*)$")
+      if key == "worktree" then
+        entry.path = val
+      elseif key == "branch" then
+        entry.branch = (val:gsub("^refs/heads/", ""))
+      elseif key == "bare" then
+        entry.bare = true
+      end
+    end
+  end
+  finish()
+  table.sort(outside, function(a, b) return a.name < b.name end)
+  return inside, outside
+end
+
+-- LS_VALUES columns, "<label> <value>" each, from the values setup saved ("-" when missing).
+local function value_cols(cfg, wt)
+  local cols = ""
+  if #cfg.ls_values > 0 then
+    local saved = {}
+    if wt then
+      local ok, values = pcall(hooks.read_values, wt)
+      for _, kv in ipairs(ok and values.vars or {}) do saved[kv[1]] = kv[2] end
+    end
+    for _, c in ipairs(cfg.ls_values) do
+      cols = cols .. string.format("%s %-5s ", c.label, saved[c.key] or "-")
+    end
+  end
+  return cols
+end
+
+-- Every linked worktree: the agents `new` made with their Rex state, and any other (a hand-made one)
+-- marked "(not managed)" in place of it. Sorted by name in cfg.worktrees, then any elsewhere by path.
+function M.ls(args, cfg)
+  local agents = M.agent_names(cfg)
+  local rows = {}
+  for _, name in ipairs(agents) do rows[#rows + 1] = { name = name, managed = true } end
+  local inside, outside = unmanaged(cfg, agents)
+  for _, e in ipairs(inside) do rows[#rows + 1] = e end
+  table.sort(rows, function(a, b) return a.name < b.name end)
+  for _, e in ipairs(outside) do rows[#rows + 1] = e end
+  for _, row in ipairs(rows) do
+    local name = row.name
+    if row.managed then
+      local wt = cfg.worktrees .. "/" .. name
+      local branch = util.strip_newlines(util.sh({ "git", "-C", wt, "branch", "--show-current" }).stdout)
+      local state = rexids.agent_sid(cfg, name) and "open" or "closed"
+      io.stdout:write(string.format("%-28s %-36s %srex %s\n", name, branch, value_cols(cfg, wt), state))
+    else
+      io.stdout:write(string.format("%-28s %-36s %s(not managed)\n", name, row.branch, value_cols(cfg, nil)))
+    end
   end
   return 0
 end
