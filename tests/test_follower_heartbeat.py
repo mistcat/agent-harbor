@@ -32,11 +32,11 @@ def wait_for(check, timeout=10):
         time.sleep(0.05)
 
 
-def start(rig: Rig, inbox: Path, interval="0.2") -> subprocess.Popen:
+def start(rig: Rig, inbox: Path | str, interval="0.2", cwd=None) -> subprocess.Popen:
     env = {k: v for k, v in os.environ.items() if not k.startswith("AGENT_SESSION_")}
     env["AGENT_SESSION_COLLAPSE_AGENTS"] = "0"
     return subprocess.Popen([str(rig.dir / "agent-session-inbox"), str(inbox), "--follow", "--interval", interval],
-                            env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                            env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=cwd)
 
 
 @pytest.fixture
@@ -141,3 +141,11 @@ def test_the_launcher_and_ships_agree_on_where_the_beat_is(world):
     finally:
         f.stop()
         f.proc.wait(timeout=5)
+
+
+def test_a_missing_directory_for_the_beat_is_made_once_at_start(rig, tmp_path):
+    inbox = tmp_path / "fresh" / "state" / "inbox"  # nothing of it exists yet
+    p = start(rig, inbox)
+    rig.procs.append(p)
+    wait_for((tmp_path / "fresh" / "state" / "inbox.heartbeat").exists)
+

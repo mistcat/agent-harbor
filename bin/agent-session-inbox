@@ -322,11 +322,12 @@ report_blocked() { # one pass: an inbox report for each agent newly blocked in R
 BEAT="$INBOX" # the heartbeat file: the inbox path, without trailing slashes, plus .heartbeat
 while [[ "$BEAT" == */ && "$BEAT" != / ]]; do BEAT="${BEAT%/}"; done
 BEAT="$BEAT.heartbeat"
+BEAT_DIR="." # its directory, made once by follow_inbox
+if [[ "$BEAT" == */* ]]; then BEAT_DIR="${BEAT%/*}"; BEAT_DIR="${BEAT_DIR:-/}"; fi
 
 beat() { # beat <interval>: write the heartbeat (see the header), atomically; never fails, never prints
   local tmp="$BEAT.$$.tmp"
-  { mkdir -p "$(dirname "$BEAT")" &&
-      printf 'pid=%s\nat=%s\ninterval=%s\n' "$$" "$(date +%s)" "$1" >"$tmp" &&
+  { printf 'pid=%s\nat=%s\ninterval=%s\n' "$$" "$(date +%s)" "$1" >"$tmp" &&
       mv -f "$tmp" "$BEAT" || rm -f "$tmp"; } 2>/dev/null || true
 }
 
@@ -338,6 +339,7 @@ follow_inbox() { # follow_inbox <interval>: print reports as they land until SIG
   # always finished before we exit. print_reports claims each report before printing it,
   # so one running alongside a plain `inbox` never prints a report twice.
   trap 'stop=1; [[ -z "$sleeper" ]] || kill "$sleeper" 2>/dev/null || true' INT TERM
+  mkdir -p "$BEAT_DIR" 2>/dev/null || true # for the heartbeat; a failure only means no beats
   if [[ "$COLLAPSE" == 1 ]]; then
     jobdir="$(mktemp -d "${TMPDIR:-/tmp}/agent-session-app.XXXXXX")" || COLLAPSE=0
   fi
