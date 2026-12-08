@@ -73,7 +73,7 @@ def test_old_merged_pr_for_reused_branch_is_ignored(world):
     assert qjson(world)["items"][0]["merged"] is False
 
 
-def test_merged_pr_is_cached_for_good_and_open_ones_recheck_every_five_minutes(world):
+def test_merged_pr_is_final_while_its_head_is_the_tip_and_open_ones_recheck_every_five_minutes(world):
     conf(world, "MERGE_CHECK=gh\n")
     new(world, "a1")
     new(world, "a2")
@@ -84,15 +84,89 @@ def test_merged_pr_is_cached_for_good_and_open_ones_recheck_every_five_minutes(w
     qjson(world)
     refresh_settled(world)
     (world.fakes.dir / "gh.log").unlink(missing_ok=True)      # count only the calls the syncs make
-    fakegh.install(world, prs={"agent/a1": [fakegh.pr(1, "MERGED", "0" * 40)],
+    tip = git(world.wt("a1"), "rev-parse", "HEAD")
+    fakegh.install(world, prs={"agent/a1": [fakegh.pr(1, "MERGED", tip)],
                                "agent/a2": [fakegh.pr(2, "OPEN", "0" * 40)]})
     assert q(world, "sync").stdout == "pr: 2 branches checked\n"
     for _ in range(3):
         q(world, "sync")
     assert (len(pr_calls(world, "agent/a1")), len(pr_calls(world, "agent/a2"))) == (1, 1)
+    backdate_pr(world, "agent/a1", 301)
     backdate_pr(world, "agent/a2", 301)
-    assert q(world, "sync").stdout == "pr: 1 branches checked\n"
+    assert q(world, "sync").stdout == "pr: 1 branches checked\n"   # a1's merged PR has its tip: final
     assert (len(pr_calls(world, "agent/a1")), len(pr_calls(world, "agent/a2"))) == (1, 2)
+
+
+def test_a_reused_branch_gets_its_new_pr_looked_up(world):
+    conf(world, "MERGE_TARGET=origin\nMERGE_CHECK=gh\n")
+    new(world, "a1")
+    q(world, "add", "One", "--agent", "a1")
+    commit(world, "a1")
+    qjson(world)
+    refresh_settled(world)
+    fakegh.install(world, prs={"agent/a1": [fakegh.pr(7, "MERGED", "0" * 40)]})   # an old PR for the branch name
+    q(world, "sync")
+    assert qjson(world)["items"][0]["merged"] is False
+    tip = git(world.wt("a1"), "rev-parse", "HEAD")
+    squash = squash_onto_origin(world, "a1")
+    fakegh.install(world, prs={"agent/a1": [fakegh.pr(7, "MERGED", "0" * 40),
+                                            fakegh.pr(8, "MERGED", tip, mergeCommit={"oid": squash})]})
+    backdate_pr(world, "agent/a1", 301)
+    assert q(world, "sync").stdout == "pr: 1 branches checked\n"
+    item = qjson(world)["items"][0]
+    assert (item["merged"], item["meta"]["pr"]["number"]) == (True, 8)   # the PR whose head is the tip wins
+
+
+def test_a_closed_pr_then_a_new_open_one_is_seen(world):
+    conf(world, "QUEUE_META=pr\n")
+    new(world, "a1")
+    q(world, "add", "One", "--agent", "a1")
+    commit(world, "a1")
+    qjson(world)
+    refresh_settled(world)
+    fakegh.install(world, prs={"agent/a1": [fakegh.pr(7, "CLOSED", None)]})
+    q(world, "sync")
+    fakegh.install(world, prs={"agent/a1": [fakegh.pr(7, "CLOSED", None), fakegh.pr(9, "OPEN", None)]})
+    backdate_pr(world, "agent/a1", 301)
+    assert q(world, "sync").stdout == "pr: 1 branches checked\n"
+    assert qjson(world)["items"][0]["meta"]["pr"]["number"] == 9
+
+
+def test_a_branch_agent_after_done_still_gets_its_pr_looked_up(world):
+    conf(world, "MERGE_TARGET=origin\nMERGE_CHECK=gh\n")
+    git(world.repo, "branch", "topic")
+    new(world, "a1", "--branch", "topic")
+    q(world, "add", "One", "--agent", "a1")
+    commit(world, "a1")
+    qjson(world)
+    refresh_settled(world)
+    tip = git(world.wt("a1"), "rev-parse", "HEAD")
+    fakegh.install(world, prs={"topic": [fakegh.pr(5, "OPEN", tip)]})
+    assert q(world, "sync").stdout == "pr: 1 branches checked\n"
+    git(world.repo, "push", "-q", "origin", "topic")
+    assert world.session("done", "a1", "--force").returncode == 0
+    tree = git(world.repo, "rev-parse", "topic^{tree}")
+    squash = git(world.repo, "commit-tree", tree, "-p", git(world.repo, "rev-parse", "origin/trunk"), "-m", "squash")
+    git(world.repo, "push", "-q", "origin", f"{squash}:refs/heads/trunk")
+    fakegh.install(world, prs={"topic": [fakegh.pr(5, "MERGED", tip, mergeCommit={"oid": squash})]})
+    backdate_pr(world, "topic", 301)
+    assert q(world, "sync").stdout == "pr: 1 branches checked\n"
+    item = qjson(world)["items"][0]
+    assert (item["merged"], item["branch"], item["meta"]["pr"]["state"]) == (True, "topic", "merged")
+
+
+def test_with_a_roadmap_source_reads_are_throttled_and_show_provider_errors(world):
+    conf(world, "QUEUE_SOURCE=roadmap-file ROADMAP.md\nMERGE_CHECK=gh\n")
+    (world.repo / "ROADMAP.md").write_text("# Roadmap\n\n| ID | Title |\n|---|---|\n| feat-1 | One |\n")
+    new(world, "feat-1-x")
+    commit(world, "feat-1-x")
+    qjson(world)                                               # starts a refresh (the default fake gh fails)
+    refresh_settled(world)
+    first = json.loads(state_file(world, "queue-refresh.json").read_text())["attempted_at"]
+    data = qjson(world)                                        # within 60 s: no second refresh
+    refresh_settled(world)
+    assert json.loads(state_file(world, "queue-refresh.json").read_text())["attempted_at"] == first
+    assert data["providers"][0]["name"] == "pr" and data["providers"][0]["error"]
 
 
 def test_an_unstarted_item_costs_no_gh_call(world):

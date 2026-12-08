@@ -546,6 +546,23 @@ local function rex_facts(cfg, names, opts)
   return open, state
 end
 
+-- An item's branch and its live tip (with whether it holds work): the explicit branch, else the linked agent's
+-- worktree branch, else agent/<agent>; and when that has no tip (the worktree and branch are gone, or an auto link
+-- went with them), the branch a read recorded. The reads and the PR lookups both use this.
+function M.item_branch(cfg, item, wts, s)
+  local branch = item.branch
+  if not branch and item.agent then
+    branch = (wts[item.agent] and wts[item.agent].branch) or ("agent/" .. item.agent)
+  end
+  local sha, worked
+  if branch then sha, worked = branch_tip(cfg, branch) end
+  if not sha and s and s.branch and s.branch ~= branch then
+    branch = s.branch
+    sha, worked = branch_tip(cfg, branch)
+  end
+  return branch, sha, worked
+end
+
 -- An item's PR branch: its branch, else agent/<agent>, else agent/<id> when the id is an agent name (never #<n>).
 function M.pr_branch(item)
   if item.branch then return item.branch end
@@ -556,8 +573,9 @@ function M.pr_branch(item)
   return nil
 end
 
--- The branches a PR lookup may ask about: each item's PR branch that exists here or has a recorded tip, so an
--- unstarted item costs no gh call. Used by the refresh; reads nothing from gh itself.
+-- The branches a PR lookup may ask about, each { branch, tip }: each item's PR branch that exists here or has a
+-- recorded tip, so an unstarted item costs no gh call. tip is the live tip, else the recorded one. Used by the
+-- refresh; reads nothing from gh itself.
 function M.pr_branches(cfg, now)
   local q = M.load(cfg)
   local seen = M.seen(cfg)
@@ -568,13 +586,15 @@ function M.pr_branches(cfg, now)
   local wts = worktrees(cfg)
   local out, taken = {}, {}
   for _, item in ipairs(model.auto_link(base, roster)) do
-    if not item.branch and item.agent and wts[item.agent] then item.branch = wts[item.agent].branch end
     local s = seen[item.key] or {}
-    if not item.branch and not item.agent and s.branch then item.branch = s.branch end
-    local branch = M.pr_branch(item)
-    if branch and not taken[branch] and (branch_tip(cfg, branch) or (s.branch == branch and s.sha)) then
-      taken[branch] = true
-      out[#out + 1] = branch
+    local branch, sha = M.item_branch(cfg, item, wts, s)
+    item.branch = branch
+    local pr = M.pr_branch(item)
+    if pr ~= branch then sha = branch_tip(cfg, pr) end
+    local tip = sha or (s.branch == pr and s.sha) or nil
+    if pr and not taken[pr] and tip then
+      taken[pr] = true
+      out[#out + 1] = { branch = pr, tip = tip }
     end
   end
   return out
@@ -605,16 +625,8 @@ function M.facts(cfg, items, opts, seen)
       s = s or {}
       seen[item.key] = s
       s.created_at = item.created_at or s.created_at
-      if not item.branch and item.agent then
-        item.branch = (wts[item.agent] and wts[item.agent].branch) or ("agent/" .. item.agent)
-      end
       local sha, worked
-      if item.branch then sha, worked = branch_tip(cfg, item.branch) end
-      -- Once the worktree and branch are gone (or an auto link with them), the recorded branch still counts.
-      if not sha and s.branch and s.branch ~= item.branch then
-        item.branch = s.branch
-        sha, worked = branch_tip(cfg, item.branch)
-      end
+      item.branch, sha, worked = M.item_branch(cfg, item, wts, s)
       if sha then
         s.sha, s.branch, s.moved = sha, item.branch, worked or nil
       end
@@ -754,9 +766,11 @@ function M.view(cfg, opts)
   local qs = require("agent_session.queue_source")
   local wants = qs.wants(cfg)
   local meta = (wants.pr or wants.project) and qs.meta(cfg) or nil
+  -- The last refresh's record, for the throttle and the providers' errors, with any source type (a roadmap file
+  -- has none of its own).
   local rec = source and source.rec or nil
+  if not rec and (wants.pr or wants.project) then rec = qs.refresh_record(cfg) end
   if qs.uses_gh(cfg) and qs.gh() then
-    if not source then rec = qs.refresh_record(cfg) end
     qs.kick(cfg, source and source.cache, rec, now)
   end
   local items = model.auto_link(base, roster)

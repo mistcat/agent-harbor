@@ -169,9 +169,9 @@ end
 
 local REVIEWS = { APPROVED = "approved", CHANGES_REQUESTED = "changes requested" }
 
--- One branch's PR, as the queue keeps it: of several, a merged one wins, then an open one, then the newest. A
--- branch with none gives { fetched_at } alone. nil and why when gh fails.
-function M.fetch_pr(cfg, branch)
+-- One branch's PR, as the queue keeps it: of several, the one whose head is the branch's tip wins, then a merged
+-- one, then an open one, then the newest. A branch with none gives { fetched_at } alone. nil and why when gh fails.
+function M.fetch_pr(cfg, branch, tip)
   local gh = M.gh()
   if not gh then return nil, "gh not found" end
   local r = M.bounded({ gh, "pr", "list", "--head", branch, "--state", "all", "--limit", "5", "--json",
@@ -183,7 +183,7 @@ function M.fetch_pr(cfg, branch)
   local best, rank = nil, nil
   for _, p in ipairs(list) do
     if type(p) == "table" and tonumber(p.number) then
-      local k = (p.state == "MERGED" and 3) or (p.state == "OPEN" and 2) or 1
+      local k = (tip and p.headRefOid == tip and 4) or (p.state == "MERGED" and 3) or (p.state == "OPEN" and 2) or 1
       if not best or k > rank or (k == rank and tonumber(p.number) > tonumber(best.number)) then best, rank = p, k end
     end
   end
@@ -340,14 +340,17 @@ function M.refresh(cfg, wait_s)
     if wants.pr then
       local ok, branches = pcall(function() return require("agent_session.queue").pr_branches(cfg, os.time()) end)
       local n, err = 0, nil
-      for _, branch in ipairs(ok and branches or {}) do
+      for _, b in ipairs(ok and branches or {}) do
         if n >= M.PR_MAX then break end
+        local branch = b.branch
         local c = meta.pr[branch]
-        local due = not c or (c.state ~= "merged" and c.state ~= "closed"
-                               and os.time() - (tonumber(c.fetched_at) or 0) >= M.PR_EVERY_S)
+        -- A merged or closed PR is final only while its head is the branch's tip: a branch name reused for new
+        -- work gets its PR looked up again, on the usual 300 s rule.
+        local final = c and (c.state == "merged" or c.state == "closed") and c.head_sha == b.tip
+        local due = not c or (not final and os.time() - (tonumber(c.fetched_at) or 0) >= M.PR_EVERY_S)
         if due then
           n = n + 1
-          local pr, e = M.fetch_pr(cfg, branch)
+          local pr, e = M.fetch_pr(cfg, branch, b.tip)
           if not pr then
             err = e
             break
