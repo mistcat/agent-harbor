@@ -4,6 +4,7 @@ the right half; Up next (a full-width row above it) comes with the fleet queue.
 
 Your turn lists only what waits on the user: each blocked agent ship (from Rex, `⚑`) and each of the controller's
 asks from todo.json (`▸`), oldest first, with its age."""
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from rich.cells import cell_len
@@ -37,9 +38,11 @@ class Item:
     local: bool = True  # `agent-session todo` (this repo only) lists it: not an --also-repo ship
 
 
-def your_turn_items(snap: Snapshot, now: float) -> list[Item]:
+def your_turn_items(snap: Snapshot, now: float, stale: Sequence[tuple[str, float]] = ()) -> list[Item]:
     """What waits on the user, oldest first (an unknown age last): every blocked agent ship's root (not the
-    controller's own: its pane is the one asking), then the controller's asks, merged by age."""
+    controller's own: its pane is the one asking), then the controller's asks, merged by age; then each stale
+    off-list worktree in `stale` ((name, idle seconds), from upnext.stale_off_list), with its idle time in its text
+    and no age column, so it sorts after the dated items (the user's decision 8)."""
     items = []
     for a in snap.agents:
         if a.parent_id is None and a.status == "blocked" and not a.flagship and not a.controller:
@@ -51,6 +54,8 @@ def your_turn_items(snap: Snapshot, now: float) -> list[Item]:
     for t in snap.todo or ():
         since = _epoch(t.get("added_at"))
         items.append(Item(ASK_MARK, " ".join(t["line"].split()), None if since is None else max(now - since, 0.0)))
+    for name, idle in stale:
+        items.append(Item(ASK_MARK, f"review & delete: {name} (idle {fmt_age(idle)})", None))
     order = sorted(range(len(items)), key=lambda i: (items[i].age is None, -(items[i].age or 0.0), i))
     return [items[i] for i in order]
 

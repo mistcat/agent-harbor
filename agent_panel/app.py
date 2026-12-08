@@ -11,7 +11,8 @@ from agent_panel.band import (MIN_HARBOR_ROWS, render_your_turn, your_turn_items
                               your_turn_rows)
 from agent_panel.shipslog import ShipsLog, log_min_rows, log_rows, render_log
 from agent_panel.labels import ship_labels
-from agent_panel.upnext import available, budget, coal_cue, render_up_next, roots, source_cue, up_next_lines
+from agent_panel.upnext import (available, budget, coal_cue, render_up_next, roots, source_cue, stale_off_list,
+                                up_next_lines)
 
 from agent_panel.effects import FLASH_FRAMES, Shot, advance, fire
 from agent_panel.harbor import KEEP_DONE_S, Boat, flagship_boat, layout, render_harbor, retire, step
@@ -203,7 +204,9 @@ class AgentPanelApp(App):
             self.ships_log.update(self.snapshot, time.time())
         # Your turn's items, worked out once a poll rather than on every frame (their ages move by the second).
         snap = self.snapshot
-        self._turn = your_turn_items(snap, time.time()) if snap is not None and snap.controller else None
+        now = time.time()
+        self._turn = (your_turn_items(snap, now, stale_off_list(snap.queue, snap.agents, now))
+                      if snap is not None and snap.controller else None)
         self.paint()  # first, so the main boat exists to fire from
         if self.snapshot and self.snapshot.new_shots:
             self.fire_shots(self.snapshot.new_shots)

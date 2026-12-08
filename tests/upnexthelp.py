@@ -24,6 +24,12 @@ def item(id, title=None, **over) -> dict:
     return d
 
 
+def inferred(name, **over) -> dict:
+    """The row `queue --json` gives an agent worktree no item links (the git fallback): its `agent` is itself."""
+    return item(name, f"agent/{name}", agent=name, branch=f"agent/{name}", inferred=True, state="open", order=None,
+                **over)
+
+
 def model(**over) -> dict:
     """A whole version 1 `queue --json` object."""
     d = {"version": 1, "now": NOW, "exists": True, "setup_done": True,

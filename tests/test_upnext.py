@@ -10,7 +10,7 @@ from agent_panel.band import your_turn_min_rows, your_turn_rows
 from agent_panel.upnext import (MAX_LINES, STALE_AFTER_S, TITLE_MAX, TWO_UP_W, WHY, available, budget, feed_hint,
                                 nudge, off_list, open_items, render_up_next, roots, stale, title_note, unstarted,
                                 up_next_lines)
-from tests.upnexthelp import NOW, ROADMAP, flagship, item, ship, view
+from tests.upnexthelp import NOW, ROADMAP, flagship, inferred, item, ship, view
 
 
 def at(days):
@@ -259,5 +259,5 @@ def test_coal_and_source_cues():
 def test_an_inferred_row_does_not_link_its_own_agent():
     """`queue --json` lists every unlinked agent worktree as an inferred row whose `agent` is itself (the git
     fallback); that row is not a link, so the ship is still off-list."""
-    v = view(items=(item("a-1", "A"), item("other", "agent/other", agent="other", inferred=True, state="open")))
+    v = view(items=(item("a-1", "A"), inferred("other")))
     assert [a.worktree for a in off_list(v, [ship("other", "idle")])] == ["other"]

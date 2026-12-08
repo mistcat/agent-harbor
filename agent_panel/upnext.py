@@ -71,6 +71,19 @@ def stale(a: Agent, now: float) -> float | None:
     return idle if idle is not None and idle > STALE_AFTER_S else None
 
 
+def stale_off_list(view: UpNextView | None, agents: list[Agent], now: float) -> list[tuple[str, float]]:
+    """(worktree, idle seconds) for each stale off-list root, for Your turn; [] without a queue read or when it is
+    UNREAD (staleness needs to know which ships have a row)."""
+    if view is None or view.unread:
+        return []
+    out = []
+    for a in off_list(view, roots(agents)):
+        idle = stale(a, now)
+        if idle is not None:
+            out.append((a.worktree, idle))
+    return out
+
+
 def feed_hint(view: UpNextView) -> str:
     """How to feed this repo's Up next, from its source."""
     src = view.source or {}

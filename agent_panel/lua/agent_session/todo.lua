@@ -9,7 +9,9 @@
 -- writes it: `add` and `done` refuse when AGENT_SESSION_NAME is set (every agent's Claude has it). The listing puts
 -- this repo's blocked agents first (from Rex, as `__ships` reads them), then the controller's asks, oldest first.
 -- A missing store is an empty list; one that can't be parsed is reported and never overwritten. agent-panel reads
--- the same file for its Your turn box (read-only).
+-- the same file for its Your turn box (read-only). Last come the stale off-list worktrees (fleet queue Phase B):
+-- agent worktrees no queue item links or matches, idle for more than 5 days, each "review & delete". This source
+-- never fails the listing: any error leaves it out with one warning.
 local util = require("agent_session.util")
 
 local M = {}
@@ -19,6 +21,7 @@ M.DETAIL_MAX_BYTES = 65536  -- a longer detail is cut, with a note (the panel re
 M.LOCK_WAIT_S = 5  -- how long a write waits for another to finish
 M.REX_FAILED = 2  -- `todo`'s exit code when Rex couldn't be read for blocked agents (an unparseable store is 1)
 M.LOCK_STALE_S = 60  -- a lock older than this was left by a write that died: it is cleared
+M.STALE_AFTER_S = 5 * 86400  -- an off-list worktree idle longer than this is listed to review and delete
 
 -- Seconds since 1970 for a UTC calendar date (Howard Hinnant's days_from_civil).
 local function days_from_civil(y, m, d)
@@ -125,6 +128,84 @@ end
 local function str(v)
   if type(v) == "string" then return v end
   return nil
+end
+
+-- A worktree's Claude transcript dir: <config>/projects/<its path, every byte outside [A-Za-z0-9] as "-"> (the
+-- panel's mapping, agent_panel/session.py).
+function M.transcript_dir(config, path)
+  return config .. "/projects/" .. path:gsub("[^A-Za-z0-9]", "-")
+end
+
+-- A worktree's last activity (epoch seconds): the newer of its newest transcript's mtime and, when Rex's root record
+-- says idle or done, that record's time (the user's decision 9). nil with neither.
+function M.last_activity(mtime, rec)
+  local at = mtime
+  if type(rec) == "table" and (rec.state == "idle" or rec.state == "done") then
+    local t = M.iso_epoch(rec.updated_at)
+    if t and (at == nil or t > at) then at = t end
+  end
+  return at
+end
+
+-- The agent worktrees (`names`, in order) that no item links or matches (an inferred row, the git fallback's own,
+-- is not a link) and whose last activity, `last_of(name)`, is more than STALE_AFTER_S before `now`:
+-- { { name, idle_s } }. A worktree with no activity time is never stale.
+function M.stale_from(items, names, last_of, now)
+  local known = {}
+  for _, it in ipairs(items or {}) do
+    if not it.inferred then
+      if it.agent then known[it.agent] = true end
+      for _, m in ipairs(it.matches or {}) do known[m] = true end
+    end
+  end
+  local out = {}
+  for _, name in ipairs(names) do
+    if not known[name] then
+      local last = last_of(name)
+      if last and now - last > M.STALE_AFTER_S then
+        out[#out + 1] = { name = name, idle_s = math.floor(now - last) }
+      end
+    end
+  end
+  return out
+end
+
+-- The newest *.jsonl file's mtime in a transcript dir, or nil.
+local function newest_transcript(dir)
+  local r = util.run({ "sh", "-c", 'ls -t "$1"/*.jsonl 2>/dev/null | head -n 1', "sh", dir }, { stderr = false })
+  local path = r.ok and util.strip_newlines(r.stdout) or ""
+  if path == "" then return nil end
+  return util.mtime(path)
+end
+
+-- Each open agent session's Claude root record, by name, from one Rex listing; {} when Rex can't be read.
+local function rex_records(cfg, names)
+  local out = {}
+  pcall(function()
+    local rexids, ships = require("agent_session.rexids"), require("agent_session.ships")
+    local open = rexids.sessions()
+    local attached = rex.call("session.attach_all", { event_scope = "session" }) ~= nil
+    for _, name in ipairs(names) do
+      local sid = rexids.agent_sid(cfg, name, open)
+      local block = sid and rexids.agent_block(sid, nil, { attached = attached })
+      if block then
+        local _, _, raw = ships.program_status(sid, block, attached)
+        if raw and ships.is_claude(raw) then out[name] = raw end
+      end
+    end
+  end)
+  return out
+end
+
+-- This repo's stale off-list worktrees, from the queue as `queue --json` reads it (never changed here).
+function M.stale_off_list(cfg, now)
+  local v = require("agent_session.queue").view(cfg)
+  local names = require("agent_session.inspect").agent_names(cfg)
+  local config = util.getenv("CLAUDE_CONFIG_DIR") or ((util.getenv("HOME") or "") .. "/.claude")
+  local recs = rex_records(cfg, names)
+  return M.stale_from(v.items, names, function(name)
+    return M.last_activity(newest_transcript(M.transcript_dir(config, cfg.worktrees .. "/" .. name)), recs[name])
+  end, now)
 end
 
 -- The store: the decoded data, or an empty list when the file is missing; nil and a message when it can't be parsed.
@@ -288,6 +369,13 @@ local function list(argv, cfg, usage, path)
   local data, err = load(path)
   local items = sorted(data and data.items or {})
   local now = os.time()
+  local stale, stale_err = {}, nil
+  local stale_ok, stale_got = pcall(M.stale_off_list, cfg, now)
+  if stale_ok then
+    stale = stale_got
+  else
+    stale_err = util.die_message(stale_got) or tostring(stale_got)
+  end
 
   if as_json then
     local b, it = {}, {}
@@ -297,8 +385,10 @@ local function list(argv, cfg, usage, path)
                                 { "since", str(s.updated_at) }, { "waited_s", since and math.max(now - since, 0) } })
     end
     for i, item in ipairs(items) do it[i] = item_object(item) end
+    local st = {}
+    for i, w in ipairs(stale) do st[i] = util.json_object({ { "name", w.name }, { "idle_s", w.idle_s } }) end
     io.stdout:write(util.json(util.json_object({ { "repo", repo }, { "blocked", b }, { "blocked_read", rex_err == nil },
-                                               { "items", it }, { "items_read", data ~= nil } })), "\n")
+                                               { "items", it }, { "items_read", data ~= nil }, { "stale", st } })), "\n")
   else
     local out = { "Your turn in " .. repo .. " (this repo only)" }
     if rex_err then
@@ -320,13 +410,18 @@ local function list(argv, cfg, usage, path)
       if str(item.where) then out[#out + 1] = "    where: " .. item.where end
       if str(item.detail) and item.detail ~= "" then out[#out + 1] = indent(item.detail) end
     end
-    if #blocked == 0 and #items == 0 and data and not rex_err then
+    for _, w in ipairs(stale) do
+      out[#out + 1] = ""
+      out[#out + 1] = "▸ review & delete: " .. w.name .. " (idle " .. M.fmt_age(w.idle_s) .. ")"
+    end
+    if #blocked == 0 and #items == 0 and #stale == 0 and data and not rex_err then
       out[#out + 1] = ""
       out[#out + 1] = "nothing waits on you"
     end
     io.stdout:write(table.concat(out, "\n"), "\n")
   end
   if rex_err then util.warn("couldn't read Rex, so blocked agents aren't listed: " .. rex_err) end
+  if stale_err then util.warn("couldn't list stale worktrees: " .. stale_err) end
   if not data then
     util.warn(err .. "; left as it is")
     return 1

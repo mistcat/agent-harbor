@@ -26,7 +26,7 @@ def test_an_empty_list(world):
     r = todo(world, "--json")
     assert r.returncode == 0, r.stderr
     assert json.loads(r.stdout) == {"repo": "proj", "blocked": [], "blocked_read": True, "items": [],
-                                              "items_read": True}
+                                              "items_read": True, "stale": []}
 
 
 def test_add_list_and_done(world, tmp_path):
@@ -306,3 +306,63 @@ def test_where_keeps_to_one_line(world):
     todo(world, "add", "x", "--where", "pane 2\nthen\tchat")
     assert json.loads(store(world).read_text())["items"][0]["where"] == "pane 2 then chat"
     assert "    where: pane 2 then chat\n" in todo(world).stdout
+
+
+# ---- stale off-list worktrees (fleet queue Phase B, Task 17; the user's decisions 8 and 9) ----
+
+def transcript(world, name, days):
+    """A transcript in the worktree's Claude project dir (the panel's mapping, session.py), its mtime `days` old."""
+    import os
+    import re
+    import time
+    wts = json.loads(world.session("__ships", "--json").stdout)["worktrees"]
+    d = world.tmp / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", f"{wts}/{name}")
+    d.mkdir(parents=True, exist_ok=True)
+    f = d / "s-1.jsonl"
+    f.write_text("{}\n")
+    at = time.time() - days * 86400
+    os.utime(f, (at, at))
+
+
+def closed_agent(world, name):
+    new(world, name)
+    assert world.server.rex("kill", world.sid_of(f"proj-{name}")).returncode == 0
+
+
+def test_a_stale_off_list_worktree_is_listed_last(world):
+    closed_agent(world, "deps-gems")
+    transcript(world, "deps-gems", 6)
+    r = todo(world)
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.splitlines()[-1] == "▸ review & delete: deps-gems (idle 6d)"
+    assert "nothing waits on you" not in r.stdout
+    data = json.loads(todo(world, "--json").stdout)
+    assert list(data)[-1] == "stale" and [s["name"] for s in data["stale"]] == ["deps-gems"]
+    assert 6 * 86400 - 60 <= data["stale"][0]["idle_s"] <= 6 * 86400 + 60
+
+
+def test_a_linked_worktree_is_not_stale(world):
+    closed_agent(world, "deps-gems")
+    transcript(world, "deps-gems", 6)
+    from tests.queuehelp import conf, q
+    conf(world)
+    assert q(world, "add", "Gems", "--agent", "deps-gems").returncode == 0
+    r = todo(world)
+    assert "review & delete" not in r.stdout and json.loads(todo(world, "--json").stdout)["stale"] == []
+
+
+def test_four_days_idle_is_not_stale(world):
+    closed_agent(world, "deps-gems")
+    transcript(world, "deps-gems", 4)
+    assert "review & delete" not in todo(world).stdout
+
+
+def test_a_broken_queue_leaves_the_stale_list_out_with_one_warning(world):
+    closed_agent(world, "deps-gems")
+    transcript(world, "deps-gems", 6)
+    from tests.queuehelp import state_file
+    state_file(world, "queue.json").parent.mkdir(parents=True, exist_ok=True)
+    state_file(world, "queue.json").write_text("{broken")
+    r = todo(world)
+    assert r.returncode == 0 and "review & delete" not in r.stdout
+    assert r.stderr.count("stale worktrees") == 1

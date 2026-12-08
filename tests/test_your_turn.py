@@ -388,3 +388,36 @@ def test_items_are_bold_with_their_age_in_color():
     assert any(s.strip() == "approve merge: x" and "bold" in st for s, st in new)
     assert ("2h", "bold red") in old  # past an hour: red
     assert ("4m", "yellow") in new
+
+
+# ---- stale off-list worktrees (fleet queue Phase B, Task 17) ----
+
+def test_a_stale_off_list_worktree_is_a_your_turn_item():
+    from agent_panel.queuedata import UNREAD
+    from agent_panel.upnext import stale_off_list
+    from tests.upnexthelp import NOW as Q_NOW, flagship, ship, view
+    old = datetime.fromtimestamp(Q_NOW - 6 * 86400, timezone.utc).isoformat()
+    agents = [flagship(), ship("deps-gems", "idle", last_entry_at=old)]
+    s = Snapshot("1a2b3c4d5e", agents, 0, None, controller=True, queue=view(items=()), todo=())
+    stale = stale_off_list(s.queue, s.agents, Q_NOW)
+    assert stale == [("deps-gems", 6 * 86400.0)]
+    items = your_turn_items(s, Q_NOW, stale)
+    assert [i.text for i in items][-1] == "review & delete: deps-gems (idle 6d)"
+    assert items[-1].mark == "▸" and items[-1].age is None  # no age column: "6d" is in the text
+    assert stale_off_list(None, agents, Q_NOW) == [] and stale_off_list(UNREAD, agents, Q_NOW) == []
+
+
+def test_a_stale_item_sorts_after_the_dated_ones():
+    s = snap([blocked("a1", "q?", 60)], [ask(1, "approve merge: x", 30)])
+    items = your_turn_items(s, NOW, [("deps-gems", 7 * 86400.0)])
+    assert [i.text for i in items] == ["answer a1: q?", "approve merge: x", "review & delete: deps-gems (idle 7d)"]
+
+
+def test_the_app_puts_stale_worktrees_in_your_turn():
+    from tests.upnexthelp import flagship, ship, view
+    import time as t
+    old = datetime.fromtimestamp(t.time() - 6 * 86400, timezone.utc).isoformat()
+    s = Snapshot("abcdef12", [flagship(), ship("deps-gems", "idle", last_entry_at=old)], 0, None, controller=True,
+                 todo=(), queue=view(items=()))
+    out = run_app(s, (100, 40))
+    assert "review & delete: deps-gems (idle 6d)" in out["turn"]
