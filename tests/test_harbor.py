@@ -693,7 +693,7 @@ def test_the_docked_and_overflow_counts_never_overwrite_each_other():
 
 # ---- Ship labels ----
 from agent_panel.harbor import FLAGSHIP_LABEL, labelled, ship_labels
-from agent_panel.labels import CLASH_LABEL_MAX
+from agent_panel.labels import CLASH_LABEL_MAX, TICKET
 
 
 def ships(*names):
@@ -726,11 +726,12 @@ def test_ticket_ids_ignore_case():
 def test_ships_with_the_same_label_are_numbered():
     # Only ships still alike after the next word is added (see test_labels.py). A ticket id stays whole and takes
     # the number past LABEL_MAX; other labels keep the cap.
-    assert ship_labels(ships("def-127-a", "a:def-127-a")) == {"": "Captain", "def-127-a": "def-127-1", "a:def-127-a": "def-127-2"}
-    assert ship_labels(ships("feat-255-a", "a:feat-255-a"))["a:feat-255-a"] == "feat-255-2"
-    assert ship_labels(ships("integration-a", "integration-b"))["integration-a"] == "agent-1"  # too long to show whole
-    assert ship_labels(ships("harbor-prune", "a:harbor-prune")) == {"": "Captain", "harbor-prune": "harbor-1",
-                                                                   "a:harbor-prune": "harbor-2"}
+    assert ship_labels(ships("def-127-a", "a:def-127-a")) == {"": "Captain", "def-127-a": "def-127-a-1",
+                                                             "a:def-127-a": "def-127-a-2"}
+    assert ship_labels(ships("feat-255-a", "a:feat-255-a"))["a:feat-255-a"] == "feat-255-a-2"
+    assert ship_labels(ships("integration-a", "integration-b"))["integration-a"] == "integration-1"  # no room for "a"
+    assert ship_labels(ships("harbor-prune", "a:harbor-prune")) == {"": "Captain", "harbor-prune": "harbor-prun-1",
+                                                                   "a:harbor-prune": "harbor-prun-2"}
 
 
 def test_captain_crew_and_the_roles_are_reserved():
@@ -806,11 +807,18 @@ def test_the_pile_is_named_once_when_the_names_fit():
     ("integration-tests", "integrations-ui"),
     ("monitoring-queries", "monitorings-x"),
     ("captain", "Captain-x"),
+    ("feat-25519-x", "a:feat-25519-x"),
+    ("feat-1234567890-x", "def-1-a"),
 ])
 def test_every_ship_gets_a_label_of_its_own(names):
     labels = ship_labels(ships(*names))
-    assert len(set(labels.values())) == len(labels), labels
-    assert labels[""] == FLAGSHIP_LABEL and all(0 < len(v) <= CLASH_LABEL_MAX for v in labels.values())
+    assert len({v.lower() for v in labels.values()}) == len(labels), labels
+    assert labels[""] == FLAGSHIP_LABEL and all(labels.values())
+    # Within the clash cap, except a whole ticket id and a number added to a label that can't be told apart.
+    srcs = {v: k.rsplit(":", 1)[-1] for k, v in labels.items()}
+    for v, name in srcs.items():
+        base = re.sub(r"-\d+$", "", v) if v not in name else v
+        assert len(base) <= CLASH_LABEL_MAX or TICKET.fullmatch(base), (v, labels)
 
 
 @pytest.mark.parametrize("names", [("harbor-", "harbor"), ("fix--a", "fix-b"), ("repo:",)])

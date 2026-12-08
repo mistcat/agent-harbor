@@ -34,15 +34,37 @@ def test_first_words_too_long_for_the_short_label_read_whole_when_they_clash():
 
 
 @pytest.mark.parametrize("names,want", [
-    (("harbor-prune", "a:harbor-prune"), ("harbor-1", "harbor-2")),  # the same worktree name in two repos
-    (("feat-255-a", "a:feat-255-a"), ("feat-255-1", "feat-255-2")),
-    (("deps-Playwright", "deps-playwrights"), ("deps-1", "deps-2")),  # equal after the cut, ignoring case
+    (("harbor-prune", "a:harbor-prune"), ("harbor-prun-1", "harbor-prun-2")),  # the same worktree name in two repos
+    (("feat-255-a", "a:feat-255-a"), ("feat-255-a-1", "feat-255-a-2")),
+    (("deps-Playwright", "deps-playwrights"), ("deps-Playwr-1", "deps-playwr-2")),  # equal after the cut, ignoring case
     (("harbor-", "harbor"), ("harbor-1", "harbor-2")),  # no next word
-    (("integration-a", "integration-b"), ("agent-1", "agent-2")),  # no room for any of the next word
+    (("integration-a", "integration-b"), ("integration-1", "integration-2")),  # no room for any of the next word
+    (("abcdefg-hijk", "abcdefg-hijl"), ("abcdefg-hij-1", "abcdefg-hij-2")),  # the number never cuts a word shorter
+    (("monitoring-a", "a:monitoring-a"), ("monitoring-1", "monitoring-2")),
+    (("crew",), ("crew-1",)),  # a reserved word with nothing to add
 ])
-def test_labels_still_equal_after_widening_are_numbered(names, want):
+def test_labels_that_cannot_be_told_apart_are_numbered(names, want):
     labels = ship_labels(ships(*names))
     assert tuple(labels[n] for n in names) == want
+
+
+def test_a_label_is_the_shortest_run_of_words_that_is_unique():
+    assert ship_labels(ships("harbor", "harbor-prune")) == {"": "Captain", "harbor": "harbor", "harbor-prune": "harbor-prun"}
+    assert ship_labels(ships("deps-ab-ci", "deps-ab-ui", "deps-x")) == {
+        "": "Captain", "deps-ab-ci": "deps-ab-ci", "deps-ab-ui": "deps-ab-ui", "deps-x": "deps-x"}
+
+
+def test_a_reserved_word_widens_the_same_with_or_without_siblings():
+    assert ship_labels(ships("review-fixes"))["review-fixes"] == "review-fixe"
+    assert ship_labels(ships("review-fixes", "review-docs"))["review-fixes"] == "review-fixe"
+    assert ship_labels(ships("crew-x"))["crew-x"] == "crew-x"
+
+
+def test_a_numbered_label_never_reads_like_another_ships_name():
+    labels = ship_labels(ships("deps-1", "deps-gems", "a:deps-gems"))
+    assert labels["deps-1"] == "deps-1"
+    assert (labels["deps-gems"], labels["a:deps-gems"]) == ("deps-gems-1", "deps-gems-2")
+    assert len({v.lower() for v in labels.values()}) == len(labels), labels
 
 
 def test_widened_labels_keep_the_clash_cap_and_stay_unique():

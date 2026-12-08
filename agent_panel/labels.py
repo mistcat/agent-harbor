@@ -44,30 +44,36 @@ def _ship_word(name: str) -> str:
     return word if 0 < len(word) <= LABEL_MAX else SHIP_LABEL
 
 
-def _clash_word(name: str, short: str) -> str:
-    """A worktree name's label when another ship shares its short one: the ticket id or first word, whole, and the
-    next word, cut to fit CLASH_LABEL_MAX ("deps-playwright" reads "deps-playwr"). A next word with no room for
-    CLASH_MIN_CUT letters is left out; a first word that doesn't fit either leaves the short label."""
+def _candidates(name: str) -> list[str]:
+    """A worktree name's possible labels, shortest first: its short label (`_ship_word`), then runs of its words from
+    the start, a ticket id counting as one word, up to CLASH_LABEL_MAX. Only the last word may be cut to fit, and only
+    when CLASH_MIN_CUT of its letters fit (all of a shorter word); a cut run is the last candidate."""
     m = TICKET.match(name)
-    head = m.group(0) if m else name.split("-", 1)[0]
-    if not head:
-        return short
-    nxt = name[len(head):].lstrip("-").split("-", 1)[0]
-    room = CLASH_LABEL_MAX - len(head) - 1
-    if nxt and room >= min(CLASH_MIN_CUT, len(nxt)):
-        return f"{head}-{nxt[:room]}"
-    return head if len(head) <= CLASH_LABEL_MAX else short
+    words = ([m.group(0)] if m else []) + [w for w in name[m.end() if m else 0:].split("-") if w]
+    out = [_ship_word(name)]
+    for k in range(1, len(words) + 1):
+        label = "-".join(words[:k])
+        cut = len(label) > CLASH_LABEL_MAX
+        if cut:
+            room = CLASH_LABEL_MAX - len(label) + len(words[k - 1])
+            if k == 1 or room < min(CLASH_MIN_CUT, len(words[k - 1])):
+                break
+            label = label[:CLASH_LABEL_MAX]
+        if label != out[-1]:
+            out.append(label)
+        if cut:
+            break
+    return out
 
 
 def ship_labels(agents: list[Agent]) -> dict[str, str]:
-    """Each ship's short label. The controller, the session in the repo's main checkout, is "Captain"; so is the
-    flagship, unless it runs in another worktree (then it reads like any ship). Every other ship reads the ticket id
-    its worktree name (after any "<repo>:") starts with, "def-127" or "feat-255", kept whole, or else the name up to
-    its first "-" when that fits LABEL_MAX, or else the fixed "agent": never a word cut short with an ellipsis.
-    Ships whose short labels clash, ignoring case, read their names' next word too (see `_clash_word`), so
-    "deps-gems" and "deps-playwright" read "deps-gems" and "deps-playwr" while a lone "deps-x" reads "deps".
-    Labels are unique, ignoring case, and never read "Captain", "crew" or a role: ships that would still share one
-    (the same worktree name in two repos, say) get a numbered label instead, e.g. "harbor-1" and "harbor-2"."""
+    """Each ship's label. The controller, the session in the repo's main checkout, is "Captain"; so is the flagship,
+    unless it runs in another worktree (then it reads like any ship). Every other ship reads the shortest of its
+    `_candidates` that no other ship shares, ignoring case, and that isn't "Captain", "crew" or a role: the ticket id
+    its worktree name (after any "<repo>:") starts with, "def-127", or the name up to its first "-" when that fits
+    LABEL_MAX, or the fixed "agent"; then, while it clashes, more of its words ("deps-gems", "deps-playwr"), up to
+    CLASH_LABEL_MAX. Never a word cut short with an ellipsis. Ships still alike with all of that (the same worktree
+    name in two repos, say) add a number to it, "harbor-prun-1" and "harbor-prun-2"."""
     roots = {a.ship: a for a in agents if a.parent_id is None}
     names = {a.ship: a.ship.rsplit(":", 1)[-1] for a in agents}
     # One Captain: the controller ship if there is one, else the flagship unless it is known to be an agent's worktree.
@@ -76,37 +82,37 @@ def ship_labels(agents: list[Agent]) -> dict[str, str]:
     if captain is None and "" in names and (flag is None or flag.controller or not flag.worktree):
         captain = ""
     out = {captain: FLAGSHIP_LABEL} if captain is not None else {}
-    src = {k: roots[k].worktree if not k and k in roots else name for k, name in names.items() if k != captain}
-    full = {k: _ship_word(name) for k, name in src.items()}
-    taken = {FLAGSHIP_LABEL.lower(), CREW_LABEL, *(r for r, _ in ROLES)}
+    cands = {k: _candidates(roots[k].worktree if not k and k in roots else name) for k, name in names.items() if k != captain}
+    at = dict.fromkeys(cands, 0)
+    reserved = {FLAGSHIP_LABEL.lower(), CREW_LABEL, *(r for r, _ in ROLES)}
 
-    def grouped(labels: dict[str, str]) -> dict[str, list[str]]:
-        groups: dict[str, list[str]] = {}
-        for k, label in labels.items():
-            groups.setdefault(label.lower(), []).append(k)
-        return groups
+    def groups() -> list[list[str]]:
+        by: dict[str, list[str]] = {}
+        for k in cands:
+            by.setdefault(cands[k][at[k]].lower(), []).append(k)
+        return [keys for low, keys in by.items() if len(keys) > 1 or low in reserved]
 
-    clashes, wide = [], {}
-    for low, keys in grouped(full).items():
-        if len(keys) == 1 and low not in taken:
-            out[keys[0]] = full[keys[0]]
-            taken.add(low)
-        elif len(keys) == 1:  # a lone ship on a reserved word: numbered
-            clashes += keys
-        else:
-            wide.update({k: _clash_word(src[k], full[k]) for k in keys})
-    for low, keys in grouped(wide).items():  # widened labels that are still alike are numbered too
-        if len(keys) == 1 and low not in taken:
-            out[keys[0]] = wide[keys[0]]
-            taken.add(low)
-        else:
-            clashes += keys
-    for k in clashes:
-        n = 1
-        while (label := (full[k] if TICKET.fullmatch(full[k]) else full[k][:LABEL_MAX - len(f"-{n}")]) + f"-{n}").lower() in taken:
-            n += 1
-        out[k] = label
-        taken.add(label.lower())
+    moved = True
+    while moved:  # every ship in a clash that has a longer candidate takes it, until none can
+        moved = False
+        for keys in groups():
+            for k in keys:
+                if at[k] < len(cands[k]) - 1:
+                    at[k] += 1
+                    moved = True
+    stuck = {k for keys in groups() for k in keys}
+    taken = set(reserved)
+    for k in cands:
+        if k not in stuck:
+            out[k] = cands[k][at[k]]
+            taken.add(out[k].lower())
+    for k in cands:
+        if k in stuck:
+            n = 1
+            while (label := f"{cands[k][at[k]]}-{n}").lower() in taken:
+                n += 1
+            out[k] = label
+            taken.add(label.lower())
     return {k: out[k] for k in names}
 
 
