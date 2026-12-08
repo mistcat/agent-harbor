@@ -160,3 +160,13 @@ def test_rendering_does_not_work_the_ship_labels_out_again(monkeypatch):
     lines = render_harbor(ags, boats, 100, 17, 0).plain.split("\n")
     assert not calls
     assert lines[-2][harbor.dock_x(100):].split("║")[0].strip() == "review"
+
+
+def test_short_labels_keep_the_slots():
+    # Packing tighter than a slot is for wide boats only: narrow ones keep 10 columns apiece, room to sail.
+    from agent_panel.harbor import SLOT_W
+    from tests.test_tree import ag
+    names = [f"w{i}-x" for i in range(9)]
+    ags = [ag("main", None, 0, "main", status="running")] + [ag(f"{n}/main", None, 0, n, ship=n) for n in names]
+    boats, _ = layout(ags, 100, 30, {})
+    assert all(b.x % SLOT_W == 0 for k, b in boats.items() if k != "main"), {k: b.x for k, b in boats.items()}
