@@ -131,6 +131,20 @@ end
 function TestParse:test_a_list_only_in_a_subsection_is_no_list()
   lu.assertEquals(R.parse("# Roadmap\n## Now\n1. a-1: One\n", "Roadmap").error, "no table under Roadmap")
 end
+function TestParse:test_markdown_status_and_headers()
+  local r = R.parse("# Roadmap\n| **ID** | `Title` | *Status* | [Done in](x.md) |\n|---|---|---|---|\n" ..
+                    "| a-1 | A | **Done** | #3 |\n| b-1 | B | `done.` | |\n| c-1 | C | _in review_ | |\n", "Roadmap")
+  lu.assertNil(r.error)
+  lu.assertEquals({ r.cards[1].status, r.cards[1].done_in, r.cards[2].status, r.cards[3].status },
+                  { "Done", "#3", "done.", "in review" })
+end
+function TestParse:test_list_ids_lose_markdown_and_problems_are_named()
+  local r = R.parse("# Roadmap\n1. **FEAT-5**: Dark mode\n2. `def-9` - Login\n3. feat-7 no separator\n" ..
+                    "4. Feat_8: bad id\n5. just words\n6. feat-9:\n", "Roadmap")
+  lu.assertEquals(ids(r.cards), { "feat-5", "def-9" })
+  lu.assertEquals(r.warnings, { { line = 4, reason = "no ':' or '-' after feat-7" }, { line = 5, reason = "bad ID 'Feat_8'" },
+                                { line = 6, reason = "no ID" }, { line = 7, reason = "no Title" } })
+end
 function TestParse:test_crlf_line_ends()
   local r = R.parse("# Roadmap\r\n| ID | Title |\r\n|---|---|\r\n| a-1 | A |\r\n", "Roadmap")
   lu.assertEquals({ ids(r.cards), r.cards[1].title }, { { "a-1" }, "A" })

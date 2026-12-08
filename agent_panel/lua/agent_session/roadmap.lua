@@ -160,7 +160,7 @@ function M.parse(text, heading)
     if is_row(e.line) and nxt and nxt.n == e.n + 1 and is_separator(nxt.line) then
       local col = {}
       for k, name in ipairs(cells(e.line)) do
-        local field = COLUMNS[name:lower()]
+        local field = COLUMNS[unwrap(plain(name)):lower()]
         if field and not col[field] then col[field] = k end
       end
       if not col.id or not col.title then
@@ -170,7 +170,7 @@ function M.parse(text, heading)
       while section[j] and section[j].n == prev + 1 and is_row(section[j].line) do
         local cs = cells(section[j].line)
         local function get(field) return col[field] and cs[col[field]] or nil end
-        keep({ raw_id = get("id") or "", title = get("title"), status = blank(get("status")),
+        keep({ raw_id = get("id") or "", title = get("title"), status = blank(unwrap(plain(get("status")))),
                epic = blank(get("epic")), after = after_ids(get("after")), description = blank(get("description")),
                done_in = blank(get("done_in")), line = section[j].n })
         prev = section[j].n
@@ -188,13 +188,19 @@ function M.parse(text, heading)
     local rest = e.line:match("^%d+%.%s+(.*)$")
     if rest then
       any = true
+      rest = plain(rest)
       local id, tail = rest:match("^(%a+%-%d+)(.*)$")
       if not id then id, tail = rest:match("^(#%d+)(.*)$") end
       local title = tail and tail:match("^%s*[:%-]%s*(.-)%s*$")
-      if not id or not title then
-        keep({ id = "", line = e.n })
-      else
+      local bad = not id and rest:match("^([^%s:]+)%s*:")
+      if id and title then
         keep({ id = id:lower(), title = title, after = {}, line = e.n })
+      elseif id then
+        warnings[#warnings + 1] = { line = e.n, reason = "no ':' or '-' after " .. id:lower() }
+      elseif bad then
+        warnings[#warnings + 1] = { line = e.n, reason = "bad ID '" .. unwrap(bad) .. "'" }
+      else
+        keep({ id = "", line = e.n })
       end
     end
   end
