@@ -119,13 +119,18 @@ whole label, so it is the first thing a short row drops.
 box lists what waits on you, oldest first, each with its age on the right. A blocked agent ship shows as
 `⚑ answer <ship>: <question>`, until it is no longer blocked. The controller's asks, from `agent-session todo`
 (see [agent-session.md](agent-session.md)), show as `▸ <line>`. The controller's own blocked state is not on the
-list, since its pane is beside the panel. With nothing on the list, the box says `nothing waits on you`. It shows up
-to 6 items. When more wait than fit, the oldest show and the last row says `+3 more · agent-session todo`. The box
+list, since its pane is beside the panel. With nothing on the list, the box says `nothing waits on you`. Until the panel
+has read the controller's list (it needs `agent-session` and one good `__ships` read), it says `todo list not read`
+instead, and shows that in its title when blocked ships are listed. It shows up to 6 items. When more wait than fit,
+the oldest show and the last row says `+3 more · agent-session todo`. When a hidden item is an `--also-repo` ship,
+which that command doesn't list, the row says only `+3 more`. The box
 has a titled top border, `─ Your turn ───`. An agent's panel has no band.
 
 The band takes only rows that are left once the header, the table and the harbor's 8 rows have theirs. It needs room
-for its title and 2 items. When that room isn't there, the table's second lines go first, then the band hides and the
-harbor keeps its rows. The table's rows never give way to it. Later builds add the ship's log beside Your turn and an
+for its title and 2 items. When that room isn't there and the box has items, the table's second lines go first. If
+that isn't enough, the band hides and the harbor keeps its rows. An empty box never costs the table its second
+lines. When the pane is too short for the harbor's 8 rows anyway, the band gets the rows below the table. The table's
+rows never give way to it. Later builds add the ship's log beside Your turn and an
 Up next row above it.
 
 Quit with ctrl+q.

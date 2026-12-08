@@ -185,7 +185,9 @@ The controller keeps its asks with two more forms:
 - `agent-session todo done t1` removes an ask once you have answered it. An unknown id is an error.
 
 The asks live in `todo.json` in the repo's agent-session state directory (`~/.local/state/agent-session/<repo>/`),
-never in the repo. Writes go through a temp file and a rename. Ids are never reused. `add` and `done` refuse in an
+never in the repo. Writes go through a temp file and a rename, holding a lock: a `todo.json.lock` directory beside
+the file. A write waits up to 5 seconds for another to finish, and clears a lock more than a minute old, which a
+write that died left behind. Ids are never reused. `add` and `done` refuse in an
 agent's session (one with `AGENT_SESSION_NAME` set): only the controller writes asks. A file that can't be parsed is
 reported and left as it is, and `add` won't overwrite it. A controller's agent-panel shows the same list in its Your
 turn box.
