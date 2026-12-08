@@ -157,6 +157,28 @@ def test_without_rex_a_known_ship_still_checks_in():
     assert got == [set(), {"checkin"}]
 
 
+def test_a_landed_ships_name_reused_by_a_new_ship_counts_as_joined():
+    fc = FleetCalls()
+    got = calls(fc, fleet_snap(a=("running", False)), fleet_snap(landed=("a",)), fleet_snap(a=("idle", True)))
+    assert got == [set(), {"landed"}, {"checkin"}]
+
+
+def test_a_ship_gone_for_a_while_counts_as_joined_when_its_name_returns():
+    from agent_panel.sound import FORGET_AFTER
+    fc = FleetCalls()
+    snaps = [fleet_snap(a=("running", False))] + [fleet_snap()] * FORGET_AFTER + [fleet_snap(a=("blocked", False, "t9"))]
+    assert calls(fc, *snaps)[-1] == {"blocked"}
+
+
+def test_a_ship_gone_for_a_few_snapshots_has_not_rejoined():
+    """A failed worktree listing hides a ship until the next rescan (5 s, ten polls): that is no new ship."""
+    from agent_panel.sound import FORGET_AFTER
+    fc = FleetCalls()
+    snaps = [fleet_snap(a=("blocked", True, "t1"))] + [fleet_snap()] * (FORGET_AFTER - 1) + \
+        [fleet_snap(a=("blocked", True, "t1"))]
+    assert calls(fc, *snaps)[-1] == set()
+
+
 def test_the_baseline_starts_again_after_a_reset():
     """A panel whose flagship stops being the controller resets; its next controller snapshot is a baseline."""
     fc = FleetCalls()

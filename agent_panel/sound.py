@@ -108,6 +108,11 @@ class Attention:
         return True
 
 
+# Snapshots a ship may be missing before FleetCalls forgets it, so that its name, reused, is a new ship. 20 at the
+# panel's 0.5 s poll is 10 s: longer than a failed worktree listing hides a ship (until the next 5 s rescan).
+FORGET_AFTER = 20
+
+
 class FleetCalls:
     """What the fleet asks of a controller's panel, per snapshot: a set of "blocked" (any ship's Rex status turned
     blocked, the controller included: the deep cannon), "checkin" (another ship's turn ended: the cannon) and "landed" (an agent's
@@ -119,7 +124,8 @@ class FleetCalls:
     idle stays quiet. Until then a known ship's check-in still rings, so a panel without Rex keeps its cannon. A
     ship that joins after the baseline already blocked rings the deep cannon, and one that joins with its turn
     already ended checks in, once each. A ship that drops out of a snapshot and returns (a failed worktree listing,
-    a stale Rex read) hasn't joined. A blocked episode is one time Claude
+    a stale Rex read) hasn't joined, unless it landed or stayed away FORGET_AFTER snapshots: then a ship with its
+    name is a new one (a worktree name reused). A blocked episode is one time Claude
     reported it's blocked: its Rex record's updated_at. The same updated_at read again is the same episode, a
     new updated_at (even with the same question) is a new one, and a snapshot showing the ship not blocked
     ends it. A failed Rex read doesn't end one either:
@@ -133,6 +139,7 @@ class FleetCalls:
         self._unrung: set[str] = set()  # ships with a blocked episode the deep cannon hasn't announced yet
         self._started = False  # the baseline (the first snapshot with a Rex read) has been seen
         self._seen: set[str] = set()  # every ship key seen so far: one that drops out and returns hasn't joined
+        self._missing: dict[str, int] = {}  # seen ships absent from the latest snapshots: how many in a row
 
     def blocked_rang(self) -> None:
         self._unrung.clear()
@@ -143,6 +150,7 @@ class FleetCalls:
     def update(self, snap) -> set[str]:
         if not snap.controller:
             self._ended, self._episode, self._unrung, self._started, self._seen = {}, {}, set(), False, set()
+            self._missing = {}
             return set()
         out = {"landed"} if snap.landed else set()
         # Every ship's root, the flagship's (the controller's, key "") too: its blocked episodes ring like any
@@ -167,6 +175,14 @@ class FleetCalls:
                 del seen[k]
         self._unrung &= set(ships)
         self._seen |= set(ships)
+        for key in self._seen - set(ships):
+            self._missing[key] = self._missing.get(key, 0) + 1
+        for key in set(ships):
+            self._missing.pop(key, None)
+        gone = {k for k, n in self._missing.items() if n >= FORGET_AFTER} | (set(snap.landed) - set(ships))
+        self._seen -= gone
+        for key in gone:
+            self._missing.pop(key, None)
         self._started = self._started or baseline
         if self._unrung:
             out.add("blocked")
