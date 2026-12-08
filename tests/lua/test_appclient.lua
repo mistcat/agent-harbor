@@ -1,5 +1,6 @@
 -- appclient.lua: a session action (session.collapse, session.expand) on every connected Rex app,
 -- through the CLI, bounded and silent whatever goes wrong.
+-- The `rex client ls --json` shape REAL uses was observed on 2026-12-07 on Rex 1.0.2-preview.1 (API 37).
 local here = debug.getinfo(1, "S").source:gsub("^@", ""):match("^(.*)/[^/]*$") or "."
 package.path = here .. "/?.lua;" .. package.path
 local H = require("helper")
@@ -136,6 +137,35 @@ function TestAppClient:test_a_broken_exec_never_raises()
   local err = H.stderr_of(function() result = appclient.session_action("session.collapse", "session:s1") end)
   lu.assertEquals(err, "")
   lu.assertEquals(result, "none") -- the listing itself failed: no app to try
+end
+
+-- The real shape of `rex client ls --json` (observed 2026-12-07, Rex 1.0.2-preview.1, API 37; values
+-- replaced): CLI-less connections carry no `info` at all, and only the app has kind "app".
+local REAL = { clients = {
+  { client_id = "aaaaaa", connected_at = "<time>", connection_state = "connected", principal = "<p>" },
+  { client_id = "bbbbbb", connected_at = "<time>", connection_state = "connected", principal = "<p>",
+    session_ids = { "session:<id>" },
+    info = { kind = "app", label = "<label>", name = "<name>", platform = "<os>", version = "<v>" } },
+  { client_id = "cccccc", connected_at = "<time>", connection_state = "connected", principal = "<p>",
+    session_ids = { "session:<id>" },
+    info = { kind = "cli", name = "<name>", platform = "<os>", version = "<v>" } },
+  { client_id = "dddddd", connected_at = "<time>", connection_state = "connected", principal = "<p>" },
+} }
+
+function TestAppClient:test_the_real_listing_shape_finds_only_the_app()
+  local argvs, err, result = run_with(REAL)
+  lu.assertEquals(argvs, { LS, { "rex", "-C", "bbbbbb", "do", "session.collapse", "session_id=session:s1" } })
+  lu.assertEquals(err, "")
+  lu.assertEquals(result, "done")
+end
+
+function TestAppClient:test_an_app_not_connected_is_skipped()
+  local listing = { clients = { REAL.clients[1], {
+    client_id = "bbbbbb", connected_at = "<time>", connection_state = "disconnected", principal = "<p>",
+    info = { kind = "app", label = "<label>", name = "<name>", platform = "<os>", version = "<v>" } } } }
+  local argvs, _, result = run_with(listing)
+  lu.assertEquals(argvs, { LS })
+  lu.assertEquals(result, "none")
 end
 
 os.exit(lu.LuaUnit.run())

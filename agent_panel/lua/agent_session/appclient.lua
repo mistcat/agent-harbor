@@ -4,6 +4,9 @@
 -- Remote Control off, a failed or slow call never fails (or prints from) the command.
 -- Bounded to about 2 s in all: the listing gets LIST_TIMEOUT, then the apps' calls run side by side,
 -- each waited for up to WAIT seconds (they started together) and killed if still running.
+-- The listing's shape was checked against a live server on 2026-12-07 (Rex 1.0.2-preview.1, API 37):
+-- clients[] with client_id and connection_state, and `info` (with kind "app" for the app) only on
+-- clients that sent it; tests/lua/test_appclient.lua feeds that shape.
 local util = require("agent_session.util")
 
 local M = {}
