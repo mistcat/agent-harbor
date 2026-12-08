@@ -103,6 +103,16 @@ function TestAdd:test_refusals()
 end
 
 TestOrder = {}
+function TestOrder:test_a_bad_position_is_refused()
+  local q = queue({ "a", "b" })
+  for _, n in ipairs({ "two", "", "1.5" }) do
+    lu.assertEquals(H.dies(function() M.order(q, "a", n) end), "position must be a whole number: '" .. n .. "'")
+    lu.assertEquals(H.dies(function() M.add(q, { title = "x", at = n }, 1) end), "position must be a whole number: '" .. n .. "'")
+  end
+  lu.assertEquals(H.dies(function() M.order(q, "a", nil) end), "position must be a whole number: 'nil'")
+  lu.assertEquals(orders(q), { a = 1, b = 2 })
+  M.order(q, "a", "2"); lu.assertEquals(orders(q), { b = 1, a = 2 })
+end
 function TestOrder:test_order_moves_and_clamps()
   local q = queue({ "a", "b", "c" })
   M.order(q, "c", 1); lu.assertEquals(orders(q), { c = 1, a = 2, b = 3 })
@@ -155,6 +165,33 @@ function TestSuggest:test_sids_count_up_from_the_highest()
   lu.assertEquals(M.suggest(s, "done", { id = "y" }, 1), "s5")
   lu.assertEquals(M.suggest({ version = 1, suggestions = {} }, "done", { id = "y" }, 1), "s1")
 end
+function TestSuggest:test_sids_are_never_reused()
+  local s = { version = 1, suggestions = {} }
+  local q = queue({ "a" })
+  local s1 = M.suggest(s, "done", { id = "a" }, 1)
+  M.reject(s, s1)
+  lu.assertEquals(M.suggest(s, "done", { id = "a" }, 1), "s2")
+  lu.assertEquals(s.next_sid, 3)
+  lu.assertStrContains(M.encode_suggestions(s), '"next_sid":3')
+end
+function TestSuggest:test_each_op_needs_its_fields()
+  local s = { version = 1, suggestions = {} }
+  for _, c in ipairs({ { "add", {}, "suggest add: needs a title" }, { "order", { id = "a" }, "suggest order: needs a position" },
+                       { "order", { id = "a", order = "x" }, "position must be a whole number: 'x'" },
+                       { "link", { id = "a" }, "suggest link: needs an agent" },
+                       { "link", { id = "a", agent = "A B" }, "not an agent name: 'A B'" },
+                       { "after", { id = "a" }, "suggest after: needs another item" },
+                       { "done", {}, "suggest done: needs an item" },
+                       { "done", { id = "Bad Id" }, "id must be lowercase letters, digits and dashes: 'Bad Id'" } }) do
+    lu.assertEquals(H.dies(function() M.suggest(s, c[1], c[2], 1) end), c[3], c[1])
+  end
+  lu.assertEquals(s.suggestions, {})
+end
+function TestSuggest:test_suggestion_text_never_raises()
+  for _, op in ipairs({ "add", "order", "link", "after", "done" }) do
+    lu.assertIsString(M.suggestion_text({ op = op }))
+  end
+end
 function TestSuggest:test_unknown_op_is_refused()
   lu.assertEquals(H.dies(function() M.suggest({ version = 1, suggestions = {} }, "merge", {}, 1) end),
                   "unknown suggestion 'merge'")
@@ -199,7 +236,7 @@ function TestSuggest:test_a_roadmap_source_names_the_id_and_refuses_what_the_fil
   sid = M.suggest(s, "done", { id = "feat-27" }, 1)
   lu.assertEquals(H.dies(function() M.apply(q, s, sid, roadmap) end), "mark it done in ROADMAP.md")
   sid = M.suggest(s, "link", { id = "feat-27", agent = "a1" }, 1)
-  lu.assertEquals(M.apply(q, s, sid, roadmap), "Applied s1: link feat-27 a1")
+  lu.assertEquals(M.apply(q, s, sid, roadmap), "Applied s4: link feat-27 a1")   -- sids are never reused
   lu.assertEquals(s.suggestions, {})
 end
 function TestSuggest:test_add_with_a_source_is_refused()
@@ -257,14 +294,23 @@ end
 TestAutoLink = {}
 function TestAutoLink:test_one_match_links_two_match_none_explicit_wins()
   local items = queue({ "feat-23", "def-41", "#7" }, { ["#7"] = { agent = "mine" } }).items
-  M.auto_link(items, { { name = "feat-23-csv" }, { name = "def-41-a" }, { name = "def-41-b" }, { name = "x-7" } })
+  items = M.auto_link(items, { { name = "feat-23-csv" }, { name = "def-41-a" }, { name = "def-41-b" }, { name = "x-7" } })
   lu.assertEquals({ items[1].agent, items[2].agent, items[3].agent }, { "feat-23-csv", nil, "mine" })
   lu.assertEquals(items[2].matches, { "def-41-a", "def-41-b" })
   lu.assertEquals(items[1].matches, {}); lu.assertEquals(items[3].matches, {})
 end
+function TestAutoLink:test_derived_values_never_reach_the_stored_queue()
+  local q = queue({ "feat-23", "b" }, { b = { agent = "b1", merged_sha = "s" } })
+  local before = M.encode(q)
+  local items = M.auto_link(q.items, { { name = "feat-23-x" } })
+  items = M.derive(items, no_facts({ deployed = { b = true } }), 0)
+  lu.assertEquals({ items[1].agent, items[1].auto_linked, items[2].deployed }, { "feat-23-x", true, true })
+  lu.assertEquals(M.encode(q), before)
+  lu.assertNil(q.items[1].agent); lu.assertFalse(q.items[2].deployed); lu.assertNil(q.items[1].state)
+end
 function TestAutoLink:test_one_agent_may_link_several_items()
   local items = queue({ "feat-23", "def-41" }).items
-  M.auto_link(items, { { name = "feat-23-def-41-fix" } })
+  items = M.auto_link(items, { { name = "feat-23-def-41-fix" } })
   lu.assertEquals({ items[1].agent, items[2].agent }, { "feat-23-def-41-fix", "feat-23-def-41-fix" })
 end
 
@@ -343,7 +389,7 @@ function TestDerive:test_inferred_rows_are_never_next()
   local items = queue({ "a" }).items
   local rows = M.infer({ { name = "x1", branch = "agent/x1", sha = "1" } }, {})
   items[#items + 1] = rows[1]
-  M.derive(items, no_facts({ open = { x1 = true }, worktree = { x1 = true } }), 0)
+  items = M.derive(items, no_facts({ open = { x1 = true }, worktree = { x1 = true } }), 0)
   lu.assertEquals(states(items), { a = "next", x1 = "open" })
   lu.assertFalse(items[2].next)
 end
@@ -381,23 +427,42 @@ function TestFromSource:test_cards_become_items_with_the_overlay()
                   { "done", "csv", { "loose-card" }, "D.", "#312" })
   lu.assertEquals({ seen.K1.id, seen.K1.title, seen.K1.card_seen_at }, { "loose-card", "Loose card", 1000 })
 end
-function TestFromSource:test_an_overlay_older_than_seven_days_is_ignored()
+function TestFromSource:test_a_quiet_week_keeps_overlays_of_cards_that_never_left()
+  local now = 100 * DAY
+  local overlay = { { key = "K1", agent = "a1", after = { "x" }, done = true } }
+  local items = M.from_source({ { key = "K1", title = "T" } }, overlay, { K1 = { id = "t", title = "T", card_seen_at = now - 30 * DAY } }, now)
+  lu.assertEquals({ items[1].agent, items[1].after, items[1].done }, { "a1", { "x" }, true })
+end
+function TestFromSource:test_an_overlay_expires_seven_days_after_its_card_was_first_read_missing()
   local now = 100 * DAY
   local overlay = { { key = "K1", agent = "a1", after = {} } }
-  local items = M.from_source({ { key = "K1", title = "T" } }, overlay, { K1 = { card_seen_at = now - 6 * DAY } }, now)
-  lu.assertEquals(items[1].agent, "a1")
-  items = M.from_source({ { key = "K1", title = "T" } }, overlay, { K1 = { card_seen_at = now - 8 * DAY } }, now)
+  local seen = { K1 = { id = "t", title = "T", card_seen_at = now - 30 * DAY } }
+  local _, changed = M.from_source({}, overlay, seen, now)                 -- first read without the card
+  lu.assertTrue(changed); lu.assertEquals(seen.K1.missing_since, now); lu.assertNil(seen.K1.overlay_expired)
+  local items = M.from_source({ { key = "K1", title = "T" } }, overlay, seen, now + 6 * DAY)   -- back within 7 days
+  lu.assertEquals(items[1].agent, "a1"); lu.assertNil(seen.K1.missing_since)
+  M.from_source({}, overlay, seen, now + 7 * DAY)                          -- gone again
+  M.from_source({}, overlay, seen, now + 15 * DAY)                         -- still gone 8 days later
+  lu.assertTrue(seen.K1.overlay_expired)
+  items = M.from_source({ { key = "K1", title = "T" } }, overlay, seen, now + 16 * DAY)
+  lu.assertNil(items[1].agent)                                             -- expired stays expired
+  items = M.from_source({ { key = "K1", title = "T" } }, overlay, seen, now + 17 * DAY)
   lu.assertNil(items[1].agent)
 end
-function TestFromSource:test_an_expired_overlay_stays_ignored_on_later_reads()
-  local now = 100 * DAY
-  local overlay = { { key = "K1", agent = "a1", after = {} } }
-  local seen = { K1 = { id = "t", title = "T", card_seen_at = now - 8 * DAY } }
-  local items = M.from_source({ { key = "K1", title = "T" } }, overlay, seen, now)
-  lu.assertNil(items[1].agent)
-  items = M.from_source({ { key = "K1", title = "T" } }, overlay, seen, now + 10)
-  lu.assertNil(items[1].agent)
-  lu.assertTrue(seen.K1.overlay_expired)
+function TestFromSource:test_derived_ids_stay_with_their_card()
+  local seen = {}
+  local items = M.from_source({ { key = "K1", title = "Same" }, { key = "K2", title = "Same" } }, {}, seen, 1)
+  lu.assertEquals({ items[1].id, items[2].id }, { "same", "same-2" })
+  items = M.from_source({ { key = "K2", title = "Same" }, { key = "K1", title = "Same" } }, {}, seen, 2)   -- reordered
+  lu.assertEquals({ items[1].id, items[2].id }, { "same-2", "same" })
+  items = M.from_source({ { key = "K3", title = "Same" }, { key = "K2", title = "Same" } }, {}, seen, 3)   -- K1 gone, K3 new
+  lu.assertEquals({ items[1].id, items[2].id }, { "same", "same-2" })
+  items = M.from_source({ { key = "K2", title = "DEF-9 : Renamed" } }, {}, seen, 4)                       -- a retitle re-derives
+  lu.assertEquals(items[1].id, "def-9")
+end
+function TestFromSource:test_an_empty_card_after_keeps_the_overlay_after()
+  local items = M.from_source({ { key = "K1", title = "T", after = {} } }, { { key = "K1", after = { "x" } } }, {}, 1)
+  lu.assertEquals(items[1].after, { "x" })
 end
 function TestFromSource:test_card_seen_at_moves_at_most_hourly()
   local now = 100 * DAY
@@ -420,7 +485,7 @@ function TestRow:test_row_fields_and_hints()
   lu.assertEquals(M.row(items[2]), "2  def-128  Fix login  a1  next")
   lu.assertEquals(M.row(items[3]), "3  w  W  -  waiting  -> waits for def-128")
   local rows = M.infer({ { name = "api", branch = "agent/api" }, { name = "ui", branch = "agent/ui" } }, { api = { ui = true } })
-  M.derive(rows, no_facts({ worktree = { api = true, ui = true } }), 0)
+  rows = M.derive(rows, no_facts({ worktree = { api = true, ui = true } }), 0)
   lu.assertEquals(M.row(rows[2]), "-  ui  agent/ui  ui  closed  -> stacks on api  (inferred)")
   lu.assertEquals(M.row(rows[1]), "-  api  agent/api  api  closed  (inferred)")
   items[2].tags = "[Defect]"
@@ -448,7 +513,7 @@ end
 function TestEncode:test_encode_suggestions()
   local s = { version = 1, suggestions = {} }
   M.suggest(s, "link", { id = "x", agent = "a1" }, 9)
-  lu.assertEquals(M.encode_suggestions(s), '{"version":1,"suggestions":[{"sid":"s1","op":"link","id":"x","title":null,' ..
+  lu.assertEquals(M.encode_suggestions(s), '{"version":1,"next_sid":2,"suggestions":[{"sid":"s1","op":"link","id":"x","title":null,' ..
     '"order":null,"agent":"a1","other":null,"deployed":false,"after":[],"created_at":9}]}\n')
 end
 

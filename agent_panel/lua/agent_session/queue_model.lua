@@ -69,8 +69,19 @@ local function renumber(q)
   for i, item in ipairs(q.items) do item.order = i end
 end
 
+-- A position from the command line or a suggestion: a whole number (clamped to lo..hi), else a refusal.
+local function position(n)
+  local str = tostring(n)
+  if type(n) == "number" then
+    if n ~= math.floor(n) then util.die("position must be a whole number: '" .. str .. "'") end
+    return n
+  end
+  if type(n) ~= "string" or not n:match("^%-?%d+$") then util.die("position must be a whole number: '" .. str .. "'") end
+  return tonumber(n)
+end
+
 local function clamp(n, lo, hi)
-  n = math.floor(tonumber(n) or hi)
+  n = position(n)
   if n < lo then return lo end
   if n > hi then return hi end
   return n
@@ -89,6 +100,7 @@ function M.add(q, fields, now)
     id = M.derive_id(title, taken)
   end
   check_agent(fields.agent)
+  if fields.at ~= nil then position(fields.at) end
   local after = {}
   for _, other in ipairs(fields.after or {}) do
     M.find(q, other)
@@ -96,7 +108,7 @@ function M.add(q, fields, now)
   end
   local item = { key = id, id = id, title = title, agent = fields.agent, after = after, done = false,
                  deployed = false, created_at = now }
-  local at = clamp(fields.at, 1, #q.items + 1)
+  local at = fields.at == nil and #q.items + 1 or clamp(fields.at, 1, #q.items + 1)
   table.insert(q.items, at, item)
   renumber(q)
   return item
@@ -104,6 +116,7 @@ end
 
 function M.order(q, id, n)
   local item, i = M.find(q, id)
+  position(n)                       -- refuse before anything moves
   table.remove(q.items, i)
   table.insert(q.items, clamp(n, 1, #q.items + 1), item)
   renumber(q)
@@ -165,14 +178,44 @@ end
 -- Suggestions: { version = 1, suggestions = { { sid, op, id, title, order, agent, other, deployed, after,
 -- created_at } } }. They change nothing until applied.
 
+-- What each op needs, checked when the suggestion is made so a stored one can always be listed.
+local function check_suggestion(op, f)
+  local function need(v, what) if v == nil or v == "" then util.die("suggest " .. op .. ": needs " .. what) end end
+  local function id_ok(id) if not M.valid_id(id) then util.die("id must be lowercase letters, digits and dashes: '" .. tostring(id) .. "'") end end
+  if op == "add" then
+    need(type(f.title) == "string" and f.title:match("%S") and f.title or nil, "a title")
+    if f.id ~= nil then id_ok(f.id) end
+    check_agent(f.agent)
+    if f.at ~= nil or f.order ~= nil then position(f.order or f.at) end
+    for _, a in ipairs(f.after or {}) do id_ok(a) end
+    return
+  end
+  need(f.id, "an item")
+  id_ok(f.id)
+  if op == "order" then
+    need(f.order, "a position")
+    position(f.order)
+  elseif op == "link" then
+    need(f.agent, "an agent")
+    check_agent(f.agent)
+  elseif op == "after" then
+    need(f.other, "another item")
+    id_ok(f.other)
+  end
+end
+
+-- Suggestion ids come from s.next_sid, which only grows (an id is never reused once rejected or applied).
 function M.suggest(s, op, f, now)
   if not OPS[op] then util.die("unknown suggestion '" .. tostring(op) .. "'") end
+  check_suggestion(op, f)
   local high = 0
   for _, sug in ipairs(s.suggestions) do
-    local n = tonumber((sug.sid or ""):match("^s(%d+)$"))
+    local n = tonumber((tostring(sug.sid or "")):match("^s(%d+)$"))
     if n and n > high then high = n end
   end
-  local sid = "s" .. (high + 1)
+  local n = math.max(tonumber(s.next_sid) or 1, high + 1)
+  s.next_sid = n + 1
+  local sid = "s" .. n
   s.suggestions[#s.suggestions + 1] = { sid = sid, op = op, id = f.id, title = f.title, order = f.order or f.at,
                                         agent = f.agent, other = f.other, deployed = f.deployed and true or false,
                                         after = f.after or {}, created_at = now }
@@ -194,11 +237,12 @@ function M.reject(s, sid)
 end
 
 function M.suggestion_text(sug)
-  if sug.op == "add" then return 'add "' .. tostring(sug.title) .. '"' end
-  if sug.op == "order" then return "order " .. sug.id .. " " .. tostring(sug.order) end
-  if sug.op == "link" then return "link " .. sug.id .. " " .. sug.agent end
-  if sug.op == "after" then return "after " .. sug.id .. " " .. sug.other end
-  return "done " .. sug.id .. (sug.deployed and " --deployed" or "")
+  local t = tostring
+  if sug.op == "add" then return 'add "' .. t(sug.title) .. '"' end
+  if sug.op == "order" then return "order " .. t(sug.id) .. " " .. t(sug.order) end
+  if sug.op == "link" then return "link " .. t(sug.id) .. " " .. t(sug.agent) end
+  if sug.op == "after" then return "after " .. t(sug.id) .. " " .. t(sug.other) end
+  return t(sug.op) .. " " .. t(sug.id) .. (sug.deployed and " --deployed" or "")
 end
 
 -- `source` is nil (the local queue), a source spec string (a GitHub Project, e.g. "gh-project acme/7"), or
@@ -247,42 +291,70 @@ end
 
 -- Items from a source's cards, in card order, with the local overlay (agent, branch, after, hand marks) merged
 -- by key. A card is { key, id, title, status, epic, after, description, done_in, fields }; a card with no id
--- gets one from its title. `seen` (key -> { id, title, card_seen_at, overlay_expired }) is updated in place; the
--- second result says whether it changed. An overlay entry whose card was last seen over 7 days ago is ignored, then
--- and on every later read, until a write command removes it and clears overlay_expired.
+-- gets one from its title, and keeps it while its title is unchanged (seen[key].id), so duplicates don't swap
+-- ids when cards move. `cards` must come from a successful read. `seen` (key -> { id, title, card_seen_at,
+-- missing_since, overlay_expired }) is updated in place; the second result says whether it changed.
+-- An overlay entry expires once its card has been missing from every read for over 7 days (counted from the
+-- first read that missed it); after that it stays ignored, even if the card comes back, until a write command
+-- drops the entry and clears overlay_expired. A card that was never read missing never expires.
 function M.from_source(cards, overlay_items, seen, now)
   local overlay = {}
   for _, o in ipairs(overlay_items or {}) do overlay[o.key] = o end
-  local taken, items, changed = {}, {}, false
-  for _, card in ipairs(cards) do
-    if card.id then taken[card.id] = true end
+  local items, changed, present, ids = {}, false, {}, {}
+  local taken = {}
+  for i, card in ipairs(cards) do
+    present[card.key] = true
+    if card.id then
+      ids[i] = card.id
+      taken[card.id] = true
+    end
+  end
+  for i, card in ipairs(cards) do                       -- a remembered id, for an unchanged title, if still free
+    local last = seen[card.key]
+    if not ids[i] and last and last.id and last.title == card.title and not taken[last.id] then
+      ids[i] = last.id
+      taken[last.id] = true
+    end
   end
   for pos, card in ipairs(cards) do
-    local id = card.id or M.derive_id(card.title, taken)
+    local id = ids[pos] or M.derive_id(card.title, taken)
     taken[id] = true
     local last = seen[card.key]
-    local o = overlay[card.key]
-    -- Once a card has been gone over 7 days its overlay stays ignored (seen.overlay_expired) until a write command
-    -- drops the old entry and clears the mark.
-    if last and last.card_seen_at and now - last.card_seen_at > OVERLAY_DAYS * DAY and o and not last.overlay_expired then
-      last.overlay_expired = true
-      changed = true
-    end
-    if last and last.overlay_expired then o = nil end
-    o = o or {}
-    local item = { key = card.key, id = id, title = card.title, order = pos, status = card.status,
-                   epic = card.epic, description = card.description, done_in = card.done_in, fields = card.fields,
-                   after = card.after or o.after or {}, agent = o.agent, branch = o.branch, done = o.done or false,
-                   deployed = o.deployed or false, done_at = o.done_at, merged_sha = o.merged_sha,
-                   created_at = o.created_at }
-    items[#items + 1] = item
     if not last then
       last = {}
       seen[card.key] = last
     end
+    if last.missing_since and not last.overlay_expired then
+      last.missing_since = nil
+      changed = true
+    end
+    local o = (not last.overlay_expired) and overlay[card.key] or {}
+    local after = card.after
+    if after == nil or #after == 0 then after = o.after or {} end
+    items[#items + 1] = { key = card.key, id = id, title = card.title, order = pos, status = card.status,
+                          epic = card.epic, description = card.description, done_in = card.done_in,
+                          fields = card.fields, after = after, agent = o.agent, branch = o.branch,
+                          done = o.done or false, deployed = o.deployed or false, done_at = o.done_at,
+                          merged_sha = o.merged_sha, created_at = o.created_at }
     if last.id ~= id or last.title ~= card.title or not last.card_seen_at or now - last.card_seen_at >= SEEN_EVERY then
       last.id, last.title, last.card_seen_at = id, card.title, now
       changed = true
+    end
+  end
+  for key in pairs(overlay) do
+    if not present[key] then
+      local last = seen[key]
+      if not last then
+        last = {}
+        seen[key] = last
+      end
+      if not last.missing_since then
+        last.missing_since = now
+        changed = true
+      elseif not last.overlay_expired and now - last.missing_since > OVERLAY_DAYS * DAY then
+        last.overlay_expired = true
+        changed = true
+      end
     end
   end
   return items, changed
@@ -319,9 +391,22 @@ function M.links(id, name)
   return id == name
 end
 
--- Link each item with no explicit agent to the one agent whose name matches its id; with two or more matches,
--- link none and list them in item.matches.
+-- A shallow copy of each item: what auto_link and derive return, so derived values (an auto link, a derived
+-- deployed) never land on the items a write command saves.
+local function copies(items)
+  local out = {}
+  for i, item in ipairs(items) do
+    local c = {}
+    for k, v in pairs(item) do c[k] = v end
+    out[i] = c
+  end
+  return out
+end
+
+-- Copies of the items, each with no explicit agent linked to the one agent whose name matches its id
+-- (auto_linked = true); with two or more matches, none is linked and they are listed in matches.
 function M.auto_link(items, agents)
+  items = copies(items)
   for _, item in ipairs(items) do
     item.matches = {}
     if item.agent == nil then
@@ -330,12 +415,13 @@ function M.auto_link(items, agents)
         if M.links(item.id, a.name) then found[#found + 1] = a.name end
       end
       if #found == 1 then
-        item.agent = found[1]
+        item.agent, item.auto_linked = found[1], true
       elseif #found > 1 then
         item.matches = found
       end
     end
   end
+  return items
 end
 
 -- A Status cell finishes its row when its first word is "done", ignoring case and trailing punctuation.
@@ -364,8 +450,10 @@ end
 
 -- Derived state, never stored. facts = { merged = {key -> sha|true}, deployed = {key -> true},
 -- open = {agent -> true}, worktree = {agent -> true}, rex = {agent -> state}, deploy_tracked = bool }.
--- Sets state, finished, open, merged, deployed, waiting, waits_for, next and hidden on each item.
+-- Returns copies of the items with state, finished, open, merged, deployed, waiting, waits_for, next and hidden
+-- set; the items passed in are not changed.
 function M.derive(items, facts, now)
+  items = copies(items)
   local by_id = {}
   for _, item in ipairs(items) do
     item.finished = M.finished(item.status)
@@ -512,7 +600,8 @@ function M.encode_suggestions(s)
       { "order", sug.order }, { "agent", sug.agent }, { "other", sug.other },
       { "deployed", sug.deployed and true or false }, { "after", sug.after or {} }, { "created_at", sug.created_at } })
   end
-  return util.json(util.json_object({ { "version", 1 }, { "suggestions", out } })) .. "\n"
+  return util.json(util.json_object({ { "version", 1 }, { "next_sid", s.next_sid or (#out + 1) },
+                                     { "suggestions", out } })) .. "\n"
 end
 
 return M
