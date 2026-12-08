@@ -179,22 +179,28 @@ the list covers this repo only. `todo --json` prints the same list as JSON, for 
 
 When Rex can't be read, `todo` says on its second line that blocked agents couldn't be read, never
 `nothing waits on you`. Its JSON has `"blocked_read": false` (`true` when the read worked), and it exits 2. A
-`todo.json` that can't be parsed makes it exit 1.
+`todo.json` that can't be parsed makes it exit 1, and its JSON then has `"items_read": false`.
 
 The controller keeps its asks with two more forms:
 
 - `agent-session todo add "approve merge: label-fix" --detail "What it merges and what I recommend" --where "controller chat"`
   adds an ask and prints its id (`t1`, `t2`, and so on). The detail can come from a file instead, with
-  `--detail-file`. The line is what the panel shows, so keep it to about 60 characters.
+  `--detail-file`. The line is what the panel shows, so keep it to about 60 characters. The line and `--where`
+  are kept to one line each. Bytes that aren't valid UTF-8 become `�`, and a detail longer than 64 KiB is cut,
+  with a note saying how long it was.
 - `agent-session todo done t1` removes an ask once you have answered it. An unknown id is an error.
 
 The asks live in `todo.json` in the repo's agent-session state directory (`~/.local/state/agent-session/<repo>/`),
 never in the repo. Writes go through a temp file and a rename, holding a lock: a `todo.json.lock` directory beside
 the file. A write waits up to 5 seconds for another to finish, and clears a lock more than a minute old, which a
-write that died left behind. Only one waiter at a time clears a stale lock, and each write removes only its own lock. Ids are never reused. `add` and `done` refuse in an
-agent's session (one with `AGENT_SESSION_NAME` set): only the controller writes asks. A file that can't be parsed is
+write that died left behind. Only one waiter at a time clears a stale lock, and each write removes only its own lock. Ids are never reused.
+`add` and `done` refuse in an agent's session: one with `AGENT_SESSION_NAME` set, or one whose checkout is a
+worktree in `<repo>-worktrees/` (an agent Rex restored has lost its variables). Only the controller writes asks. A file that can't be parsed is
 reported and left as it is, and `add` won't overwrite it. A controller's agent-panel shows the same list in its Your
 turn box.
+
+One known limit: a write suspended for longer than a minute (a laptop asleep in the middle of one, say) can lose its
+lock to the next write as a stale one. It then saves over that write's change when it wakes.
 
 ## Controller resume
 

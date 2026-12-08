@@ -112,8 +112,8 @@ A controller's panel also shows whether its inbox follower (`agent-session inbox
 
 **Idle time.** An idle agent ship's row ends with how long it has been idle, `idle 12m`. The time runs from the
 newer of its transcript's last entry and, when Rex decides the row, the time of Rex's record. The flagship, the
-controller's row and subagents never show it, and a row with neither time doesn't either. It shows only beside the
-whole label, so it is the first thing a short row drops.
+controller's row and subagents never show it, and a row with neither time doesn't either. It is the first thing a short
+row drops: it goes before the label is cut, and before the effort and the burn bar.
 
 **The band and Your turn.** A controller's panel has a band between the table and the harbor. In it, the Your turn
 box lists what waits on you, oldest first, each with its age on the right. A blocked agent ship shows as
@@ -121,16 +121,19 @@ box lists what waits on you, oldest first, each with its age on the right. A blo
 (see [agent-session.md](agent-session.md)), show as `▸ <line>`. The controller's own blocked state is not on the
 list, since its pane is beside the panel. With nothing on the list, the box says `nothing waits on you`. Until the panel
 has read the controller's list (it needs `agent-session` and one good `__ships` read), it says `todo list not read`
-instead, and shows that in its title when blocked ships are listed. It shows up to 6 items. When more wait than fit,
+instead, and shows that in its title when blocked ships are listed. When a read of the list fails after a good one
+(the file was cut short or isn't valid JSON), the box keeps the last list and its title says `stale`. It shows up to
+6 items. When more wait than fit,
 the oldest show and the last row says `+3 more · agent-session todo`. When a hidden item is an `--also-repo` ship,
 which that command doesn't list, the row says only `+3 more`. The box
 has a titled top border, `─ Your turn ───`. An agent's panel has no band.
 
 The band takes the rows left once the header, the table and the harbor's 8 rows have theirs. It needs room for its
 title and 2 items. When that room isn't there and the box has items, the table's second lines go first. When the band
-and the harbor still don't both fit, the band gets every row below the table and the harbor hides. So a taller pane
-never hides a band that a shorter one showed. An empty box never costs the table its second lines. The table's rows
-never give way to the band, and the band hides only when the rows below the table are fewer than its minimum. Later builds add the ship's log beside Your turn and an
+and the harbor still don't both fit, Your turn wins only when it has items: the band gets every row below the table
+and the harbor hides. An empty box hides instead and the harbor keeps its 8 rows, so an empty box never hides the
+boats. In a pane too short for the harbor anyway, an empty box takes the rows below the table. An empty box never
+costs the table its second lines either. The table's rows never give way to the band. Later builds add the ship's log beside Your turn and an
 Up next row above it.
 
 Quit with ctrl+q.
