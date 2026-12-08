@@ -178,3 +178,79 @@ def test_tree_line_budget_is_unlimited_before_layout():
     from agent_panel.app import TREE_MAX_FRAC, tree_max_lines
     assert tree_max_lines(0) is None
     assert tree_max_lines(30) == int(30 * TREE_MAX_FRAC)
+
+
+# ---- Up next (fleet queue Phase B, Task 15): a full-width row above the band, on a controller's panel ----
+
+def run_panel(snap, size, pause=0.7):
+    from agent_panel.queuedata import UpNextView  # noqa: F401  (the snapshot carries one)
+
+    async def go():
+        app = AgentPanelApp(OneSnapshot(snap), Path("/proj/demo"))
+        async with app.run_test(size=size) as pilot:
+            await pilot.pause(pause)
+            q = app.query_one
+            return {"upnext": q("#upnext").display, "upnext_h": q("#upnext").size.height,
+                    "upnext_y": q("#upnext").region.y, "band": q("#band").display, "band_h": q("#band").size.height,
+                    "band_y": q("#band").region.y, "text": str(q("#upnext").content), "tree": str(q("#tree").content),
+                    "tree_h": q("#tree").size.height, "turn": str(q("#yourturn").content),
+                    "harbor": q("#harbor").display, "harbor_h": q("#harbor").size.height}
+    return run(go())
+
+
+def controller_snap(queue, todo=(), agents=None):
+    from agent_panel.session import Snapshot
+    from tests.test_tree import ag
+    agents = agents if agents is not None else [ag("main", None, 0, "main", status="idle")]
+    return Snapshot("abcdef12", agents, 0, None, controller=True, todo=tuple(todo), queue=queue)
+
+
+def test_up_next_sits_above_the_band_on_a_controller():
+    from tests.upnexthelp import item, view
+    out = run_panel(controller_snap(view(items=(item("a-1", "A"),))), (100, 40))
+    assert out["upnext"] and out["band"] and out["upnext_y"] + out["upnext_h"] == out["band_y"]
+    rows = out["text"].split("\n")
+    assert rows[0].startswith("─ Up next") and rows[1] == "1 a-1: A no ship" and out["upnext_h"] == 2
+    assert out["harbor_h"] == 40 - 1 - out["tree_h"] - out["band_h"] - out["upnext_h"]
+
+
+def test_no_up_next_on_an_agent_panel_or_before_a_queue_read():
+    from tests.upnexthelp import item, view
+    s = controller_snap(view(items=(item("a-1", "A"),)))
+    s.controller = False
+    assert not run_panel(s, (100, 40))["upnext"]
+    assert not run_panel(controller_snap(None), (100, 40))["upnext"]
+
+
+def test_an_unread_queue_shows_up_next_with_every_ship_off_list():
+    from agent_panel.queuedata import UNREAD
+    from tests.upnexthelp import flagship, ship
+    out = run_panel(controller_snap(UNREAD, agents=[flagship(), ship("api", "running"), ship("ui", "idle")]),
+                    (100, 40))
+    rows = out["text"].split("\n")
+    assert out["upnext"] and rows[0].startswith("─ Up next · queue not read") and rows[-1].startswith("off-list: api")
+
+
+def test_up_next_never_costs_the_harbor_the_table_or_the_band():
+    """The band rule holds with Up next: it takes rows only from what Your turn's budget leaves, after Your turn's
+    and the log's minimums; the table's lines, the harbor's display and the band's display are what they were."""
+    from tests.test_tree import ag
+    from tests.upnexthelp import item, view
+    asks = [{"id": f"t{i}", "line": f"ask {i}", "added_at": None} for i in range(2)]
+    ships = [ag(f"s{i}/main", None, 0, f"s{i}", status="idle", ship=f"s{i}", worktree=f"s{i}") for i in range(2)]
+    agents = [ag("main", None, 0, "main", status="idle"), *ships]
+    queue = view(items=tuple(item(f"feat-{n}", "T") for n in range(5)))
+    for width in (80, 120):
+        for todo in ((), asks):
+            for height in range(6, 30):
+                bare = run_panel(controller_snap(None, todo, agents), (width, height), pause=0.4)
+                with_q = run_panel(controller_snap(queue, todo, agents), (width, height), pause=0.4)
+                key = (width, bool(todo), height)
+                assert with_q["tree"] == bare["tree"], key
+                assert with_q["harbor"] == bare["harbor"], key
+                assert not with_q["harbor"] or with_q["harbor_h"] >= 8, key
+                assert with_q["band"] == bare["band"], key
+                assert not with_q["upnext"] or with_q["band"], key
+                assert not with_q["upnext"] or with_q["upnext_h"] >= 2, key
+                if bare["band"]:
+                    assert with_q["turn"].count("\n") >= min(bare["turn"].count("\n"), 2), key

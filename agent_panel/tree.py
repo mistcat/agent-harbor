@@ -114,6 +114,11 @@ def _mark(a: Agent, frame: int) -> str:
     return "·"
 
 
+def mark(a: Agent, frame: int) -> str:
+    """The row's state mark as one glyph (the spinner, the flag, `·`, `✗`, `✓`), for Up next's ships."""
+    return BLOCKED_FLAG if a.status == "blocked" else _mark(a, frame)
+
+
 def _row(a: Agent, last: bool, width: int, frame: int, now: float | None = None) -> Text:
     prefix, mark = _prefix(a, last, frame), _mark(a, frame)
     idle = None if now is None else idle_for(a, now)

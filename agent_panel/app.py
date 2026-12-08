@@ -6,9 +6,11 @@ from textual.app import App, ComposeResult
 from textual.containers import Horizontal, Vertical
 from textual.widgets import Static
 
-from agent_panel.band import (MIN_HARBOR_ROWS, band_split, render_your_turn, your_turn_items, your_turn_min_rows,
+from agent_panel.band import (MIN_HARBOR_ROWS, render_your_turn, your_turn_items, your_turn_min_rows,
                               your_turn_rows)
 from agent_panel.shipslog import ShipsLog, log_min_rows, log_rows, render_log
+from agent_panel.labels import ship_labels
+from agent_panel.upnext import available, budget, render_up_next, roots, up_next_lines
 
 from agent_panel.effects import FLASH_FRAMES, Shot, advance, fire
 from agent_panel.harbor import KEEP_DONE_S, Boat, flagship_boat, layout, render_harbor, retire, step
@@ -126,7 +128,7 @@ class AgentPanelApp(App):
     def compose(self) -> ComposeResult:
         yield Static("agent-panel", id="header")
         yield Static("", id="tree")
-        # Up next's place, full width directly above the band: hidden and empty until the queue build fills it.
+        # Up next, full width directly above the band (a controller's panel, once the queue has been read).
         yield Static("", id="upnext")
         # The band (a controller's panel only): Your turn and the ship's log, side by side from SIDE_BY_SIDE_W
         # columns, stacked below that. The log stays hidden until it has an event, and Your turn takes the width.
@@ -211,6 +213,7 @@ class AgentPanelApp(App):
             self._show(tree, Text(wait, style="dim"))
             self.query_one("#harbor", Static).display = False
             self.query_one("#band").display = False
+            self.query_one("#upnext", Static).display = False
             return
         agents, retired = retire(snap.agents, time.time(), self.keep_done)
         ships = len({a.ship for a in agents})
@@ -236,17 +239,30 @@ class AgentPanelApp(App):
         # The table's rows on screen: its lines, up to the CSS cap (TREE_MAX_FRAC of the pane). Worked out once for
         # the band and the harbor.
         tree_h = min(rendered.plain.count("\n") + 1, int(height * TREE_MAX_FRAC))
-        band = 0
+        band = upnext = 0
         if items is not None:
             events = self.ships_log.newest()
             side = self.size.width >= SIDE_BY_SIDE_W
-            band, turn, log = band_split(height, tree_h, your_turn_rows(len(items)), your_turn_min_rows(len(items)),
-                                         not items, log_rows(len(events)), log_min_rows(len(events)), side)
+            view = snap.queue
+            ships, idle = (roots(agents), available(agents)) if view is not None else ([], 0)
+            # Up next's rows: its title and its lines (0 without a queue read: no Up next).
+            want = up_next_lines(view, ships, self.size.width, idle) + 1 if view is not None else 0
+            band, turn, log, upnext = budget(height, tree_h, your_turn_rows(len(items)), your_turn_min_rows(len(items)),
+                                             not items, log_rows(len(events)), log_min_rows(len(events)), side, want)
             if band:
                 self.paint_band(items, band, turn, log, events, side, snap.todo is not None, snap.todo_stale)
+            if upnext:
+                self.paint_up_next(view, ships, upnext, now, ship_labels(agents), idle)
         self.query_one("#band").display = band > 0
+        self.query_one("#upnext", Static).display = upnext > 0
         self._show(tree, rendered)
-        self.paint_harbor(agents, tree_h, band)
+        self.paint_harbor(agents, tree_h, band + upnext)
+
+    def paint_up_next(self, view, ships: list[Agent], rows: int, now: float, names: dict[str, str], idle: int) -> None:
+        """Up next in `rows` rows, its title included, the pane's full width."""
+        widget = self.query_one("#upnext", Static)
+        widget.styles.height = rows
+        self._show(widget, render_up_next(view, ships, self.size.width, rows - 1, now, names, idle, self.frame))
 
     def paint_band(self, items, rows: int, turn_rows: int, log_rows_: int, events, side: bool, read: bool,
                    stale: bool = False) -> None:
@@ -276,7 +292,8 @@ class AgentPanelApp(App):
             self._show(log, render_log(events, self.snapshot, log_w, log_rows_))
 
     def paint_harbor(self, agents: list[Agent], tree_h: int, band: int = 0) -> None:
-        """The harbor in the rows below the header, the table (`tree_h` rows on screen) and the band."""
+        """The harbor in the rows below the header, the table (`tree_h` rows on screen), Up next and the band (`band`
+        counts both)."""
         harbor = self.query_one("#harbor", Static)
         rows = self.size.height - 1 - tree_h - band
         harbor.display = rows >= MIN_HARBOR_ROWS
