@@ -64,7 +64,9 @@ Write it to a scratch file, then pass it with `--prompt-file`. It should say:
   the start of the session and leave it running: it prints every report as it arrives, each one
   wakes you, and it never needs restarting. A plain background command wakes you only when it
   exits, and `--follow` never exits. A monitor expires after 30 minutes at most, so give it the
-  longest timeout and start it again each time it expires. Run only one; a second would split the reports between them.
+  longest timeout and start it again each time it expires. Restart it silently: don't write
+  anything to the user about the expiry or the restart. The panel's `inbox ● watching` mark already
+  shows the watch is alive. Run only one; a second would split the reports between them.
   Agents push a report there through the Stop hook (`agent-stop-hook`), which runs on every turn
   end, including when an agent stops to ask a question. So a report means "peek the named
   agent(s)", not "it's done". `agent-session inbox` prints anything unread once; `agent-session
