@@ -126,4 +126,18 @@ def test_blocked_agents_come_first(world):
     data = json.loads(todo(world, "--json").stdout)
     assert [(b["name"], b["kind"], b["question"]) for b in data["blocked"]] == [("a2", "question", QUESTION)]
     assert data["blocked"][0]["since"]
+    assert isinstance(data["blocked"][0]["waited_s"], int) and 0 <= data["blocked"][0]["waited_s"] < 120
+    assert "⚑ a2 · question · waited " in out
     assert [i["id"] for i in data["items"]] == ["t1"]
+
+
+def test_added_at_is_utc_now_and_the_panel_reads_the_store(world):
+    import time
+    from agent_panel.rexstatus import read_todo
+    from agent_panel.session import _epoch
+    r = todo(world, "add", "approve merge: café ⚓")
+    assert r.returncode == 0, r.stderr
+    item = json.loads(store(world).read_text())["items"][0]
+    assert item["line"] == "approve merge: café ⚓"
+    assert abs(_epoch(item["added_at"]) - time.time()) < 60
+    assert read_todo(store(world)) == ({"id": "t1", "line": "approve merge: café ⚓", "added_at": item["added_at"]},)
