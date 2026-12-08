@@ -298,3 +298,30 @@ def test_a_wide_character_repo_name_cannot_push_the_mark_off():
         assert out.cell_len <= width, (width, out.plain)
         assert "●" in out.plain, width
     assert fit_header(base, snap(True), 80).plain.endswith(" · inbox ● watching")
+
+
+def test_a_heartbeat_read_that_raises_never_stops_the_refreshes(tmp_path):
+    clock = [100.0]
+    run = FakeRunner(ships_with_inbox(tmp_path, {}, "/s/in\x00box"))  # a NUL in the path: os.open raises ValueError
+    rex = RexStatus(runner=run, exe=EXE, background=False, clock=lambda: clock[0])
+    assert rex.read(tmp_path, heartbeat=True) is not None
+    assert rex.heartbeat(tmp_path) is None  # counts as no beat
+    clock[0] += 10
+    rex.read(tmp_path, heartbeat=True)
+    assert len(run.calls) == 2  # the next refresh still started
+
+
+def test_a_failing_fetch_still_frees_the_root_for_the_next_refresh(tmp_path):
+    import pytest
+    clock = [100.0]
+    rex = RexStatus(runner=FakeRunner("{}"), exe=EXE, background=False, clock=lambda: clock[0])
+    rex.fetch = lambda root: (_ for _ in ()).throw(RuntimeError("boom"))
+    with pytest.raises(RuntimeError):
+        rex.read(tmp_path)
+    rex.fetch = lambda root: None
+    clock[0] += BACKOFF_S
+    calls = []
+    rex.fetch = lambda root: calls.append(root)
+    rex.read(tmp_path)
+    assert calls == [tmp_path]
+

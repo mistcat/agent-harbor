@@ -204,22 +204,34 @@ class RexStatus:
             return None
         return _parse(r.stdout or "") if r.returncode == 0 else None
 
+    def _beat(self, root: Path, result: dict | None) -> dict | None:
+        """The heartbeat named by this read's inbox (else the last good read's), its pid checked; None on any error,
+        so a strange path or file can never end the refresh."""
+        try:
+            with self._lock:
+                last = result if result is not None else self._results.get(root)
+            hb = heartbeat_path((last or {}).get("inbox"))
+            beat = read_heartbeat(hb) if hb is not None else None
+            if beat is not None:
+                beat["alive"] = pid_alive(beat["pid"])
+            return beat
+        except Exception:
+            return None
+
     def _refresh(self, root: Path, every: float, heartbeat: bool = False) -> None:
-        result = self.fetch(root)
-        with self._lock:
-            last = result if result is not None else self._results.get(root)
-        hb = heartbeat_path((last or {}).get("inbox")) if heartbeat else None
-        beat = read_heartbeat(hb) if hb is not None else None
-        if beat is not None:
-            beat["alive"] = pid_alive(beat["pid"])
-        with self._lock:
-            now = self.clock()
-            self._beats[root] = beat
-            if result is not None:  # a failed read keeps the last good one
-                self._results[root], self._read_at[root] = result, now
-            self._due[root] = now + (every if result is not None else BACKOFF_S)
-            self._busy.discard(root)
-            self._tried.add(root)
+        result = beat = None
+        try:
+            result = self.fetch(root)
+            beat = self._beat(root, result) if heartbeat else None
+        finally:  # whatever happened, the root is free for its next refresh
+            with self._lock:
+                now = self.clock()
+                self._beats[root] = beat
+                if result is not None:  # a failed read keeps the last good one
+                    self._results[root], self._read_at[root] = result, now
+                self._due[root] = now + (every if result is not None else BACKOFF_S)
+                self._busy.discard(root)
+                self._tried.add(root)
 
     def read(self, root: Path, every: float = REFRESH_S, heartbeat: bool = False) -> dict | None:
         """The last good `__ships` object; a refresh starts when `every` seconds have passed since the last one.
