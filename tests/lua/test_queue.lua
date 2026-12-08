@@ -38,7 +38,8 @@ function TestApplyOrder:test_a_failed_queue_save_keeps_the_suggestion()
     if path:match("/queue%.json$") then return nil, "disk full" end
     return true
   end
-  local msg = H.dies(function() queue.queue({ argv = { "queue", "apply", "s1" } }, { state = "/nowhere/state" }) end)
+  local msg = H.dies(function() queue.queue({ argv = { "queue", "apply", "s1" } },
+                                                { state = "/nowhere/state", deploy_mode = "manual" }) end)
   lu.assertStrContains(msg, "disk full")
   lu.assertEquals(writes, { "queue.json" })
 end
