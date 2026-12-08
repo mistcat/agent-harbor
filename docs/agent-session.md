@@ -153,6 +153,13 @@ The controller is told to run its one `inbox --follow` under Claude Code's Monit
 each report. A plain background command wakes Claude only when it exits, and `--follow` never exits. A
 monitor expires after 30 minutes at most, so the controller starts it again each time it expires.
 
+`--follow` also writes a heartbeat, so the controller's panel can show whether a follower is running. At the
+start of each pass it writes `<inbox>.heartbeat`, a file beside the inbox (in `<state>` unless
+`AGENT_SESSION_INBOX` moves the inbox). It holds the follower's pid, the time of the beat in epoch seconds and
+its `--interval`, one `key=value` per line. The follower writes it through a temp file and `mv`. A write that
+fails changes nothing else the follower does. The file stays after the follower exits, because its age is the
+signal: a follower killed with `kill -9` reads as stopped once the file is old enough.
+
 A report holds the agent's last message, from the hook input or, failing that, the last assistant text in
 its transcript (so a stop that ends on a tool call repeats the last thing the agent said). A stop with no
 message at all writes no report.
