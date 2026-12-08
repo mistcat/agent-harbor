@@ -237,14 +237,16 @@ class Fleet:
         self._watch_landings(before, heads)
 
     def _strays(self, read: dict | None) -> list[Path]:
-        """Agent paths in a `__ships` read that are directories and match none of git's worktrees."""
+        """Agent paths in a `__ships` read that are directories and no ship yet: none of git's worktrees, not the
+        panel's own checkout, and no --also-repo's worktree or main checkout (those keep their repo's key and read)."""
         if read is None:
             return self._listed  # no news: keep what the last good read said
+        known = [*self._git, *self._repo_of, *self._also_mains, self.cwd, *([self._own] if self._own else [])]
         out = []
         for ship in read["ships"]:
             if ship.get("role") == "agent" and isinstance(ship.get("path"), str):
                 p = Path(ship["path"])
-                if p.is_dir() and not any(_same(p, g) for g in self._git):
+                if p.is_dir() and not any(_same(p, k) for k in known):
                     out.append(p)
         return out
 

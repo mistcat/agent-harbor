@@ -773,3 +773,35 @@ def test_no_rex_mark_before_the_first_read_is_tried(tmp_path):
     while not rex.tried(root) and time.monotonic() < deadline:
         time.sleep(0.02)
     assert fleet.poll().rex_expected is True  # tried and failed: now "no rex" is true
+
+
+# ---- Stray ships keep their place (review 2, item 6) ----
+
+def test_the_panels_own_worktree_is_never_a_stray(tmp_path):
+    """git doesn't list the panel's own checkout (a lister that leaves it out), but __ships does: one flagship."""
+    root, (alpha, beta) = repo_with_worktrees(tmp_path)
+    cfg = tmp_path / "cfg"
+    for p, sid in ((root, "ctrl"), (alpha, "sa")):
+        flotilla(cfg, p, sid)
+    run = FakeRunner(ships_json(root, {"alpha": alpha, "beta": beta}, {"alpha": blocked()}))
+    fleet = Fleet(alpha, cfg, rex=RexStatus(runner=run, exe=EXE, background=False),
+                  list_worktrees=lambda cwd: [root, beta])
+    snap = fleet.poll()
+    labels = [a.label for a in snap.agents if a.parent_id is None]
+    assert labels.count("alpha") == 0 and labels[0] == "main" and len(labels) == len(set(labels))
+    assert snap.agents[0].status == "blocked"  # the flagship itself carries alpha's record
+
+
+def test_a_stray_that_is_an_also_repo_worktree_keeps_its_repo(tmp_path):
+    """The flagship repo's __ships lists a worktree of an --also-repo: it stays that repo's ship, read there."""
+    from tests.test_fleet import two_repos
+    cfg, a_root, b_root = two_repos(tmp_path)
+    b_alpha = b_root.parent / "harbor-worktrees" / "alpha"
+    a_out = ships_json(a_root, {"alpha": a_root.parent / "repo-worktrees" / "alpha", "odd": b_alpha}, {"odd": blocked()})
+    b_out = ships_json(b_root, {"alpha": b_alpha, "prune": b_root.parent / "harbor-worktrees" / "prune"}, {})
+    run = CwdRunner({a_root: a_out, b_root: b_out})
+    fleet = Fleet(a_root, cfg, also_repos=[b_root], rex=RexStatus(runner=run, exe=EXE, background=False))
+    snap = fleet.poll()
+    labels = [a.label for a in snap.agents if a.parent_id is None]
+    assert labels == ["main", "alpha", "harbor:alpha", "harbor:prune"]
+    assert roots(snap)["harbor:alpha"].status != "blocked"  # read against its own repo, not the flagship's
