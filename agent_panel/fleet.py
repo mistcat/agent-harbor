@@ -4,7 +4,7 @@ each worktree of any --also-repo. Read-only.
 With a RexStatus, every ship `agent-session __ships` lists has a row, with or without a transcript, and each ship's
 root carries what Rex says of it (open, state, message, since). A ship whose Rex program status is `blocked` shows
 as blocked (spec decision 5); a ship with no transcript takes its status from Rex alone. A fresh record from Claude
-(STATE_FRESH_S) decides running and idle for the others; without one, their status stays transcript-driven. Ships from an --also-repo are matched in that repo's own read. A controller's fleet (the flagship in the main checkout) also notices an agent's
+(rexstatus.state_fresh_s) decides running and idle for the others; without one, their status stays transcript-driven. Ships from an --also-repo are matched in that repo's own read. A controller's fleet (the flagship in the main checkout) also notices an agent's
 worktree leaving `git worktree list` with its work merged into base: that ship has landed."""
 import os
 import subprocess
@@ -14,7 +14,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from agent_panel.model import Agent
-from agent_panel.rexstatus import AGENT_REFRESH_S, REFRESH_S, STATE_FRESH_S, RexStatus, claude_record
+from agent_panel.rexstatus import AGENT_REFRESH_S, REFRESH_S, RexStatus, claude_record, state_fresh_s
 from agent_panel.session import Snapshot, Watcher, resolve_project
 
 RESCAN_S = 5.0  # how often `git worktree list` is re-run
@@ -100,7 +100,7 @@ def ship_at(read: dict | None, path: Path) -> dict | None:
 def _apply_rex(a: Agent, ship: dict, fresh: bool = True) -> Agent:
     """A ship's root with what Rex says of it: open, and its Claude's state, message and since (a record that isn't
     Claude's, or has an unknown state, is ignored). Rex's `blocked` marks it blocked. A root with no transcript takes
-    its status from Rex alone (working runs, anything else is idle). With a `fresh` read (STATE_FRESH_S), Rex also
+    its status from Rex alone (working runs, anything else is idle). With a `fresh` read (state_fresh_s), Rex also
     decides running and idle for a root with a transcript: working runs; idle, done and error stop it, unless the
     transcript says it only keeps watch. An older read leaves that to the transcript."""
     st = claude_record(ship) or {}
@@ -256,7 +256,7 @@ class Fleet:
         def fresh_for(path: Path) -> bool:
             main = self._repo_of.get(path, self._main)
             age = self.rex.age(main) if self.rex is not None and main is not None else None
-            return age is not None and age <= STATE_FRESH_S
+            return age is not None and age <= state_fresh_s(every)
         strays = self._strays(read)
         if strays != self._listed:
             self._listed = strays
@@ -294,4 +294,4 @@ class Fleet:
         # Without agent-session to ask (no exe), the panel shows transcripts alone: Rex isn't expected.
         expected = self.rex is not None and bool(self.rex.exe) and (self.in_rex or age is not None)
         return replace(snap, agents=agents, controller=self.controller, landed=landed, rex_age=age,
-                       rex_expected=expected)
+                       rex_expected=expected, rex_fresh_s=state_fresh_s(every) if age is not None else None)

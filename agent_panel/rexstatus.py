@@ -26,7 +26,6 @@ BACKOFF_S = 10.0  # after a failed read (no Rex server, say), wait this long bef
 # out, while a Rex that has really gone stops flagging ships blocked within a minute.
 STALE_S = 60.0
 REX_LATE_S = 15.0  # a last good read older than this shows as stale in the panel's header
-STATE_FRESH_S = 15.0  # a read this fresh decides running and idle for a ship with a transcript (older: the transcript)
 CLAUDE_STATES = ("idle", "working", "done", "blocked", "error")
 CLAUDE_APPS = ("claude-code",)  # a record's effective_app (else app) when it is Claude's
 # The live check (2026-12-07, Rex 1.0.2-preview.1) saw every record of a real Claude carry owner {pid, name: "claude"}.
@@ -78,6 +77,13 @@ def _parse(stdout: str) -> dict | None:
     if not isinstance(ships, list) or not all(isinstance(s, dict) for s in ships):
         return None
     return data
+
+
+def state_fresh_s(every: float) -> float:
+    """How old a read may be and still decide running and idle for a ship with a transcript (older: the transcript),
+    for a panel that reads every `every` seconds: one refresh, plus one failed or slow call (its timeout and the
+    back-off after it) and the next call's timeout. 16 s on a controller's panel, 24 s on an agent's."""
+    return every + BACKOFF_S + 2 * TIMEOUT_S
 
 
 def claude_record(ship: dict) -> dict | None:

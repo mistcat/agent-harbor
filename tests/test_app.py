@@ -166,3 +166,8 @@ def test_header_marks_stale_and_missing_rex():
     assert run(header(snap(15.0, True))) == base
     assert run(header(snap(None, False))) == base
     assert run(header(snap(40.0, False))) == base + " · rex stale 40s"
+
+    from agent_panel.app import rex_mark
+    from agent_panel.session import Snapshot as S
+    assert rex_mark(S("x", [], 0, None, rex_age=20.0, rex_expected=True, rex_fresh_s=24.0)) == ""
+    assert rex_mark(S("x", [], 0, None, rex_age=25.0, rex_expected=True, rex_fresh_s=24.0)) == " · rex stale 25s"

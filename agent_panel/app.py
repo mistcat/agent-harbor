@@ -25,9 +25,11 @@ def fps_for(agents: list[Agent]) -> float:
 
 
 def rex_mark(snap: Snapshot) -> str:
-    """The header's Rex health: stale once the last good read is late, "no rex" when one is expected and missing."""
+    """The header's Rex health: stale once the last good read no longer decides state (Snapshot.rex_fresh_s, else
+    REX_LATE_S), "no rex" when one is expected and missing."""
     age = snap.rex_age
-    if age is not None and REX_LATE_S < age <= STALE_S:
+    late = snap.rex_fresh_s if snap.rex_fresh_s is not None else REX_LATE_S
+    if age is not None and late < age <= STALE_S:
         return f" · rex stale {fmt_age(age)}"
     if snap.rex_expected and (age is None or age > STALE_S):
         return " · no rex"

@@ -554,7 +554,7 @@ def test_a_ship_on_watch_stays_watching_under_rex_done(tmp_path):
 
 
 def test_stale_read_falls_back_to_transcript_state(tmp_path):
-    from agent_panel.rexstatus import STATE_FRESH_S
+    from agent_panel.rexstatus import state_fresh_s
     root, (alpha, beta) = repo_with_worktrees(tmp_path)
     cfg = tmp_path / "cfg"
     for p, sid in ((root, "ctrl"), (alpha, "sa"), (beta, "sb")):
@@ -564,7 +564,7 @@ def test_stale_read_falls_back_to_transcript_state(tmp_path):
     fleet = Fleet(root, cfg, rex=RexStatus(runner=SeqRunner(good, None), exe=EXE, background=False,
                                            clock=lambda: clock[0]))
     assert roots(fleet.poll())["beta"].state_from == "rex"
-    clock[0] += STATE_FRESH_S + 1  # the next read fails: the last good one is 16 s old
+    clock[0] += state_fresh_s(REFRESH_S) + 1  # the next read fails: the last good one is too old
     r = roots(fleet.poll())
     assert (r["beta"].status, r["beta"].state_from) == ("running", "transcript")
     assert r["alpha"].status == "blocked"  # blocked holds up to STALE_S, as before
@@ -639,3 +639,33 @@ def test_no_rex_mark_without_agent_session(tmp_path):
     flotilla(cfg, root, "ctrl")
     snap = Fleet(root, cfg, rex=RexStatus(runner=FakeRunner(), exe=None, background=False), in_rex=True).poll()
     assert (snap.rex_age, snap.rex_expected) == (None, False)
+
+
+
+def test_state_freshness_rides_out_one_missed_refresh():
+    """One failed or slow __ships call (a timeout, then a back-off) must not hand a ship back to the transcript."""
+    from agent_panel.rexstatus import AGENT_REFRESH_S, state_fresh_s
+    for every in (REFRESH_S, AGENT_REFRESH_S):
+        assert state_fresh_s(every) >= every + TIMEOUT_S + BACKOFF_S + TIMEOUT_S
+
+
+def test_an_agents_panel_keeps_rex_state_through_one_missed_refresh(tmp_path):
+    from agent_panel.rexstatus import AGENT_REFRESH_S
+    root, (alpha, beta) = repo_with_worktrees(tmp_path)
+    cfg = tmp_path / "cfg"
+    for p, sid in ((root, "ctrl"), (alpha, "sa"), (beta, "sb")):
+        flotilla(cfg, p, sid)
+    good = ships_json(root, {"alpha": alpha, "beta": beta}, {"beta": claude("working")})
+    clock = [100.0]
+    rex = RexStatus(runner=SeqRunner(good, None), exe=EXE, background=False, clock=lambda: clock[0])
+    fleet = Fleet(alpha, cfg, rex=rex)  # an agent's panel: reads every AGENT_REFRESH_S
+    later = time.time() + 3600  # beta's transcript says idle
+    assert roots(fleet.poll(later))["beta"].state_from == "rex"
+    clock[0] += AGENT_REFRESH_S + TIMEOUT_S  # the refresh times out and fails
+    fleet.poll(later)
+    clock[0] += BACKOFF_S + TIMEOUT_S  # the read after the back-off hasn't answered yet: 24 s old
+    snap = fleet.poll(later)
+    b = roots(snap)["beta"]
+    assert (b.status, b.state_from) == ("running", "rex")
+    from agent_panel.app import rex_mark
+    assert rex_mark(snap) == ""  # not stale yet either

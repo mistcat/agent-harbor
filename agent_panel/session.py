@@ -120,6 +120,7 @@ class Snapshot:
     landed: tuple[str, ...] = ()  # ships whose merged worktree went away since the last snapshot (set by Fleet)
     rex_age: float | None = None  # seconds since the fleet's last good Rex read, None if none (set by Fleet)
     rex_expected: bool = False  # Rex should be answering: the panel runs in Rex, or has read it before (set by Fleet)
+    rex_fresh_s: float | None = None  # a read up to this old still decides state, and isn't stale (set by Fleet)
 
 
 class Watcher:
