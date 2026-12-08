@@ -264,9 +264,9 @@ function WRITES.apply(cfg, argv)
     local s = M.load_suggestions(cfg)
     local before = #s.suggestions
     local ok, out = pcall(model.apply, q, s, sid, nil, os.time())
+    if ok then M.save(cfg, q) end       -- the queue first: a failed save keeps the suggestion
     if #s.suggestions < before then save_suggestions(cfg, s) end
     if not ok then error(out, 0) end
-    M.save(cfg, q)
     return out
   end)
 end
