@@ -1,8 +1,10 @@
 """Ship labels when worktree names clash: the next word is added, so a boat reads like its Rex session."""
+from pathlib import Path
+
 import pytest
 
 from agent_panel.harbor import layout, render_harbor, step
-from agent_panel.labels import CLASH_LABEL_MAX, LABEL_MAX, ship_labels
+from agent_panel.labels import CLASH_LABEL_MAX, LABEL_MAX, TICKET, ship_labels
 from tests.test_harbor import hits, rect, ships
 
 
@@ -129,3 +131,20 @@ def test_rendering_does_not_work_the_ship_labels_out_again(monkeypatch):
     lines = render_harbor(ags, boats, 100, 17, 0).plain.split("\n")
     assert not calls
     assert lines[-2][harbor.dock_x(100):].split("║")[0].strip() == "review"
+
+
+def test_ticket_ids_match_the_shared_cases():
+    # tests/fixtures/ticket-tokens.txt is shared with the queue's Lua link rule (tests/lua/test_queue_model.lua):
+    # "<agent name> <token> <token> ..." or "<agent name> -". A name that starts with its first token labels as it.
+    lines = (Path(__file__).parent / "fixtures" / "ticket-tokens.txt").read_text().splitlines()
+    assert len(lines) >= 10
+    for line in lines:
+        name, *tokens = line.split()
+        m = TICKET.match(name)
+        first = tokens[0] if tokens != ["-"] and name.lower().startswith(tokens[0]) else None
+        assert (m.group(0).lower() if m else None) == first, name
+
+
+def test_any_ticket_id_labels_a_ship():
+    assert ship_labels(ships("abc-123-x", "phase-2-tests")) == {
+        "": "Captain", "abc-123-x": "abc-123", "phase-2-tests": "phase-2"}   # was "agent"/"phase" (design seam 1)

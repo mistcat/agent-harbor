@@ -17,7 +17,7 @@ ROLES = (("review", ("review", "reviewer", "audit", "verify", "check")),
          ("explore", ("explore", "find", "search", "investigate", "look", "locate", "survey", "research", "read")),
          ("docs", ("doc", "docs", "document", "readme")),
          ("build", ("build", "implement", "write", "add", "make", "create", "port", "refactor", "wave")))
-TICKET = re.compile(r"(?:def|feat)-\d+(?=-|$)", re.IGNORECASE)  # a worktree name that starts with a ticket id
+TICKET = re.compile(r"[a-z]+-\d+(?=-|$)", re.IGNORECASE)  # a worktree name that starts with a ticket id
 
 
 def _words(text: str) -> list[str]:
