@@ -87,7 +87,7 @@ def _prefix(a: Agent, last: bool, frame: int) -> str:
 def _mark(a: Agent, frame: int) -> str:
     if a.status == "blocked":
         return f"{BLOCKED_FLAG} {a.blocked_kind or 'blocked'}"
-    if a.parent_id is None and a.rex_state == "error":
+    if a.parent_id is None and a.rex_state == "error" and a.state_from == "rex":  # a fresh record decides the row
         return "✗"
     if a.status == "done":
         return "✓"
