@@ -272,7 +272,8 @@ function WRITES.apply(cfg, argv)
 end
 
 -- `done`'s hook: after it deletes agent's merged branch, every item linked to agent (explicitly, or by name when
--- it has no explicit link) gets merged_sha = sha, under the lock. Nothing when there is no queue or no such item.
+-- it has no explicit link) that hasn't landed yet gets merged_sha = sha, under the lock; the first landing stays.
+-- Nothing when there is no queue or no such item.
 -- Prints nothing; `done` calls it in a pcall, so a broken queue file never changes what `done` does.
 function M.mark_merged(cfg, agent, sha)
   if util.read(M.path(cfg, "queue.json")) == nil then return end
@@ -285,7 +286,7 @@ function M.mark_merged(cfg, agent, sha)
     local linked = model.auto_link(q.items, roster)
     local hit = false
     for i, item in ipairs(q.items) do
-      if linked[i].agent == agent then
+      if linked[i].agent == agent and not item.merged_sha and not item.done then
         item.merged_sha = sha
         hit = true
       end

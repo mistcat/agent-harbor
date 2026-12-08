@@ -367,3 +367,23 @@ def test_a_new_item_with_a_removed_items_id_starts_fresh(world):
     q(world, "add", "One", "--agent", "a1")
     item = qjson(world)["items"][0]
     assert (item["merged"], item["merged_at"]) == (False, None)
+
+
+# Finding 8: done never re-stamps an item that already landed.
+
+def test_done_keeps_the_first_landing(world):
+    conf(world, "DEPLOY_REF=production\n")
+    q(world, "add", "FEAT-9 : thing")
+    new(world, "feat-9-a")
+    commit(world, "feat-9-a")
+    merge(world, "feat-9-a")
+    assert world.session("done", "feat-9-a").returncode == 0
+    git(world.repo, "branch", "-f", "production", "trunk")
+    first = json.loads(state_file(world, "queue.json").read_text())["items"][0]["merged_sha"]
+    assert first and qjson(world)["items"][0]["state"] == "deployed"
+    new(world, "feat-9-b")
+    commit(world, "feat-9-b", "followup")
+    merge(world, "feat-9-b")
+    assert world.session("done", "feat-9-b").returncode == 0
+    assert json.loads(state_file(world, "queue.json").read_text())["items"][0]["merged_sha"] == first
+    assert qjson(world)["items"][0]["state"] == "deployed"
