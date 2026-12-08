@@ -195,6 +195,7 @@ class Watcher:
                               "running" if quiet < MAIN_RUNNING_S or working else "idle", None, True)]
         agents[0].watching = watching and quiet >= MAIN_RUNNING_S
         agents[0].last_entry_at = main_stats.last_entry_at
+        agents[0].last_message = main_stats.last_message
         kids: dict[str, list[tuple[tuple, str, bool]]] = {"main": []}
         for aid in ids:
             tid = metas[aid].get("toolUseId")

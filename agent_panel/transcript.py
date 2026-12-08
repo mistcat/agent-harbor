@@ -10,6 +10,7 @@ from datetime import datetime
 from pathlib import Path
 
 TOOL_STALE_S = 30 * 60  # an open tool call (or a background command) with no write for this long is stale
+LAST_MESSAGE_MAX = 200  # the ship's log's check-in line keeps at most this many characters of it
 
 
 class Tail:
@@ -64,6 +65,10 @@ class FileStats:
     open_tools: set[str] = field(default_factory=set)  # client tool calls with no tool_result yet
     awaiting_reply: bool = False  # a tool result or a prompt came in: the model speaks next
     watches: dict[str, float | None] = field(default_factory=dict)  # background task id -> deadline (epoch), if any
+    # The ship's log: the first line of the message that ended the turn (None until one ends, or when it had no
+    # text), cleared by the next prompt. A message's text can sit in an earlier entry than its end_turn.
+    last_message: str | None = None
+    text_line: tuple[str, str] | None = None  # (message id, first line) of the latest assistant text seen
 
 
 def _count(v) -> int:
@@ -87,6 +92,12 @@ def fold(stats: FileStats, entries: list[dict], skip_sidechain: bool) -> int:
             continue
         stats.turn_ended = msg.get("stop_reason") == "end_turn"
         stats.awaiting_reply = False
+        mid = msg.get("id")
+        line = _first_line(msg.get("content"))
+        if line and (stats.text_line is None or stats.text_line[0] != mid):
+            stats.text_line = (mid, line)
+        if stats.turn_ended:
+            stats.last_message = stats.text_line[1] if stats.text_line and stats.text_line[0] == mid else None
         if stats.turn_ended:  # an ended turn has no client call open, even if a result never got written
             stats.open_tools.clear()
         if msg.get("model"):
@@ -95,7 +106,6 @@ def fold(stats: FileStats, entries: list[dict], skip_sidechain: bool) -> int:
             stats.effort = e["effort"]
         if e.get("advisorModel"):
             stats.advisor_model = e["advisorModel"]
-        mid = msg.get("id")
         usage = msg.get("usage")
         if mid and mid not in stats.seen_ids and isinstance(usage, dict):
             stats.seen_ids.add(mid)
@@ -171,7 +181,16 @@ def _fold_user(stats: FileStats, e: dict, content, ts) -> None:
         stats.awaiting_reply = True
     elif _is_prompt(content):
         stats.turn_ended = False
+        stats.last_message = None
         stats.awaiting_reply = not e.get("isCompactSummary") and not text.lstrip().startswith(NO_REPLY)
+
+
+def _first_line(content) -> str | None:
+    """The first non-blank line of an assistant message's text, stripped and cut to LAST_MESSAGE_MAX."""
+    for line in _text(content).splitlines():
+        if line.strip():
+            return " ".join(line.split())[:LAST_MESSAGE_MAX]
+    return None
 
 
 def _is_prompt(content) -> bool:

@@ -36,6 +36,7 @@ class Agent:
     state_from: Literal["rex", "transcript", "none"] = "transcript"  # where `status` came from ("none": no source)
     last_entry_at: str | None = None  # a root: its transcript's last entry's timestamp (for `idle 12m`)
     other_repo: bool = False  # a ship's root from an --also-repo (set by Fleet)
+    last_message: str | None = None  # a root: the first line of the message its last turn ended with (ship's log)
 
     @property
     def flagship(self) -> bool:

@@ -430,3 +430,11 @@ def agent_call_entry(tid):
     e = assistant("m-" + tid, OPUS, U, blocks=[agent_call(tid, "Review the diff")])
     e["message"]["stop_reason"] = "tool_use"
     return e
+
+
+def test_the_root_carries_the_line_its_turn_ended_with(tmp_path):
+    e = assistant("m1", OPUS, U, blocks=[{"type": "text", "text": "Merged the fix.\nDetails follow."}])
+    e["message"]["stop_reason"] = "end_turn"
+    write_jsonl(tmp_path / "sess1.jsonl", [e])
+    root = Watcher(tmp_path).poll().agents[0]
+    assert root.last_message == "Merged the fix."

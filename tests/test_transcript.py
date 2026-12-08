@@ -240,3 +240,39 @@ def test_a_monitor_timeout_is_capped_at_the_stale_bound():
                                                     result={"taskId": "m1", "timeoutMs": 10**12, "persistent": False})],
          skip_sidechain=False)
     assert s.watches == {"m1": epoch("2026-11-13T12:00:00.000Z") + 30 * 60}
+
+
+# ---- the ship's log: the first line of the message that ended the turn ----
+
+def test_a_turn_end_keeps_the_first_line_of_its_message():
+    s = FileStats()
+    fold(s, [user_text("go"), ended("\n  Built the parser.  \nMore detail here.")], skip_sidechain=True)
+    assert s.turn_ended and s.last_message == "Built the parser."
+
+
+def test_the_line_comes_from_an_earlier_entry_of_the_same_message():
+    text = assistant("m9", "claude-opus-5-5", U1, blocks=[{"type": "text", "text": "Done: tests pass."}])
+    tail = assistant("m9", "claude-opus-5-5", U1)  # the same message's last entry, with no text of its own
+    tail["message"]["stop_reason"] = "end_turn"
+    s = FileStats()
+    fold(s, [user_text("go"), text, tail], skip_sidechain=True)
+    assert s.last_message == "Done: tests pass."
+
+
+def test_a_new_prompt_clears_the_line_and_a_turn_without_text_has_none():
+    s = FileStats()
+    fold(s, [user_text("go"), ended("First turn.")], skip_sidechain=True)
+    fold(s, [user_text("again")], skip_sidechain=True)
+    assert s.last_message is None
+    bare = assistant("m-bare", "claude-opus-5-5", U1)
+    bare["message"]["stop_reason"] = "end_turn"
+    older = assistant("m-old", "claude-opus-5-5", U1, blocks=[{"type": "text", "text": "an earlier message"}])
+    fold(s, [older, bare], skip_sidechain=True)
+    assert s.turn_ended and s.last_message is None  # only the ending message's own text counts
+
+
+def test_the_line_is_capped():
+    from agent_panel.transcript import LAST_MESSAGE_MAX
+    s = FileStats()
+    fold(s, [user_text("go"), ended("x" * 10_000)], skip_sidechain=True)
+    assert len(s.last_message) == LAST_MESSAGE_MAX
