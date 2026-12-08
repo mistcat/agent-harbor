@@ -136,8 +136,32 @@ title and 2 items. When that room isn't there and the box has items, the table's
 and the harbor still don't both fit, Your turn wins only when it has items: the band gets every row below the table
 and the harbor hides. An empty box hides instead and the harbor keeps its 8 rows, so an empty box never hides the
 boats. In a pane too short for the harbor anyway, an empty box takes the rows below the table. An empty box never
-costs the table its second lines either. The table's rows never give way to the band. Later builds add the ship's log beside Your turn and an
-Up next row above it.
+costs the table its second lines either. The table's rows never give way to the band. A later build adds an Up next
+row above it.
+
+**The ship's log.** The band's right half lists the last fleet events, newest first, each with its time:
+
+| Event | Line |
+| --- | --- |
+| A ship's turn ended | `14:44 ✓ feat-23 checked in: <first line of its last message>` |
+| A ship turned blocked | `14:46 ⚑ def-41 blocked: <question>`, red while that same question waits |
+| An agent's merged worktree went away | `14:31 ⚓ feat-19 merged` |
+| A worktree appeared | `14:02 ⛵ feat-27 launched` |
+| The flagship called its advisor | `14:20 ◆ advisor call` (`×3` when several came at once) |
+
+A turn end can come from Rex (`done`) or from the transcript; either way it is one line. When Rex is first, the
+line gains the message's first line once the transcript catches up. That line is cut to 200 characters. The
+flagship's own turn ends and blocks are not listed: its pane is beside the panel. The log keeps the last 50 events
+in memory and shows up to 6. When the panel starts, the log lists only the ships blocked at that moment, timed from
+when they blocked; nothing else from before the start is rebuilt. Like the sounds, it treats what the panel finds at the start,
+and with its first Rex read, as no news.
+
+The log shows only once it has an event. From 90 columns it sits beside Your turn, the two halves split evenly with a
+column between them; until its first event, Your turn keeps the whole width. Narrower, it stacks below Your turn.
+Its rows come after Your turn's title and 2 items and after the table's second lines: it needs its title and 2
+events (fewer when it has fewer), then any rows left go first to Your turn and then to the log. It never takes the
+harbor's rows, with events or without, so it never hides the boats. When stacked rows are short, the log gives way
+before Your turn does.
 
 Quit with ctrl+q.
 
