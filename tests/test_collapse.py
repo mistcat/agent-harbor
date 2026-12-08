@@ -88,7 +88,7 @@ def test_every_connected_app_gets_it(world):
                        {"client_id": "client:app-2", "info": {"kind": "app"}, "connection_state": "connected"}]}
     log = fake_app(world, apps=two)
     new_ok(world, "a1")
-    assert [a[1] for a in actions(log)] == [APP, "client:app-2"]
+    assert sorted(a[1] for a in actions(log)) == [APP, "client:app-2"]  # side by side: any order
 
 
 @pytest.mark.parametrize("mode", ["fail", "hang"])
