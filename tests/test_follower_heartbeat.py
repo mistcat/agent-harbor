@@ -1,0 +1,124 @@
+"""The inbox follower's heartbeat: `--follow` writes <inbox>.heartbeat (pid, at, interval) at the start of each
+pass, atomically, and a failed write changes nothing the follower does. Uses the fake launcher of
+test_follower_app (no Rex server)."""
+import os
+import signal
+import stat
+import subprocess
+import time
+from pathlib import Path
+
+import pytest
+
+from tests.test_follower_app import Rig
+
+HELD_LAUNCHER = r"""#!/bin/sh
+d="$(cd "$(dirname "$0")" && pwd)"
+case "$1" in
+  __ships) while [ -e "$d/hold" ]; do sleep 0.05; done; cat "$d/ships.json" ;;
+  *) exit 2 ;;
+esac
+"""
+
+
+def beat_of(path: Path) -> dict:
+    return dict(line.split("=", 1) for line in path.read_text().splitlines())
+
+
+def wait_for(check, timeout=10):
+    end = time.monotonic() + timeout
+    while not check():
+        assert time.monotonic() < end, "timed out"
+        time.sleep(0.05)
+
+
+def start(rig: Rig, inbox: Path, interval="0.2") -> subprocess.Popen:
+    env = {k: v for k, v in os.environ.items() if not k.startswith("AGENT_SESSION_")}
+    env["AGENT_SESSION_COLLAPSE_AGENTS"] = "0"
+    return subprocess.Popen([str(rig.dir / "agent-session-inbox"), str(inbox), "--follow", "--interval", interval],
+                            env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+
+@pytest.fixture
+def rig(tmp_path):
+    r = Rig(tmp_path)
+    (r.dir / "agent-session").write_text(HELD_LAUNCHER)
+    procs = []
+    r.procs = procs
+    yield r
+    for p in procs:
+        if p.poll() is None:
+            p.kill()
+            p.wait()
+
+
+def test_a_beat_lands_at_the_start_of_a_pass_before_ships_answers(rig):
+    (rig.dir / "hold").touch()  # __ships hangs until this goes
+    p = start(rig, rig.inbox)
+    rig.procs.append(p)
+    hb = rig.inbox.parent / "inbox.heartbeat"
+    wait_for(hb.exists)
+    assert (rig.dir / "hold").exists()  # the first pass is still waiting on __ships
+    beat = beat_of(hb)
+    assert beat["pid"] == str(p.pid)
+    assert abs(int(beat["at"]) - time.time()) <= 2
+    assert float(beat["interval"]) == 0.2
+    (rig.dir / "hold").unlink()
+
+
+def test_a_long_interval_is_recorded(rig):
+    p = start(rig, rig.inbox, interval="30")
+    rig.procs.append(p)
+    hb = rig.inbox.parent / "inbox.heartbeat"
+    wait_for(hb.exists)
+    assert beat_of(hb)["interval"] == "30"
+
+
+def test_a_trailing_slash_on_the_inbox_still_puts_the_beat_beside_it(rig):
+    p = start(rig, Path(str(rig.inbox) + "/"))
+    rig.procs.append(p)
+    wait_for((rig.inbox.parent / "inbox.heartbeat").exists)
+    assert not list(rig.inbox.glob("*heartbeat*"))
+
+
+def test_the_beat_is_replaced_atomically(rig):
+    p = start(rig, rig.inbox)
+    rig.procs.append(p)
+    hb = rig.inbox.parent / "inbox.heartbeat"
+    wait_for(hb.exists)
+    old = rig.inbox.parent / "old-beat"
+    os.link(hb, old)  # a reader holding the old file
+    first = old.read_text()
+    wait_for(lambda: os.stat(hb).st_ino != os.stat(old).st_ino)  # a later pass renamed a new file over it
+    assert old.read_text() == first  # the old file was never rewritten in place
+    assert set(beat_of(hb)) == {"pid", "at", "interval"}
+    p.send_signal(signal.SIGTERM)
+    p.wait(timeout=5)
+    assert not [f for f in rig.inbox.parent.iterdir() if f.name.endswith(".tmp")]
+
+
+def run_briefly(rig: Rig, inbox: Path) -> tuple[str, str, int]:
+    """One follower with a report waiting, stopped after a few passes: what it printed and its exit code."""
+    inbox.mkdir(parents=True, exist_ok=True)
+    (inbox / "alpha-100").write_text("agent: alpha\n")
+    p = start(rig, inbox)
+    rig.procs.append(p)
+    time.sleep(1.2)
+    p.send_signal(signal.SIGTERM)
+    out, err = p.communicate(timeout=5)
+    return out, err, p.returncode
+
+
+def test_an_unwritable_directory_changes_nothing_the_follower_does(rig, tmp_path):
+    ok = run_briefly(rig, tmp_path / "ok" / "inbox")
+    assert (tmp_path / "ok" / "inbox.heartbeat").exists()
+    locked = tmp_path / "locked"
+    (locked / "inbox").mkdir(parents=True)
+    locked.chmod(stat.S_IRUSR | stat.S_IXUSR)  # the inbox stays writable; the beat beside it can't land
+    try:
+        bad = run_briefly(rig, locked / "inbox")
+    finally:
+        locked.chmod(0o755)
+    assert not (locked / "inbox.heartbeat").exists()
+    assert bad == ok
+    assert ok[0].startswith("== alpha-100\n") and ok[1] == ""

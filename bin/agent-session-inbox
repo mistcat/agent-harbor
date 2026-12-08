@@ -39,6 +39,14 @@
 # off after 10 seconds (its rex calls take about 2 s at most), and never changes what the follower
 # prints or when.
 # It needs the Rex app with Remote Control on; without it the calls do nothing.
+#
+# `--follow` also writes a heartbeat, so the controller's panel can show whether a follower is running.
+# At the start of each pass, before the __ships call, it writes <inbox>.heartbeat: the inbox path with
+# any trailing slash dropped, plus ".heartbeat" (beside the inbox, in the state dir by default). It
+# holds three lines: pid=<the follower's pid>, at=<epoch seconds>, interval=<--interval>. The write is a
+# temp file in the same directory, then mv. A write that fails is skipped silently and changes nothing
+# else. The file stays when the follower exits: its age is the signal, so a follower killed with
+# `kill -9` reads as stopped too.
 set -euo pipefail
 
 die() { echo "agent-session: $*" >&2; exit 1; }
@@ -311,6 +319,17 @@ report_blocked() { # one pass: an inbox report for each agent newly blocked in R
   done
 }
 
+BEAT="$INBOX" # the heartbeat file: the inbox path, without trailing slashes, plus .heartbeat
+while [[ "$BEAT" == */ && "$BEAT" != / ]]; do BEAT="${BEAT%/}"; done
+BEAT="$BEAT.heartbeat"
+
+beat() { # beat <interval>: write the heartbeat (see the header), atomically; never fails, never prints
+  local tmp="$BEAT.$$.tmp"
+  { mkdir -p "$(dirname "$BEAT")" &&
+      printf 'pid=%s\nat=%s\ninterval=%s\n' "$$" "$(date +%s)" "$1" >"$tmp" &&
+      mv -f "$tmp" "$BEAT" || rm -f "$tmp"; } 2>/dev/null || true
+}
+
 follow_inbox() { # follow_inbox <interval>: print reports as they land until SIGINT/SIGTERM
   local interval="$1" sleeper=""
   # A __ships call may take the larger of 10 seconds or 3 intervals; past that the pass skips it.
@@ -323,6 +342,7 @@ follow_inbox() { # follow_inbox <interval>: print reports as they land until SIG
     jobdir="$(mktemp -d "${TMPDIR:-/tmp}/agent-session-app.XXXXXX")" || COLLAPSE=0
   fi
   while [[ "$stop" == 0 ]]; do
+    beat "$interval"
     report_blocked || true
     [[ "$stop" == 0 ]] || break # a stopping follower claims nothing more
     print_inbox
