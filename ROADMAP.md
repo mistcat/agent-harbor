@@ -2,8 +2,9 @@
 
 ## Next
 
-- Panel and Rex integration: see `ai-ops/specs/2026-12-06-panel-rex-integration-design.md` (approved 2026-12-06; plan: `ai-ops/plans/2026-12-06-panel-rex-integration.md`).
-- Fleet queue: see `ai-ops/specs/2026-12-04-fleet-queue-design.md` (approved 2026-12-06; plan drafted on `agent/queue`, built on the panel and Rex work's Phase 1).
+- Panel and Rex integration, Phases 2 to 4: see `ai-ops/specs/2026-12-06-panel-rex-integration-design.md` and `ai-ops/plans/2026-12-06-panel-rex-integration.md`. Phase 1 is merged (2026-12-07). The plan's later phases still cite the README lines that moved to `docs/agent-panel.md`; re-check cites before briefing each phase.
+- Fleet queue: see `ai-ops/specs/2026-12-04-fleet-queue-design.md` (approved 2026-12-06; plan drafted on `agent/queue`, built on Phase 1). Fold `ai-ops/specs/2026-12-07-up-next-and-roadmap-source.md` into it first: the block is called Up next, and a `roadmap-file` source reads a table in `ROADMAP.md`.
+- The follower writes a heartbeat file each poll, and the panel header shows `inbox watching` or `inbox not watching`, so a monitor that expired unnoticed is visible. After the `tests-tab-optional` merge, since both edit `bin/agent-session-inbox`.
 
 ## Later
 
@@ -14,6 +15,9 @@
 - A shared fleet snapshot, so each of N+1 panels stops reading every ship's transcripts. Not urgent at today's fleet sizes.
 - Palette actions: "Jump to Agent" and "Peek" lists with state and message (`rex.ui.pick` subtitles).
 - More panel metadata: burn rate and session age, mode and advisor per ship, task name from the terminal title, restore health, subagent type in the tree.
+- Panel cost per poll: `ship_at` and `_strays` call `os.path.samefile` on every ship every 0.5 s (about N squared stats), and a change in stray ships can run a second `git worktree list` inside one poll. Match paths once per Rex read. Not urgent at today's fleet sizes.
+- Cleanups in the inbox follower and `new` (from the `tests-tab-optional` review): the collapse setting costs an extra `rex do` round trip when it could ride on the existing `inbox` step; the `__ships` and `__app` calls each carry a copy of the same kill-the-child loop; the follower's job and ownership state is held in delimited strings; `new` waits up to about 2 s after its summary for the collapse.
+- An optional default model and advisor for agents (`AGENT_MODEL`, `AGENT_ADVISOR`), next to `CONTROLLER_MODEL`. Today only the controller gets a default; an agent gets Claude Code's own unless `--model` or `--advisor` is passed.
 - agent-panel reaps finished sound players promptly (they linger as zombies until that sound plays again; harmless now that the launchers don't use pgrep).
 
 ## Known minor issues
@@ -22,6 +26,7 @@ None open.
 
 ## Done
 
+- Panel and Rex integration, Phase 1 (2026-12-07). Every ship Rex lists has a row, with or without a transcript. A dim second line under a ship shows what Rex knows (the blocked question, time waited, `session closed`), and the header marks Rex status as stale or missing. Rex's `working` and `done` decide running and idle when its read is fresh, and the transcript is the fallback and wins when a `working` record outlived its Claude. `__ships --json` returns the whole status record, with child records, and reads through one `session.attach_all`. A ship that joins after the panel starts sounds once; one already blocked or ended at start stays silent. `--also-repo` ships get Rex status. The live check of Claude's status record, the Stop hook input and the event stream is in `ai-ops/local-config/rex-lua-notes.md`.
 - README images (2026-12-07). The harbor GIFs are re-rendered with the current pier hulls and role labels. A still of
   the whole panel and a sketch of a roadmap board are drawn from a made-up fleet by scripts, replacing a screenshot
   of a real session.
