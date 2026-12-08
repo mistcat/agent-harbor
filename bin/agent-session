@@ -34,7 +34,8 @@
 # `done` closes the Rex session, removes the worktree and deletes the branch if it's
 # merged into the local base branch (the controller merges agent branches locally; with
 # MERGE_TARGET=origin, into origin/<base>). It refuses on uncommitted or unmerged work, or a
-# detached HEAD with commits not on origin/<base>, unless --force.
+# detached HEAD with commits not on the merge target (the local base, or with MERGE_TARGET=origin
+# origin/<base>), unless --force.
 #
 # `new --brief` opens a read-only analysis session on a detached checkout of the same start
 # (origin/<base>, or the local base when it is ahead; needs a prompt; not with --branch or

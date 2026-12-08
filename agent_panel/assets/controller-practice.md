@@ -143,5 +143,5 @@ Agent branches merge locally into the base branch unless the project uses PRs.
 
 ## End of day
 
-- `agent-session ls`, then `done` every merged session.
+- `agent-session ls`, then `done` every merged session (skip `(not managed)` rows).
 - `agent-session inbox` to clear unread reports.

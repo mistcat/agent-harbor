@@ -174,12 +174,15 @@ it and the age of the beat, so a follower killed with `kill -9` reads as stopped
 
 A report holds the agent's last message, from the hook input or, failing that, the last assistant text in
 its transcript (so a stop that ends on a tool call repeats the last thing the agent said). A stop with no
-message at all writes no report. The file keeps the whole message, up to 2,000 lines; a longer one keeps its first
-2,000 and ends with `… N more lines cut: a report keeps the first 2000 lines`.
+message at all writes no report. The file keeps the whole message, up to 2,000 lines and 1 MiB. A longer one keeps
+what fits and ends with `… N more lines cut: a report keeps the first 2000 lines`, or `… N more bytes cut: a report
+keeps the first 1 MiB`. A cut falls between lines, or inside the first line at a character when that line alone is
+too long.
 
-`inbox`, `--wait`, `--follow` and `--peek` print the first 80 lines of a report (counting its `agent:` and `time:`
-lines). A longer report then gets one more line, `… N more lines: <path>`, naming the file that holds all of it: the
-archived copy in `inbox/read/`, or for `--peek` the unread one. A report of 80 lines or fewer prints whole.
+`inbox`, `--wait`, `--follow` and `--peek` print a report whole when it fits 80 lines and 16 KiB (counting its
+`agent:` and `time:` lines). A longer one prints what fits, cut the same way, then one more line naming the file that
+holds all of it: `… N more lines: <path>`, or `… N more bytes: <path>` when the byte limit cut it. The path is the
+archived copy in `inbox/read/`, or for `--peek` the unread one.
 
 Read the output with something that keeps reading until the command ends, such as a terminal or
 Claude Code's Monitor tool, not `| head`. A report counts as read once it is written to the output: if the
@@ -254,10 +257,12 @@ Per-project settings, hooks and the opt-in are in [project-config.md](project-co
 Right after `git worktree add`, `new` saves the inbox path in the worktree's own git dir (`agent-session-inbox`), so
 even a `new` killed during setup leaves a worktree `done --force` can finish. A worktree whose git dir holds that file or
 a saved Rex ID (`agent-session-rex-id`) counts as made by `agent-session`. A `.env` doesn't count, because it can be
-copied from an agent's worktree; nothing a user copies reaches the git dir. `ls` lists every linked worktree of the
-repo except the main checkout (one `git worktree list`), and marks the others (a hand-made `release-*` one, say) `(not managed)` in place of the
-Rex column. Those in `../<repo>-worktrees/` sort by name with the agents; any elsewhere follow, by path. A worktree
-whose folder is gone isn't listed. `done` leaves the others alone, and on one it says `<name> wasn't made by agent-session; not touching it (remove it with: git worktree remove
+copied from an agent's worktree; nothing a user copies reaches the git dir. `ls` lists every worktree of the repo
+except the main checkout. Its agents are the ones the panel shows, so the two agree even when git's record of a folder
+is stale. The others, from `git worktree list` (a hand-made `release-*` one, say), say `(not managed)` in place of the
+Rex column. Those in `../<repo>-worktrees/` sort by name with the agents; any elsewhere follow, by path, and one of
+those that `new` made (an agent moved with `git worktree move`) shows its Rex state. A worktree git marks prunable, its
+folder gone, isn't listed. `done` leaves the others alone, and on one it says `<name> wasn't made by agent-session; not touching it (remove it with: git worktree remove
 <path>)`. `done` also refuses a name whose path isn't
 exactly `<worktrees>/<name>`, is a symlink, or isn't a linked worktree of this repo.
 

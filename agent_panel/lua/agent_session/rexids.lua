@@ -140,7 +140,8 @@ end
 -- Whether `new` made this worktree: a non-empty agent-session-inbox (every `new` writes it, right
 -- after `git worktree add`) or agent-session-rex-id in the worktree's own git dir. Git-dir files
 -- only: a .env can be copied from an agent's worktree, the private git dir can't. A worktree made
--- by hand (a release-* one) has neither, and `ls`, `__ships` and `done` leave it alone. gd: as
+-- by hand (a release-* one) has neither: `__ships` leaves it out, `ls` marks it "(not managed)" and
+-- `done` refuses it. gd: as
 -- git_dir_file's; either way the git dir is looked up once for both files.
 function M.made_by_us(worktree, gd)
   gd = gd or util.git_dir(worktree)
