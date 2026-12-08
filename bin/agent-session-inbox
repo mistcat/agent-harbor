@@ -109,7 +109,7 @@ LAUNCHER="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/agent-session"
 stop=0        # set by follow_inbox's trap
 ships_pid=""  # the __ships call in flight, if any
 SHIPS_TICKS=100 # how long one __ships call may take, in tenths of a second (follow_inbox sets it)
-COLLAPSE="${AGENT_SESSION_COLLAPSE_AGENTS:-0}" # COLLAPSE_AGENTS, from bin/agent-session
+COLLAPSE="${AGENT_SESSION_COLLAPSE_AGENTS:-1}" # COLLAPSE_AGENTS, from bin/agent-session (default 1, as the key)
 expanded=$'\n' # "<name>\t<session id>" lines: the agents this follower unfurled, in this run only
 
 app_action() { # app_action expand|collapse <session id>: in the background, bounded, silent (see the header)

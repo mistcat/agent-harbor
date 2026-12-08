@@ -117,3 +117,21 @@ def test_blocked_agent_without_updated_at_gets_no_report_and_no_expand(rig):
     assert not (rig.state / "blocked" / "a1").exists()
     assert rig.log() == []
     assert rig.stop() == 0
+
+
+# ---- 4: the follower's default is COLLAPSE_AGENTS's default, 1 ---------------------------------------
+
+def test_follower_unfurls_by_default_without_the_variable(rig):
+    rig.set_ships([ship("a1", "session:s1")])
+    rig.start()
+    rig.wait_log(lambda log: "end expand session:s1" in log)
+    assert rig.stop() == 0
+
+
+def test_follower_with_collapse_0_runs_nothing(rig):
+    rig.set_ships([ship("a1", "session:s1")])
+    rig.start("0")
+    time.sleep(1.5)
+    assert rig.log() == []
+    assert reports(rig)  # still reported
+    assert rig.stop() == 0
