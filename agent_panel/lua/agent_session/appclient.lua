@@ -1,19 +1,22 @@
 -- A session action (session.collapse, session.expand) on every connected Rex app, the way the CLI
 -- runs a client action: `rex client ls --json`, then `rex -C <app> do <action> session_id=<id>` for
 -- each app client. Every app, since each keeps its own sidebar. Best effort and silent: no app,
--- Remote Control off, a failed or slow call never fails (or prints from) the command. Each call
--- is cut off after TIMEOUT seconds.
+-- Remote Control off, a failed or slow call never fails (or prints from) the command.
+-- Bounded to about 2 s in all: the listing gets LIST_TIMEOUT, then the apps' calls run side by side,
+-- each waited for up to WAIT seconds (they started together) and killed if still running.
 local util = require("agent_session.util")
 
 local M = {}
 
-M.TIMEOUT = 2
+M.LIST_TIMEOUT = 1
+M.TIMEOUT = 1 -- each app's call: Rex TERMs it after this
+M.WAIT = 1.2  -- how long to wait for each; past it the call is killed
 
 -- The IDs of the connected app clients; none when the listing fails.
 local function apps()
   local ids = {}
   pcall(function()
-    local r = util.run({ "rex", "client", "ls", "--json" }, { stderr = false, timeout = M.TIMEOUT })
+    local r = util.run({ "rex", "client", "ls", "--json" }, { stderr = false, timeout = M.LIST_TIMEOUT })
     if not r.ok then return end
     local data = rex.json.decode(r.stdout)
     local clients = type(data) == "table" and data.clients
@@ -27,11 +30,26 @@ local function apps()
   return ids
 end
 
+local function discard() end
+
+-- True when at least one app did it; false otherwise (no app, or every call failed or hung).
 function M.session_action(action, session_id)
+  local started = {}
   for _, id in ipairs(apps()) do
-    pcall(util.run, { "rex", "-C", id, "do", action, "session_id=" .. session_id },
-          { stdout = false, stderr = false, timeout = M.TIMEOUT })
+    local ok, h = pcall(rex.exec.start, { "rex", "-C", id, "do", action, "session_id=" .. session_id },
+                        { cwd = util.args.cwd, stdout = discard, stderr = discard, timeout = M.TIMEOUT })
+    if ok and h then started[#started + 1] = h end
   end
+  local done = false
+  for _, h in ipairs(started) do
+    local ok, r = pcall(h.wait, h, M.WAIT)
+    if ok and type(r) == "table" and r.ok then
+      done = true
+    elseif ok and r == nil then
+      pcall(h.kill, h, "SIGKILL")
+    end
+  end
+  return done
 end
 
 return M

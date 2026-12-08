@@ -6,6 +6,7 @@ A private server has no app, so a `rex` wrapper ahead of the test shim on PATH s
 else goes through to the shim and the private server.
 """
 import json
+import subprocess
 import sys
 import time
 
@@ -137,3 +138,22 @@ def test_inbox_step_prints_only_the_path(world):
 def test_collapse_agents_step_prints_the_setting(world, line, value):
     write_config(world, "config", line)
     assert lua_step(world, "__collapse_agents") == value + "\n"
+
+
+def test_ready_prints_first_and_the_collapse_is_bounded(world):
+    two = {"clients": [*LISTING["clients"],
+                       {"client_id": "client:app-2", "info": {"kind": "app"}, "connection_state": "connected"}]}
+    log = fake_app(world, "hang", apps=two)
+    p = subprocess.Popen([str(SESSION), "new", "a1"], cwd=world.repo, env=world.env, text=True,
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    ready_at = None
+    for line in p.stdout:
+        if line.startswith("Ready.") and ready_at is None:
+            ready_at = time.monotonic()
+    p.wait(timeout=30)
+    done_at = time.monotonic()
+    assert p.returncode == 0, p.stderr.read()
+    assert ready_at is not None
+    assert len(actions(log)) == 2
+    # The two hung calls ran side by side after the summary, and were cut off together.
+    assert 0.6 <= done_at - ready_at < 2.5, done_at - ready_at

@@ -8,10 +8,17 @@ local appclient = require("agent_session.appclient")
 
 local LS = { "rex", "client", "ls", "--json" }
 
+-- rex.exec stays the helper's (it answers the listing); rex.exec.start is stubbed here. Each start and
+-- wait goes into `events`, so a test can see every call start before any is waited for.
+local base_exec = rex.exec
+local events, killed
+
 -- session_action against a canned `rex client ls --json` (decoded by a stub: plain Lua has no JSON).
--- perform(argv) answers each action's exec; returns every argv run, and the stderr written.
+-- opts.perform(argv) answers each started action: a result, "hang" (never ends) or an error.
+-- Returns every argv run (the listing, then each action), the stderr written and the result.
 local function run_with(listing, opts)
   opts = opts or {}
+  events, killed = {}, {}
   rex.json = { decode = function(text)
     lu.assertEquals(text, "LISTING")
     return listing
@@ -20,14 +27,29 @@ local function run_with(listing, opts)
     if argv[2] == "client" then
       return { ok = opts.list_ok ~= false, code = 0, stdout = "LISTING", stderr = "" }
     end
-    if opts.perform then return opts.perform(argv) end
-    return { ok = true, code = 0, stdout = "", stderr = "" }
+    error("actions are started, not run: " .. table.concat(argv, " "))
   end
-  local err = H.stderr_of(function() appclient.session_action(opts.action or "session.collapse", "session:s1") end)
-  rex.json = nil
+  rex.exec = setmetatable({ start = function(argv, o)
+    H.exec_calls[#H.exec_calls + 1] = { argv = argv, opts = o }
+    events[#events + 1] = "start " .. argv[3]
+    if opts.start_fails == argv[3] then return nil, "spawn failed" end
+    local answer = opts.perform and opts.perform(argv) or { ok = true, code = 0, stdout = "", stderr = "" }
+    return { pid = 1,
+             wait = function(self, secs)
+               events[#events + 1] = "wait " .. argv[3] .. " " .. tostring(secs)
+               if answer == "hang" then return nil, "timeout" end
+               return answer
+             end,
+             kill = function(self, sig) killed[#killed + 1] = argv[3] .. " " .. tostring(sig) end }
+  end }, { __call = function(_, argv, o) return base_exec(argv, o) end })
+  local result
+  local err = H.stderr_of(function()
+    result = appclient.session_action(opts.action or "session.collapse", "session:s1")
+  end)
+  rex.json, rex.exec = nil, base_exec
   local argvs = {}
   for _, c in ipairs(H.exec_calls) do argvs[#argvs + 1] = c.argv end
-  return argvs, err
+  return argvs, err, result
 end
 
 local APPS = { clients = {
@@ -43,24 +65,36 @@ TestAppClient = {}
 function TestAppClient:setUp() H.reset() end
 
 function TestAppClient:test_runs_the_action_on_every_connected_app()
-  local argvs, err = run_with(APPS)
+  local argvs, err, result = run_with(APPS)
   lu.assertEquals(argvs, {
     LS,
     { "rex", "-C", "c-app", "do", "session.collapse", "session_id=session:s1" },
     { "rex", "-C", "c-app2", "do", "session.collapse", "session_id=session:s1" },
   })
   lu.assertEquals(err, "")
+  lu.assertTrue(result)
 end
 
-function TestAppClient:test_every_call_is_bounded_and_quiet()
+function TestAppClient:test_the_apps_run_in_parallel_within_a_bound()
   run_with(APPS)
-  lu.assertEquals(H.exec_calls[1].opts.timeout, appclient.TIMEOUT)
+  -- Both started before either is waited for: the total is one action's time, not one per app.
+  lu.assertEquals(events, { "start c-app", "start c-app2", "wait c-app " .. appclient.WAIT,
+                            "wait c-app2 " .. appclient.WAIT })
+  lu.assertEquals(H.exec_calls[1].opts.timeout, appclient.LIST_TIMEOUT)
   lu.assertEquals(H.exec_calls[1].opts.stderr, false)
-  for i = 2, 3 do
-    local o = H.exec_calls[i].opts
-    lu.assertEquals({ o.timeout, o.stdout, o.stderr }, { appclient.TIMEOUT, false, false })
-  end
-  lu.assertTrue(appclient.TIMEOUT <= 3)
+  lu.assertEquals(H.exec_calls[2].opts.timeout, appclient.TIMEOUT)
+  lu.assertTrue(appclient.LIST_TIMEOUT + appclient.WAIT <= 2.5)
+end
+
+function TestAppClient:test_a_hung_action_is_killed_and_the_rest_still_count()
+  local argvs, err, result = run_with(APPS, { perform = function(argv)
+    if argv[3] == "c-app" then return "hang" end
+    return { ok = true, code = 0, stdout = "", stderr = "" }
+  end })
+  lu.assertEquals(#argvs, 3)
+  lu.assertEquals(killed, { "c-app SIGKILL" })
+  lu.assertEquals(err, "")
+  lu.assertTrue(result)
 end
 
 function TestAppClient:test_expand_is_the_same_call()
@@ -69,37 +103,39 @@ function TestAppClient:test_expand_is_the_same_call()
 end
 
 function TestAppClient:test_no_app_or_no_listing_runs_nothing_more()
-  lu.assertEquals(run_with({ clients = {} }), { LS })
-  H.reset()
-  lu.assertEquals(run_with(nil), { LS })
-  H.reset()
-  lu.assertEquals(run_with({ clients = "junk" }), { LS })
-  H.reset()
-  lu.assertEquals(run_with({ clients = { "junk", { info = "x" } } }), { LS })
-  H.reset()
-  lu.assertEquals(run_with(APPS, { list_ok = false }), { LS })
+  for _, case in ipairs({ { { clients = {} } }, { nil }, { { clients = "junk" } },
+                          { { clients = { "junk", { info = "x" } } } }, { APPS, { list_ok = false } } }) do
+    H.reset()
+    local argvs, _, result = run_with(case[1], case[2])
+    lu.assertEquals(argvs, { LS })
+    lu.assertFalse(result)
+  end
 end
 
-function TestAppClient:test_a_failing_app_is_skipped_quietly_and_the_next_still_runs()
-  local argvs, err = run_with(APPS, { perform = function(argv)
-    if argv[3] == "c-app" then return { ok = false, code = 1, stdout = "", stderr = "Error: refused" } end
-    return { ok = true, code = 0, stdout = "", stderr = "" }
-  end })
-  lu.assertEquals(#argvs, 3)
+function TestAppClient:test_failures_are_quiet_and_reported_as_false()
+  local fail = { ok = false, code = 1, stdout = "", stderr = "Error: refused" }
+  local _, err, result = run_with(APPS, { perform = function() return fail end })
   lu.assertEquals(err, "")
+  lu.assertFalse(result)
   H.reset()
-  argvs, err = run_with(APPS, { perform = function(argv)
-    if argv[3] == "c-app" then error("exec blew up") end
-    return { ok = true, code = 0, stdout = "", stderr = "" }
+  _, err, result = run_with(APPS, { perform = function(argv)
+    if argv[3] == "c-app" then error("wait blew up") end
+    return fail
   end })
-  lu.assertEquals(#argvs, 3)
   lu.assertEquals(err, "")
+  lu.assertFalse(result)
+  H.reset()
+  _, err, result = run_with(APPS, { start_fails = "c-app" })
+  lu.assertEquals(err, "")
+  lu.assertTrue(result) -- c-app2 still worked
 end
 
 function TestAppClient:test_a_broken_exec_never_raises()
   H.exec_handler = function() error("exec blew up") end
-  local err = H.stderr_of(function() appclient.session_action("session.collapse", "session:s1") end)
+  local result
+  local err = H.stderr_of(function() result = appclient.session_action("session.collapse", "session:s1") end)
   lu.assertEquals(err, "")
+  lu.assertFalse(result)
 end
 
 os.exit(lu.LuaUnit.run())

@@ -287,9 +287,6 @@ function M.new(args, cfg, usage)
   -- Set up: from here a signal (say while the summary prints) must undo nothing, so tell the
   -- launcher before printing anything more.
   util.journal("finished")
-  -- Last, with every tab open: fold the session away in the Rex app's sidebar (the panel's boats
-  -- show what each agent is doing). Best effort and silent (appclient).
-  if cfg.collapse_agents == "1" then appclient.session_action("session.collapse", sid) end
 
   io.stdout:write("\n",
     "Ready.\n",
@@ -301,6 +298,10 @@ function M.new(args, cfg, usage)
   io.stdout:write(
     "  rex:       ", sid, " (", cfg.prefix, name, ")\n",
     "Tear down with: agent-session done ", name, "\n")
+  io.stdout:flush()
+  -- Last, after the summary, with every tab open: fold the session away in the Rex app's sidebar
+  -- (the panel's boats show what each agent is doing). Best effort, silent, about 2 s at most (appclient).
+  if cfg.collapse_agents == "1" then appclient.session_action("session.collapse", sid) end
   return 0
 end
 
