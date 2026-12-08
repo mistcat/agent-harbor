@@ -45,8 +45,8 @@
 # any trailing slash dropped, plus ".heartbeat" (beside the inbox, in the state dir by default). It
 # holds three lines: pid=<the follower's pid>, at=<epoch seconds>, interval=<--interval>. The write is a
 # temp file in the same directory, then mv. A write that fails is skipped silently and changes nothing
-# else. The file stays when the follower exits: its age is the signal, so a follower killed with
-# `kill -9` reads as stopped too.
+# else. The file stays when the follower exits: the panel judges the pid in it and the beat's age, so a
+# follower killed with `kill -9` reads as stopped too.
 set -euo pipefail
 
 die() { echo "agent-session: $*" >&2; exit 1; }

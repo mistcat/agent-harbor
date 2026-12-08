@@ -157,8 +157,8 @@ monitor expires after 30 minutes at most, so the controller starts it again each
 start of each pass it writes `<inbox>.heartbeat`, a file beside the inbox (in `<state>` unless
 `AGENT_SESSION_INBOX` moves the inbox). It holds the follower's pid, the time of the beat in epoch seconds and
 its `--interval`, one `key=value` per line. The follower writes it through a temp file and `mv`. A write that
-fails changes nothing else the follower does. The file stays after the follower exits, because its age is the
-signal: a follower killed with `kill -9` reads as stopped once the file is old enough.
+fails changes nothing else the follower does. The file stays after the follower exits. The panel checks the pid in
+it and the age of the beat, so a follower killed with `kill -9` reads as stopped too.
 
 A report holds the agent's last message, from the hook input or, failing that, the last assistant text in
 its transcript (so a stop that ends on a tool call repeats the last thing the agent said). A stop with no
