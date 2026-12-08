@@ -16,7 +16,7 @@ from agent_panel.fleet import Fleet
 from agent_panel.session import Snapshot, Watcher
 from agent_panel.sound import Attention, Boomer, FleetCalls
 from agent_panel.rexstatus import REX_LATE_S, STALE_S
-from agent_panel.tree import DETAIL_PREFIX, fmt_age, render_tree
+from agent_panel.tree import fmt_age, render_tree, table_rows
 
 POLL_S = 0.5
 TREE_MAX_FRAC = 0.6
@@ -118,6 +118,7 @@ class AgentPanelApp(App):
         self._timer = None
         self._last_tick = time.monotonic()
         self._shown: dict[str, Text] = {}  # last content per widget, so unchanged frames cost nothing
+        self._turn = None  # Your turn's items from the last poll (a controller's panel), else None
 
     def compose(self) -> ComposeResult:
         yield Static("agent-panel", id="header")
@@ -142,6 +143,9 @@ class AgentPanelApp(App):
             self.snapshot = self.watcher.poll() if self.watcher else None
         except Exception:  # a transcript shape we didn't expect: keep the last view, retry next tick
             pass
+        # Your turn's items, worked out once a poll rather than on every frame (their ages move by the second).
+        snap = self.snapshot
+        self._turn = your_turn_items(snap, time.time()) if snap is not None and snap.controller else None
         self.paint()  # first, so the main boat exists to fire from
         if self.snapshot and self.snapshot.new_shots:
             self.fire_shots(self.snapshot.new_shots)
@@ -212,24 +216,19 @@ class AgentPanelApp(App):
         now = time.time()
         height = self.size.height
         cap = tree_max_lines(height)
+        items = self._turn if snap.controller else None
+        if items and cap is not None:
+            # The harbor's rows, then the band's minimum, come before the table's second lines: the table's cap
+            # leaves them room, so second lines (never rows) give way in the one render. When the rows alone leave
+            # no room for the harbor, it hides anyway and only the band's minimum is kept. An empty Your turn never
+            # costs them.
+            minimum = your_turn_min_rows(len(items))
+            both = height - 1 - MIN_HARBOR_ROWS - minimum
+            cap = min(cap, max(both if table_rows(agents) <= both else height - 1 - minimum, 1))
         rendered = render_tree(agents, width, self.frame, snap.advisor_model, now=now, max_lines=cap)
         band = 0
-        if snap.controller:
-            items = your_turn_items(snap, now)
-            want, minimum = your_turn_rows(len(items)), your_turn_min_rows(len(items))
-            band = band_rows(height, self._tree_h(rendered), want, minimum)
-            if band == 0 and items and cap is not None:
-                # The band's minimum comes before the table's second lines: drop those (never a row) to make room,
-                # when the table has some and the rows alone leave room. An empty Your turn never costs them.
-                lines = rendered.plain.split("\n")
-                rows_only = len(lines) - sum(line.startswith(DETAIL_PREFIX) for line in lines)
-                fit = height - 1 - MIN_HARBOR_ROWS - minimum
-                if rows_only < len(lines) and rows_only <= fit:
-                    tight = render_tree(agents, width, self.frame, snap.advisor_model, now=now,
-                                        max_lines=min(cap, max(fit, 1)))
-                    band = band_rows(height, self._tree_h(tight), want, minimum)
-                    if band:
-                        rendered = tight
+        if items is not None:
+            band = band_rows(height, self._tree_h(rendered), your_turn_rows(len(items)), your_turn_min_rows(len(items)))
             if band:
                 self.paint_band(items, band, snap.todo is not None)
         self.query_one("#band").display = band > 0

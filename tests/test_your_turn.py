@@ -110,7 +110,7 @@ def test_the_budget():
     assert band_rows(40, 10, want=5, minimum=3) == 5
     assert band_rows(40, 10, want=30, minimum=3) == 21
     assert band_rows(1 + 10 + MIN_HARBOR_ROWS + 3, 10, want=5, minimum=3) == 3
-    assert band_rows(1 + 10 + MIN_HARBOR_ROWS + 2, 10, want=5, minimum=3) == 0  # below its minimum: hidden
+    assert band_rows(1 + 10 + 2, 10, want=5, minimum=3) == 0  # below its minimum: hidden
     assert band_rows(0, 0, want=5, minimum=3) == 0  # before layout
 
 
@@ -143,9 +143,9 @@ def test_an_agents_panel_has_no_band():
     assert not out["band"] and out["harbor_h"] == 24 - 1 - 1
 
 
-def test_a_short_pane_hides_the_band_and_the_harbor_keeps_its_rows():
+def test_a_pane_too_short_for_both_gives_the_band_its_rows_and_hides_the_harbor():
     out = run_app(snap([ag("main", None, 0, "main")], [ask(1, "x", 5), ask(2, "y", 4)]), (80, 1 + 1 + MIN_HARBOR_ROWS + 2))
-    assert not out["band"] and out["harbor"] and out["harbor_h"] == MIN_HARBOR_ROWS + 2
+    assert out["band"] and out["band_h"] == 3 and not out["harbor"]
 
 
 def test_second_lines_give_way_before_the_band_hides():
@@ -212,35 +212,81 @@ def test_the_app_says_when_the_list_was_never_read():
 def test_when_the_harbor_cant_have_its_rows_the_band_gets_what_is_left():
     assert band_rows(1 + 2 + 5, 2, want=4, minimum=3) == 4  # 5 rows: no harbor anyway
     assert band_rows(1 + 2 + 2, 2, want=4, minimum=3) == 0  # below the band's minimum too
-    assert band_rows(1 + 2 + MIN_HARBOR_ROWS + 1, 2, want=4, minimum=3) == 0  # the harbor fits: it keeps its rows
+    assert band_rows(1 + 2 + MIN_HARBOR_ROWS + 1, 2, want=4, minimum=3) == 4  # no room for both: the band, no harbor
+    assert band_rows(1 + 2 + MIN_HARBOR_ROWS + 3, 2, want=4, minimum=3) == 3  # both: the harbor keeps its 8
     out = run_app(snap([ag("main", None, 0, "main")], [ask(1, "x", 5), ask(2, "y", 4)]), (80, 1 + 1 + 5))
     assert out["band"] and out["band_h"] == 3 and not out["harbor"]
 
 
-def test_an_empty_your_turn_never_costs_the_table_its_second_lines():
-    ships = [blocked(f"s{i}", "a question", 60, controller=True) for i in range(3)]  # not items: controller rows
-    agents = [ag("main", None, 0, "main", status="idle"), *ships]
-    # 4 rows and 3 second lines, then the harbor's rows and one spare: too few for even an empty band (2 rows),
-    # which dropping the second lines would have made room for.
-    out = run_app(snap(agents, []), (80, 1 + 7 + MIN_HARBOR_ROWS + 1))
-    assert out["tree"].count("↳") == 3 and not out["band"] and out["harbor_h"] == MIN_HARBOR_ROWS + 1
-
-
-def test_the_table_is_drawn_twice_only_when_that_can_help(monkeypatch):
+def test_an_empty_your_turn_never_costs_the_table_its_second_lines(monkeypatch):
     import agent_panel.app as app_mod
-    calls = []
+    caps = []
     real = app_mod.render_tree
-    monkeypatch.setattr(app_mod, "render_tree", lambda *a, **k: calls.append(k.get("max_lines")) or real(*a, **k))
-    # No second lines to drop: one render per paint.
-    run_app(snap([ag("main", None, 0, "main")], [ask(1, "x", 5), ask(2, "y", 4)]), (80, 1 + 1 + MIN_HARBOR_ROWS + 2))
-    assert calls and set(calls) == {app_mod.tree_max_lines(1 + 1 + MIN_HARBOR_ROWS + 2)}
+    monkeypatch.setattr(app_mod, "render_tree", lambda *a, **k: caps.append(k.get("max_lines")) or real(*a, **k))
+    ships = [blocked(f"s{i}", "a question", 60, controller=True) for i in range(3)]  # not items: controller rows
+    height = 12
+    run_app(snap([ag("main", None, 0, "main", status="idle"), *ships], []), (80, height))
+    assert caps and set(caps) == {app_mod.tree_max_lines(height)}
+
+
+def test_the_table_is_drawn_once_per_paint_and_items_are_worked_out_per_poll(monkeypatch):
+    import agent_panel.app as app_mod
+    import agent_panel.tree as tree_mod
+    renders, works, polls = [], [], []
+    real_render, real_items = app_mod.render_tree, app_mod.your_turn_items
+    monkeypatch.setattr(app_mod, "render_tree", lambda *a, **k: renders.append(1) or real_render(*a, **k))
+    monkeypatch.setattr(app_mod, "your_turn_items", lambda *a, **k: works.append(1) or real_items(*a, **k))
+    paints = []
+    real_paint = app_mod.AgentPanelApp.paint
+    monkeypatch.setattr(app_mod.AgentPanelApp, "paint", lambda self: paints.append(1) or real_paint(self))
+    ships = [blocked(f"s{i}", "a question", 60) for i in range(3)]  # items, each with a second line
+    s = snap([ag("main", None, 0, "main", status="idle"), *ships], [])
+
+    class Counting(OneSnapshot):
+        def poll(self, now=None):
+            polls.append(1)
+            return super().poll(now)
+
+    async def go():
+        app = AgentPanelApp(Counting(s), Path("/proj/demo"))
+        async with app.run_test(size=(80, 1 + 4 + MIN_HARBOR_ROWS + 3)) as pilot:  # second lines must go
+            await pilot.pause(1.2)
+            return str(app.query_one("#tree").content), app.query_one("#band").display
+    tree, band = asyncio.run(go())
+    assert band and "↳" not in tree
+    assert len(renders) == len(paints)  # one table render per paint
+    assert 0 < len(works) <= len(polls) < len(paints)  # items per poll, not per frame
+
+
+def test_no_height_shows_the_band_and_the_next_one_up_hides_it():
+    for minimum, want in ((2, 2), (3, 3), (3, 7)):
+        shown = [band_rows(h, 2, want, minimum) > 0 for h in range(0, 40)]
+        first = shown.index(True)
+        assert all(shown[first:]), (minimum, want, shown)
+    heights = range(1 + 1 + 2, 1 + 1 + MIN_HARBOR_ROWS + 6)
+    states = [run_app(snap([ag("main", None, 0, "main")], [ask(1, "x", 5), ask(2, "y", 4)]), (80, h)) for h in heights]
+    seen = [o["band"] for o in states]
+    assert all(seen[seen.index(True):]), seen
+    for o in states:  # the harbor shows only with its 8 rows, beside a band that has its minimum
+        assert not o["harbor"] or o["harbor_h"] >= MIN_HARBOR_ROWS
 
 
 def test_the_more_line_drops_the_command_for_another_repos_ship():
     local = [ask(i, f"item {i}", 1000 - i) for i in range(1, 9)]
     items = your_turn_items(snap(todo=local), NOW)
     assert render_your_turn(items, 50, 3).plain.split("\n")[2] == f"+7 more{MORE_HINT}"
-    other = your_turn_items(snap([blocked("other:wt1", "q", 1)], todo=local), NOW)
+    other = your_turn_items(snap([blocked("other:wt1", "q", 1, other_repo=True)], todo=local), NOW)
     assert render_your_turn(other, 50, 3).plain.split("\n")[2] == "+8 more"
-    shown_other = your_turn_items(snap([blocked("other:wt1", "q", 5000)], todo=local), NOW)  # oldest: it shows
+    colon = your_turn_items(snap([blocked("odd:name", "q", 1)], todo=local), NOW)  # a `:` alone means nothing
+    assert render_your_turn(colon, 50, 3).plain.split("\n")[2] == f"+8 more{MORE_HINT}"
+    shown_other = your_turn_items(snap([blocked("other:wt1", "q", 5000, other_repo=True)], todo=local), NOW)
     assert render_your_turn(shown_other, 50, 3).plain.split("\n")[2] == f"+8 more{MORE_HINT}"
+
+
+def test_table_rows_counts_what_render_tree_keeps_without_second_lines():
+    from agent_panel.tree import render_tree, table_rows
+    sets = [[ag("main", None, 0, "main")],
+            [ag("main", None, 0, "main", advisor_calls=2), blocked("a1", "q", 5), ag("a1/x", "a1/main", 1, "sub", ship="a1")],
+            [blocked("a1", "q", 5)]]
+    for agents in sets:
+        assert table_rows(agents) == len(render_tree(agents, 80, 0, None, now=NOW, max_lines=0).plain.split("\n"))

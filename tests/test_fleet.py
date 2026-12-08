@@ -376,3 +376,10 @@ def test_a_ship_without_a_key_is_skipped_not_fatal(tmp_path):
     del fleet.keys[beta]
     snap = fleet.poll(now=1001)  # before the next rescan
     assert [a.label for a in snap.agents if a.parent_id is None] == ["main", "alpha"]
+
+
+def test_an_also_repo_ships_root_says_it_is_another_repos(tmp_path):
+    cfg, a_root, b_root = two_repos(tmp_path)
+    snap = Fleet(a_root, cfg, also_repos=[b_root]).poll()
+    roots = {a.label: a.other_repo for a in snap.agents if a.parent_id is None}
+    assert roots == {"main": False, "alpha": False, "harbor:alpha": True, "harbor:prune": True}

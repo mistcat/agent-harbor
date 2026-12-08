@@ -80,14 +80,15 @@ def git_landed(root: Path, branch: str | None, sha: str | None) -> bool:
     return branch != base.removeprefix("origin/") and _git_ok(root, "merge-base", "--is-ancestor", ref, base)
 
 
-def _rename(snap: Snapshot, key: str, path: Path, controller: bool) -> list:
+def _rename(snap: Snapshot, key: str, path: Path, controller: bool, other_repo: bool = False) -> list:
     """A ship's agents, marked as ship `key`, with ids prefixed by it so they can't collide with the flagship's.
     Its root also carries the worktree folder name, whether it is the main checkout's (the controller's), and
-    whether its session's turn has ended."""
+    whether its session's turn has ended, and whether it is an --also-repo's."""
     out = []
     for a in snap.agents:
         a = replace(a, id=f"{key}/{a.id}", parent_id=f"{key}/{a.parent_id}" if a.parent_id else None, ship=key)
-        out.append(replace(a, label=key, worktree=path.name, controller=controller, turn_ended=snap.turn_ended)
+        out.append(replace(a, label=key, worktree=path.name, controller=controller, turn_ended=snap.turn_ended,
+                           other_repo=other_repo)
                    if a.parent_id is None else a)
     return out
 
@@ -138,11 +139,12 @@ def _apply_rex(a: Agent, ship: dict, fresh: bool = True, now: float | None = Non
     return a
 
 
-def _bare_root(key: str, path: Path, controller: bool, ship: dict) -> Agent:
+def _bare_root(key: str, path: Path, controller: bool, ship: dict, other_repo: bool = False) -> Agent:
     """The one row of a ship Rex lists before its Claude has written a transcript."""
     a = Agent(id=f"{key}/main" if key else "main", parent_id=None, depth=0, label=key or "main", agent_type="main",
               model="?", effort=None, status="idle", burn=0, cache_read=0, advisor_calls=0, last_advisor_at=None,
-              ship=key, worktree=path.name, controller=controller, has_transcript=False, state_from="none")
+              ship=key, worktree=path.name, controller=controller, has_transcript=False, state_from="none",
+              other_repo=other_repo)
     return _apply_rex(a, ship)
 
 
@@ -304,9 +306,9 @@ class Fleet:
                 continue
             if ship is not None:
                 paths[len(agents)] = path
-                agents += _rename(ship, key, path, controller)
+                agents += _rename(ship, key, path, controller, path in self._repo_of)
             elif (listed := ship_at(read_for(path), path)) is not None:
-                agents.append(_bare_root(key, path, controller, listed))
+                agents.append(_bare_root(key, path, controller, listed, path in self._repo_of))
         for i, path in paths.items():
             if (listed := ship_at(read_for(path), path)) is not None:
                 agents[i] = _apply_rex(agents[i], listed, fresh_for(path), now, snap.turn_ended if i == 0 else None)

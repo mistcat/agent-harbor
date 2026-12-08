@@ -38,9 +38,9 @@ def your_turn_items(snap: Snapshot, now: float) -> list[Item]:
         if a.parent_id is None and a.status == "blocked" and not a.flagship and not a.controller:
             since = _epoch(a.blocked_at)
             question = " ".join((a.blocked_msg or a.blocked_kind or "blocked").split())  # one row, however many lines
-            # An --also-repo ship's key is `<repo>:<worktree>` (Fleet), and that repo's todo doesn't list it.
+            # This repo's `agent-session todo` doesn't list an --also-repo ship.
             items.append(Item(BLOCKED_FLAG, f"answer {a.label}: {question}",
-                              None if since is None else max(now - since, 0.0), local=":" not in a.ship))
+                              None if since is None else max(now - since, 0.0), local=not a.other_repo))
     for t in snap.todo or ():
         since = _epoch(t.get("added_at"))
         items.append(Item(ASK_MARK, " ".join(t["line"].split()), None if since is None else max(now - since, 0.0)))
@@ -59,12 +59,16 @@ def your_turn_min_rows(n: int) -> int:
 
 
 def band_rows(height: int, tree_h: int, want: int, minimum: int) -> int:
-    """The band's rows in a pane `height` tall under a table `tree_h` tall: what is left after the header, the table
-    and the harbor's MIN_HARBOR_ROWS, up to `want`; 0 (hidden) when that is less than `minimum`. When the harbor can't
-    have its rows anyway, the band gets everything below the table."""
+    """The band's rows in a pane `height` tall under a table `tree_h` tall, up to `want`. When the band's minimum and
+    the harbor's MIN_HARBOR_ROWS both fit below the table, it gets what the harbor leaves. When they don't, it gets
+    every row below the table and the harbor hides, so a taller pane never hides a band a shorter one showed. 0
+    (hidden) when even that is less than `minimum`."""
+    if height <= 0:
+        return 0
     left = height - 1 - tree_h
-    room = left if left < MIN_HARBOR_ROWS else left - MIN_HARBOR_ROWS
-    return min(want, room) if height > 0 and room >= minimum else 0
+    if left - MIN_HARBOR_ROWS >= minimum:
+        return min(want, left - MIN_HARBOR_ROWS)
+    return min(want, left) if left >= minimum else 0
 
 
 def title(name: str, width: int, note: str = "") -> Text:

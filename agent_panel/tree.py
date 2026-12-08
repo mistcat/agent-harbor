@@ -175,6 +175,12 @@ def _advisor_line(main: Agent, advisor_model: str | None) -> Text:
     return t
 
 
+def table_rows(agents: list[Agent]) -> int:
+    """The lines render_tree draws with no second lines: one row per agent, plus the flagship's advisor line."""
+    main = next((a for a in agents if a.flagship), None)
+    return len(agents) + (1 if main and main.advisor_calls else 0)
+
+
 def render_tree(agents: list[Agent], width: int, frame: int, advisor_model: str | None, now: float | None = None,
                 max_lines: int | None = None) -> Text:
     """The tree. Given `now`, each ship's root with something to say gets a dim second line, unless the width is
