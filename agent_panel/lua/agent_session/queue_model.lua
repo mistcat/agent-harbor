@@ -460,7 +460,9 @@ function M.derive(items, facts, now)
   local by_id = {}
   for _, item in ipairs(items) do
     item.finished = M.finished(item.status)
-    item.merged = (facts.merged[item.key] ~= nil) or item.merged_sha ~= nil
+    -- An inferred row is an agent, not an item: it never takes an item's facts through a shared key.
+    local own = not item.inferred
+    item.merged = (own and facts.merged[item.key] ~= nil) or item.merged_sha ~= nil
     -- merged_at: when a read first saw the item merged, kept in seen (queue-seen.json), never in queue.json.
     if seen and item.merged and not item.inferred then
       local entry = seen[item.key]
@@ -474,7 +476,7 @@ function M.derive(items, facts, now)
       end
       item.merged_at = entry.merged_at
     end
-    item.deployed = (facts.deployed[item.key] or item.deployed) and true or false
+    item.deployed = ((own and facts.deployed[item.key]) or item.deployed) and true or false
     item.open = item.agent ~= nil and facts.open[item.agent] == true
     if not item.inferred then by_id[item.id] = item end
   end

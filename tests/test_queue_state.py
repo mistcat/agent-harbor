@@ -341,6 +341,19 @@ def test_a_fresh_agent_on_the_base_is_not_stacked_on(world):
     assert sorted(rows) == [("api", None), ("ui", None)]
 
 
+# Finding 4: an inferred row never takes an item's state through a shared key.
+
+def test_an_inferred_row_named_like_an_item_keeps_its_own_state(world):
+    new(world, "foo")
+    new(world, "bar")
+    q(world, "add", "Foo work", "--id", "foo", "--agent", "bar")
+    commit(world, "bar")
+    merge(world, "bar")
+    inferred = [i for i in qjson(world)["items"] if i["inferred"]]
+    assert [(i["id"], i["merged"], i["hidden"]) for i in inferred] == [("foo", False, False)]
+    assert "(inferred)" in q(world).stdout
+
+
 # Finding 5: a removed item's record doesn't carry over to a new item with the same id.
 
 def test_a_new_item_with_a_removed_items_id_starts_fresh(world):
