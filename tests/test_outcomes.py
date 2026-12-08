@@ -460,6 +460,7 @@ agent-session inbox [--wait [--timeout <seconds>] | --follow [--interval <second
 agent-session controller [--fresh] [--model <m>] [--advisor <m>] [prompt...]
 agent-session panel [name]
 agent-session todo [--json | add "<line>" [--detail <text> | --detail-file <path>] [--where <text>] | done <id>]
+agent-session queue [add|order|link|after|done|rm|suggest|suggestions|apply|reject|setup|sync|help] ...
 """
 
 

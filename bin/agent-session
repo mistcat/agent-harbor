@@ -11,6 +11,7 @@
 #   agent-session panel [name]
 #   agent-session todo [--json | add "<line>" [--detail <text> | --detail-file <path>] [--where <text>]
 #                      | done <id>]
+#   agent-session queue [add|order|link|after|done|rm|suggest|suggestions|apply|reject|setup|sync|help] ...
 #
 # Run it from any git repo. `new` creates ../<repo>-worktrees/<name> (on a new agent/<name>
 # branch, or on an existing branch). A new branch starts from the local <base> when it is strictly
