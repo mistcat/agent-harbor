@@ -177,3 +177,70 @@ def test_up_next_has_its_place_directly_above_the_band():
     ids, shown, text = asyncio.run(go())
     assert ids == ["header", "tree", "upnext", "band", "harbor"]
     assert not shown and text == ""  # no placeholder until the queue build fills it
+
+
+# ---- review round 1 ----
+
+def test_a_very_long_question_renders_fast_and_cuts_by_cells():
+    import time as t
+    from agent_panel.tree import cut
+    items = your_turn_items(snap([blocked("a2", "x" * 100_000, 5)]), NOW)
+    start = t.perf_counter()
+    for _ in range(10):
+        row = render_your_turn(items, 80, 2).plain.split("\n")[1]
+    assert t.perf_counter() - start < 0.2
+    assert len(row) == 80 and row.endswith("… 5s")
+    assert cut("港口港口", 5) == "港口…"  # wide characters: 4 cells, then the ellipsis
+    assert cut("港口港口", 4).endswith("…") and len(cut("港口港口", 4)) <= 3
+    assert cut("short", 10) == "short"
+
+
+def test_a_list_never_read_is_not_empty():
+    out = render_your_turn(your_turn_items(snap(todo=None), NOW), 40, 2, read=False)
+    assert out.plain.split("\n")[1] == "todo list not read"
+    assert render_your_turn([], 40, 2).plain.split("\n")[1] == "nothing waits on you"
+    shown = render_your_turn(your_turn_items(snap([blocked("a2", "q", 5)], todo=None), NOW), 60, 2, read=False)
+    assert shown.plain.split("\n")[0].startswith("─ Your turn · todo list not read ")
+    assert shown.plain.split("\n")[1].startswith("⚑ answer a2: q")
+
+
+def test_the_app_says_when_the_list_was_never_read():
+    out = run_app(snap([ag("main", None, 0, "main")], todo=None), (80, 24))
+    assert out["band"] and out["turn"].split("\n")[1] == "todo list not read"
+
+
+def test_when_the_harbor_cant_have_its_rows_the_band_gets_what_is_left():
+    assert band_rows(1 + 2 + 5, 2, want=4, minimum=3) == 4  # 5 rows: no harbor anyway
+    assert band_rows(1 + 2 + 2, 2, want=4, minimum=3) == 0  # below the band's minimum too
+    assert band_rows(1 + 2 + MIN_HARBOR_ROWS + 1, 2, want=4, minimum=3) == 0  # the harbor fits: it keeps its rows
+    out = run_app(snap([ag("main", None, 0, "main")], [ask(1, "x", 5), ask(2, "y", 4)]), (80, 1 + 1 + 5))
+    assert out["band"] and out["band_h"] == 3 and not out["harbor"]
+
+
+def test_an_empty_your_turn_never_costs_the_table_its_second_lines():
+    ships = [blocked(f"s{i}", "a question", 60, controller=True) for i in range(3)]  # not items: controller rows
+    agents = [ag("main", None, 0, "main", status="idle"), *ships]
+    # 4 rows and 3 second lines, then the harbor's rows and one spare: too few for even an empty band (2 rows),
+    # which dropping the second lines would have made room for.
+    out = run_app(snap(agents, []), (80, 1 + 7 + MIN_HARBOR_ROWS + 1))
+    assert out["tree"].count("↳") == 3 and not out["band"] and out["harbor_h"] == MIN_HARBOR_ROWS + 1
+
+
+def test_the_table_is_drawn_twice_only_when_that_can_help(monkeypatch):
+    import agent_panel.app as app_mod
+    calls = []
+    real = app_mod.render_tree
+    monkeypatch.setattr(app_mod, "render_tree", lambda *a, **k: calls.append(k.get("max_lines")) or real(*a, **k))
+    # No second lines to drop: one render per paint.
+    run_app(snap([ag("main", None, 0, "main")], [ask(1, "x", 5), ask(2, "y", 4)]), (80, 1 + 1 + MIN_HARBOR_ROWS + 2))
+    assert calls and set(calls) == {app_mod.tree_max_lines(1 + 1 + MIN_HARBOR_ROWS + 2)}
+
+
+def test_the_more_line_drops_the_command_for_another_repos_ship():
+    local = [ask(i, f"item {i}", 1000 - i) for i in range(1, 9)]
+    items = your_turn_items(snap(todo=local), NOW)
+    assert render_your_turn(items, 50, 3).plain.split("\n")[2] == f"+7 more{MORE_HINT}"
+    other = your_turn_items(snap([blocked("other:wt1", "q", 1)], todo=local), NOW)
+    assert render_your_turn(other, 50, 3).plain.split("\n")[2] == "+8 more"
+    shown_other = your_turn_items(snap([blocked("other:wt1", "q", 5000)], todo=local), NOW)  # oldest: it shows
+    assert render_your_turn(shown_other, 50, 3).plain.split("\n")[2] == f"+8 more{MORE_HINT}"

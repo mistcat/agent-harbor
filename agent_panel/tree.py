@@ -1,7 +1,7 @@
 """Pure renderer: agent list -> Rich Text. No terminal needed."""
 from datetime import datetime
 
-from rich.cells import cell_len
+from rich.cells import cell_len, set_cell_size
 from rich.text import Text
 
 from agent_panel.colors import model_color
@@ -76,13 +76,16 @@ def idle_for(a: Agent, now: float) -> float | None:
     return max(now - max(known), 0.0) if known else None
 
 
+def cut(text: str, room: int) -> str:
+    """`text` in at most `room` cells: whole when it fits, else cut once to `room - 1` cells and ended with `…` (a
+    wide character that would straddle the cut becomes a space). Fast however long the text is."""
+    if cell_len(text) <= room:
+        return text
+    return set_cell_size(text, max(room - 1, 0)) + "…"
+
+
 def _detail_line(parts: list[str], width: int) -> Text:
-    line = DETAIL_PREFIX + " · ".join(parts)
-    if cell_len(line) > width:
-        while line and cell_len(line) > width - 1:
-            line = line[:-1]
-        line += "…"
-    return Text(line, style="dim")
+    return Text(cut(DETAIL_PREFIX + " · ".join(parts), width), style="dim")
 
 
 def bar(burn: int) -> str:

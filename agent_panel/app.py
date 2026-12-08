@@ -6,8 +6,8 @@ from textual.app import App, ComposeResult
 from textual.containers import Horizontal, Vertical
 from textual.widgets import Static
 
-from agent_panel.band import (MIN_HARBOR_ROWS, SIDE_BY_SIDE_MIN, band_rows, render_your_turn, your_turn_items,
-                              your_turn_min_rows, your_turn_rows)
+from agent_panel.band import (MIN_HARBOR_ROWS, band_rows, render_your_turn, your_turn_items, your_turn_min_rows,
+                              your_turn_rows)
 
 from agent_panel.effects import FLASH_FRAMES, Shot, advance, fire
 from agent_panel.harbor import KEEP_DONE_S, Boat, flagship_boat, layout, render_harbor, retire, step
@@ -16,7 +16,7 @@ from agent_panel.fleet import Fleet
 from agent_panel.session import Snapshot, Watcher
 from agent_panel.sound import Attention, Boomer, FleetCalls
 from agent_panel.rexstatus import REX_LATE_S, STALE_S
-from agent_panel.tree import fmt_age, render_tree
+from agent_panel.tree import DETAIL_PREFIX, fmt_age, render_tree
 
 POLL_S = 0.5
 TREE_MAX_FRAC = 0.6
@@ -218,15 +218,20 @@ class AgentPanelApp(App):
             items = your_turn_items(snap, now)
             want, minimum = your_turn_rows(len(items)), your_turn_min_rows(len(items))
             band = band_rows(height, self._tree_h(rendered), want, minimum)
-            if band == 0 and cap is not None:
-                # The band's minimum comes before the table's second lines: drop those (never a row) to make room.
-                tight = render_tree(agents, width, self.frame, snap.advisor_model, now=now,
-                                    max_lines=min(cap, max(height - 1 - MIN_HARBOR_ROWS - minimum, 1)))
-                band = band_rows(height, self._tree_h(tight), want, minimum)
-                if band:
-                    rendered = tight
+            if band == 0 and items and cap is not None:
+                # The band's minimum comes before the table's second lines: drop those (never a row) to make room,
+                # when the table has some and the rows alone leave room. An empty Your turn never costs them.
+                lines = rendered.plain.split("\n")
+                rows_only = len(lines) - sum(line.startswith(DETAIL_PREFIX) for line in lines)
+                fit = height - 1 - MIN_HARBOR_ROWS - minimum
+                if rows_only < len(lines) and rows_only <= fit:
+                    tight = render_tree(agents, width, self.frame, snap.advisor_model, now=now,
+                                        max_lines=min(cap, max(fit, 1)))
+                    band = band_rows(height, self._tree_h(tight), want, minimum)
+                    if band:
+                        rendered = tight
             if band:
-                self.paint_band(items, band, now)
+                self.paint_band(items, band, snap.todo is not None)
         self.query_one("#band").display = band > 0
         self._show(tree, rendered)
         self.paint_harbor(agents, rendered.plain.count("\n") + 1, band)
@@ -235,16 +240,11 @@ class AgentPanelApp(App):
         """The table's rows on screen: its lines, up to the CSS cap (TREE_MAX_FRAC of the pane)."""
         return min(rendered.plain.count("\n") + 1, int(self.size.height * TREE_MAX_FRAC))
 
-    def paint_band(self, items, rows: int, now: float) -> None:
-        """The band in `rows` rows: Your turn (the log's half is empty in this build, so it takes the full width)."""
-        band = self.query_one("#band")
-        band.styles.height = rows
-        log = self.query_one("#log", Static)
-        side = self.size.width >= SIDE_BY_SIDE_MIN and log.display
-        self.query_one("#band-row").styles.layout = "horizontal" if side else "vertical"
-        turn = self.query_one("#yourturn", Static)
-        width = (self.size.width // 2 if side else self.size.width)
-        self._show(turn, render_your_turn(items, width, rows))
+    def paint_band(self, items, rows: int, read: bool) -> None:
+        """The band in `rows` rows. Its log half stays hidden in this build, so Your turn takes the full width (the
+        side-by-side and stacking rule arrives with the log)."""
+        self.query_one("#band").styles.height = rows
+        self._show(self.query_one("#yourturn", Static), render_your_turn(items, self.size.width, rows, read))
 
     def paint_harbor(self, agents: list[Agent], tree_lines: int, band: int = 0) -> None:
         harbor = self.query_one("#harbor", Static)
