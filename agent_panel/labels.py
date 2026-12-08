@@ -82,7 +82,8 @@ def ship_labels(agents: list[Agent]) -> dict[str, str]:
     if captain is None and "" in names and (flag is None or flag.controller or not flag.worktree):
         captain = ""
     out = {captain: FLAGSHIP_LABEL} if captain is not None else {}
-    cands = {k: _candidates(roots[k].worktree if not k and k in roots else name) for k, name in names.items() if k != captain}
+    src = {k: roots[k].worktree if not k and k in roots else name for k, name in names.items() if k != captain}
+    cands = {k: _candidates(name) for k, name in src.items()}
     at = dict.fromkeys(cands, 0)
     reserved = {FLAGSHIP_LABEL.lower(), CREW_LABEL, *(r for r, _ in ROLES)}
 
@@ -101,7 +102,7 @@ def ship_labels(agents: list[Agent]) -> dict[str, str]:
                     at[k] += 1
                     moved = True
     stuck = {k for keys in groups() for k in keys}
-    taken = set(reserved)
+    taken = reserved | {name.lower() for name in src.values()}  # a number never makes another worktree's name
     for k in cands:
         if k not in stuck:
             out[k] = cands[k][at[k]]

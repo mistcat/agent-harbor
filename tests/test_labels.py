@@ -65,6 +65,10 @@ def test_a_numbered_label_never_reads_like_another_ships_name():
     assert labels["deps-1"] == "deps-1"
     assert (labels["deps-gems"], labels["a:deps-gems"]) == ("deps-gems-1", "deps-gems-2")
     assert len({v.lower() for v in labels.values()}) == len(labels), labels
+    names = ("deps-gems", "a:deps-gems", "deps-gems-1", "a:deps-gems-1")
+    labels = ship_labels(ships(*names))
+    assert len({v.lower() for v in labels.values()}) == len(labels), labels
+    assert not {labels["deps-gems"], labels["a:deps-gems"]} & {"deps-gems-1"}, labels  # another worktree's name
 
 
 def test_widened_labels_keep_the_clash_cap_and_stay_unique():
