@@ -7,6 +7,8 @@
 #   agent-session-inbox <inbox> [--wait [--timeout <seconds>] | --follow [--interval <seconds>] | --peek | --count]
 #
 # Unread reports are the files in the inbox, oldest first; reading one moves it to inbox/read/.
+# Each prints whole up to REPORT_LINES (80) lines; a longer one prints that many, then
+# "… N more lines: <its file>".
 #
 # `--follow` also reports agents whose Claude is blocked (a question or a permission prompt). Each pass
 # it reads every ship from `agent-session __ships --json` (the launcher beside this script, by absolute
@@ -79,6 +81,13 @@ inbox_entries() { # unread reports, oldest first (by the <epoch> suffix the hook
 WARNED=$'\n' # reports already warned about, one per line, so a stuck one warns only once
 PRINTED=0    # reports the last print_inbox actually printed
 
+REPORT_LINES=80 # what is printed of a report; the rest stays in its file
+clip() { # clip <text> <path>: the first REPORT_LINES lines of a report, then "… N more lines: <path>"
+  # The path through the environment: awk -v would expand backslashes in it.
+  printf '%s' "$1" | REPORT_PATH="$2" awk -v max="$REPORT_LINES" 'NR <= max { print } END { if (NR > max)
+    printf "\342\200\246 %d more line%s: %s\n", NR - max, (NR - max == 1 ? "" : "s"), ENVIRON["REPORT_PATH"] }'
+}
+
 print_reports() { # print_reports <entries>: claim each report by moving it to read/, then print it
   local f name dest n body
   PRINTED=0
@@ -100,6 +109,9 @@ print_reports() { # print_reports <entries>: claim each report by moving it to r
     if ! body="$(cat "$dest" && echo .)"; then
       echo "agent-session: can't read $dest" >&2
       continue
+    fi
+    if (( $(printf '%s' "${body%.}" | awk 'END { print NR }') > REPORT_LINES )); then
+      body="$(clip "${body%.}" "$dest" && echo .)"
     fi
     # cmd_inbox ignores SIGPIPE, so a write to a reader that has already gone fails here instead
     # of killing us with the report archived: put that report back unread and stop. This can't
@@ -366,6 +378,9 @@ peek_inbox() { # print every readable unread report without claiming it
   if [[ -n "$entries" ]]; then
     while IFS= read -r f; do
       body="$(cat "$f" 2>/dev/null && echo .)" || continue
+      if (( $(printf '%s' "${body%.}" | awk 'END { print NR }') > REPORT_LINES )); then
+        body="$(clip "${body%.}" "$f" && echo .)"
+      fi
       printf '== %s\n%s\n' "$(basename "$f")" "${body%.}"
       n=$((n + 1))
     done <<<"$entries"

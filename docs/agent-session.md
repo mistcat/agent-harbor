@@ -174,7 +174,12 @@ it and the age of the beat, so a follower killed with `kill -9` reads as stopped
 
 A report holds the agent's last message, from the hook input or, failing that, the last assistant text in
 its transcript (so a stop that ends on a tool call repeats the last thing the agent said). A stop with no
-message at all writes no report.
+message at all writes no report. The file keeps the whole message, up to 2,000 lines; a longer one keeps its first
+2,000 and ends with `… N more lines cut: a report keeps the first 2000 lines`.
+
+`inbox`, `--wait`, `--follow` and `--peek` print the first 80 lines of a report (counting its `agent:` and `time:`
+lines). A longer report then gets one more line, `… N more lines: <path>`, naming the file that holds all of it: the
+archived copy in `inbox/read/`, or for `--peek` the unread one. A report of 80 lines or fewer prints whole.
 
 Read the output with something that keeps reading until the command ends, such as a terminal or
 Claude Code's Monitor tool, not `| head`. A report counts as read once it is written to the output: if the

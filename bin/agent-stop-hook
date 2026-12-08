@@ -8,8 +8,9 @@
 # holds the saved Rex ID (.env or its git dir) and the inbox path `new` saved in its git dir
 # (agent-session-inbox). Env vars, when both are set, win. Then writes one file
 # <inbox>/<name>-<epoch> (<name>-<epoch>.<pid> if that is taken; never overwriting) with the agent's name,
-# the time and the first lines of its last message (from the hook input, else the transcript;
-# no message, no file), for `agent-session inbox` to read.
+# the time and its whole last message (from the hook input, else the transcript; no message, no
+# file), for `agent-session inbox` to read. A message over MAX_LINES (2000) lines keeps its first
+# MAX_LINES and ends with a line saying how many were cut.
 # Fires on every turn end, so a report means "look at this agent", not necessarily "it
 # finished". Because it no-ops everywhere else, it can be wired once in user-level settings.
 #
@@ -18,6 +19,7 @@
 # a turn another Stop hook continued, and skipping would lose that report.
 
 name="${AGENT_SESSION_NAME:-}" inbox="${AGENT_SESSION_INBOX:-}"
+MAX_LINES=2000
 
 # The controller's Claude (AGENT_SESSION_ROLE=controller, set by `agent-session controller`)
 # instead writes the hook input's session_id to AGENT_SESSION_CONTROLLER_ID_FILE, so `controller`
@@ -102,21 +104,25 @@ if [[ -n "${CLAUDE_PROJECT_DIR:-}" ]] && wired_elsewhere 2>/dev/null; then exit 
 
 {
   input="$(cat)"
-  message="$(jq -r '.last_assistant_message // empty' <<<"$input" | head -n 20)"
+  message="$(jq -r '.last_assistant_message // empty' <<<"$input")"
   # The hook input can lack the message (it did for whole sessions); fall back to the last
   # assistant text in the transcript (a stop that ended on a tool call repeats it). With neither
   # there is nothing to report: a file holding only the name and time would wake the controller
   # for nothing.
-  if [[ -z "${message//[[:space:]]/}" ]]; then
+  # A regex, not ${message//[[:space:]]/}: that substitution is quadratic, and a long message took minutes.
+  if ! [[ "$message" =~ [^[:space:]] ]]; then
     transcript="$(jq -r '.transcript_path // empty' <<<"$input")"
     if [[ -f "$transcript" ]]; then
       # -R + fromjson?: a half-written last line must not lose the whole transcript.
       message="$(jq -rRn '[inputs | fromjson? | select(.type? == "assistant" and .isSidechain != true) | .message.content
                           | if type == "array" then map(select(.type == "text") | .text) | join("\n") else . end
-                          | strings | select(test("\\S"))] | last // empty' "$transcript" | head -n 20)"
+                          | strings | select(test("\\S"))] | last // empty' "$transcript")"
     fi
   fi
-  [[ -n "${message//[[:space:]]/}" ]] || exit 0
+  [[ "$message" =~ [^[:space:]] ]] || exit 0
+  # The safety cap (awk reads it all, so nothing upstream sees a closed pipe).
+  message="$(awk -v max="$MAX_LINES" 'NR <= max { print } END { if (NR > max)
+    printf "\342\200\246 %d more line%s cut: a report keeps the first %d lines\n", NR - max, (NR - max == 1 ? "" : "s"), max }' <<<"$message")"
   mkdir -p "$inbox" || exit 0
   file="$inbox/$name-$(date +%s)"
   tmp="$inbox/.${file##*/}.hook.$$.tmp" # this writer's own: the follower writes reports here too
