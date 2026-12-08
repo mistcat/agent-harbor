@@ -2,6 +2,9 @@ DECISION: inbox in bash because `rex do` ends a Lua script instantly on SIGINT/S
 
 # Rex Lua: verified behaviour for the agent-harbor rewrite
 
+This file holds Rex findings and spike results as well as how-to rules. They stay here on purpose, as reference
+agents read before Rex work (owner decision 2026-12-08).
+
 Task 5 spike, 2026-12-03, Rex 0.1.0-preview.25 (`rex version`: commit b070aae, api revision 24), every probe
 against a **private** server. The Lua is **Lua 5.1** (`_VERSION` = "Lua 5.1", no `jit`): no `<close>`
 variables (syntax error); tables don't run `__gc` in 5.1. (`goto` and other 5.2+ features not tested.)

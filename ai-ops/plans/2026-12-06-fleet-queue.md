@@ -1744,6 +1744,11 @@ Every `agent_panel/*.py` cite below, and every `todo.lua` cite, is to `dcea7e3` 
 Task 14, re-open each named function on master after `agent/your-turn` merges and correct the numbers here.
 Names matter more than numbers: if a named function moved or changed shape, stop and report.
 
+**Note (2026-12-08):** `agent/your-turn` and the ship's log are both merged, so every provisional cite below must be
+re-checked against master, not `dcea7e3` (`band.py` now has `band_split`, and `app.py` moved again). The band rule
+holds and Up next must not change it: Your turn wins over the harbor only when it has items, an empty Your turn hides
+and the harbor keeps its 8 rows, and the ship's log never takes the harbor's rows (the design's "The band").
+
 ### Task 14: The panel's queue read, on the Rex refresh
 
 **Files:**

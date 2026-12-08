@@ -3,11 +3,12 @@
 ## Next
 
 - Panel and Rex integration, Phases 2 to 4: see `ai-ops/specs/2026-12-06-panel-rex-integration-design.md` and `ai-ops/plans/2026-12-06-panel-rex-integration.md`. Phase 1 is merged (2026-12-07). The plan's later phases still cite the README lines that moved to `docs/agent-panel.md`; re-check cites before briefing each phase.
-- The panel's band, build 1: Your turn, the `agent-session todo` command and `idle 12m` on rows. In progress on `agent/your-turn`. Design: `ai-ops/specs/2026-12-07-panel-band-your-turn-design.md`. Build 2 is the ship's log.
-- Fleet queue: design and plan approved 2026-12-07 and on master (`ai-ops/specs/2026-12-04-fleet-queue-design.md`, `ai-ops/plans/2026-12-06-fleet-queue.md`). Up next is a full-width row above the band; a `roadmap-file` source reads one table whose order is the priority, with `Status`, `Done in`, `Epic`, `After` and `Description` columns. Phase A (no panel code) starts after the band's build 1 merges, since both add a command to `agent-session.lua`; Phase B (the panel) re-checks its provisional cites first. Task 2's sample capture and Task 19's live check are the controller's, with Nate.
-- Three small fixes from the 2026-12-07 session, in progress on `agent/launcher-fixes`: `new` branches from the local base branch when it is ahead of origin; `ls` lists worktrees it didn't make, marked as not managed; and, after the band's build 1 merges, an agent's whole final report kept on disk with an 80-line preview and the file's path (today the Stop hook keeps 20 lines).
+- Fleet queue: design and plan approved 2026-12-07 and on master (`ai-ops/specs/2026-12-04-fleet-queue-design.md`, `ai-ops/plans/2026-12-06-fleet-queue.md`). Up next is a full-width row above the band; a `roadmap-file` source reads one table whose order is the priority, with `Status`, `Done in`, `Epic`, `After` and `Description` columns. Phase A (no panel code) is in progress on `agent/queue-a`. Phase B (the panel) builds on the band, now merged: it re-checks its provisional cites against master first, and Up next must not change the band rule. Task 2's sample capture and Task 19's live check are the controller's, with Nate.
 
 ## Later
+
+- The sky over the band, in the order in `ai-ops/specs/2026-12-07-panel-band-your-turn-design.md`: weather that means something, gulls, rank pennants, drifting idle boats, a lighthouse. After Up next.
+- Ship's log loose ends: a check-in seen only through Rex `done` logs a line but rings no cannon (the sound still follows the transcript's turn end); an `--also-repo` ship already blocked when its first Rex read lands is logged as a new event.
 
 - Boat placement as one rule: try a boat's old place, then the nearest clear spot in its lane without passing a neighbour, then a fresh spot, for grown boats before newcomers. Two attempts on 2026-12-07 (packing wide boats closer, sliding a boat whose label widened) each brought regressions and were taken out. Today a wider label just makes a wider boat.
 - Label edge cases: a worktree named exactly `deps-playwr` beside `deps-playwright` gets a number though its own name is unique; a one-word name longer than 11 characters reads `agent` and clashes with a real `agent` worktree. `harbor.py` still re-exports names that now live in `labels.py`.
@@ -29,6 +30,24 @@ None open.
 
 ## Done
 
+- The panel's band: Your turn, `agent-session todo`, idle time and the ship's log (Your turn 2026-12-07, the ship's
+  log 2026-12-08; merged, not yet released). Release notes to paste:
+  - New: on a controller's panel, a band between the table and the harbor. Its left half, **Your turn**, lists what
+    waits on you, oldest first: each agent blocked on a question, and each ask the controller added. With items, its
+    title is a red banner, `⚑ YOUR TURN · N waiting`. It takes rows from the harbor only when it has items; empty, it
+    hides and the harbor keeps its 8 rows.
+  - New: `agent-session todo` lists the same, with every detail. `todo add LINE [--detail TEXT | --detail-file FILE]
+    [--where TEXT]` and `todo done ID` change the controller's asks; agents can't. It exits 2 when Rex couldn't be read.
+  - New: the **ship's log**, the band's right half: check-ins (with the first line of the ship's last message),
+    blocked questions (red while they wait), merges, launches and advisor calls, newest first with their times. Side
+    by side from 90 columns, stacked below that. It never takes the harbor's rows.
+  - New: an idle agent's row ends with `idle 12m`. The header's `not watching` is red.
+- Launcher fixes (2026-12-07, merged, not yet released). Release notes to paste:
+  - Changed: `new` branches from the local base when it is strictly ahead of `origin/<base>`, and prints which one it
+    used. Otherwise, and always with `MERGE_TARGET=origin`, it uses `origin/<base>` as before.
+  - Changed: `ls` lists every linked worktree; ones `agent-session` didn't make say `(not managed)`.
+  - Changed: the Stop hook keeps an agent's whole report (up to 2000 lines and 1 MiB). `inbox`, `--wait`, `--follow`
+    and `--peek` print up to 80 lines and 16 KiB, then the path of the file that holds all of it.
 - Readable boat labels and the follower's heartbeat (2026-12-07, merged, not yet released). Release notes to paste:
   - Harbor labels now read like Rex session names when worktree names clash: `deps-gems` and `deps-playwright` show
     `deps-gems` and `deps-playwr` instead of `deps-1` and `deps-2`. A ship with a unique name keeps its short label.

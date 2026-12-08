@@ -123,12 +123,24 @@ You rarely type the `agent-session` commands yourself. The controller runs them,
 - Blocked ships fly a red flag when an agent waits on a permission prompt or a question.
 - The controller's panel shows whether its inbox follower is running: `inbox ● watching` in the header, or
   `inbox ○ not watching` once the follower has stopped or never started.
+- **Your turn**, on a controller's panel, in a band between the table and the harbor. It lists what waits on you,
+  oldest first: each agent blocked on a question, and each ask the controller added with `agent-session todo add`.
+  When something waits, its title becomes a red banner, `⚑ YOUR TURN · 2 waiting`. When nothing waits it hides, and
+  the harbor keeps its rows. `agent-session todo` prints the full list with every detail.
+- **The ship's log**, the band's other half: the fleet's last events, newest first, each with its time. Check-ins
+  (with the first line of the ship's last message), blocked questions (red while they wait), merges, launches and
+  advisor calls. From 90 columns it sits beside Your turn; narrower, it stacks below. It never takes the harbor's
+  rows.
+- An idle agent's row ends with how long it has been idle, such as `idle 12m`.
 - Sounds: a cannon when an agent checks in, a deep cannon when one is blocked, "Ahoy, matey" when merged work lands.
   `--no-sound` turns them off.
 
 **Run**
 - One worktree, branch and Rex session per agent, started and torn down by the controller.
 - Briefs (`new --brief`): read-only analysis agents that write a report and change nothing else.
+- `new` starts from the local base branch when it is ahead of origin, so work you merged but haven't pushed is
+  there. `ls` lists hand-made worktrees too, marked `(not managed)`.
+- An agent's full report is kept on disk. The inbox prints up to 80 lines and 16 KiB of it, then the file's path.
 - Per-repo setup and teardown hooks, for a test database or dev-server port per agent, and a Server tab.
 - Each agent gets a Tests tab, a shell in its worktree with setup's values in its environment. Set `TESTS_TAB=0` in
   `.agent-session/config` to skip it.

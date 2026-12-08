@@ -157,6 +157,9 @@ the detail and its recommendation; it marks it done as soon as he answers. Agent
   title and 2 items); the table's second lines; the log's minimum (title and 2 events); Up next's first line; then
   any extra rows go to Your turn, the log and Up next, up to their caps (Your turn 6 items, the log 6 events, Up
   next 3 lines). When the band would get fewer rows than its minimum, it hides and the harbor keeps its 8.
+- **The band rule (Nate's decision, 2026-12-07):** Your turn wins over the harbor only when it has items. An empty
+  Your turn hides and the harbor keeps its 8 rows. The ship's log never takes the harbor's rows: it gets rows only
+  from what Your turn's budget already left the band. Up next must keep this rule.
 - Weather (bundle C) sits in the rows just above the boats and is the first thing to go when space is short, as the
   sky brief decided.
 
@@ -181,6 +184,17 @@ Events, newest first, each with a time and a short line, from sources the panel 
 - Logged events follow the same baseline rule as the sounds: a ship already blocked or ended when the panel starts
   is not logged as a new event.
 
+As built (merged 2026-12-08), where it differs from the above:
+
+- Several advisor calls in one poll show as one line, `◆ advisor call ×3`.
+- Ships blocked at startup are listed, timed from when they blocked, but make no sound and aren't new events. They
+  stay red while still blocked, as any blocked line does.
+- Your turn keeps the band's full width until the log's first event; only then do the two sit side by side.
+- The flagship's own blocks and turn ends are not logged, as Your turn leaves it out.
+- When stacked and short of rows, the numbered budget holds: the log's minimum comes before Your turn's extra rows,
+  so the log gives way first only below its minimum.
+- A check-in is one line per turn, from the transcript's turn end or Rex `done`, whichever comes first.
+
 ### Idle that ages
 
 - An idle ship's row ends with `idle 12m`, from the time of its transcript's last entry (`last_entry_at`).
@@ -198,8 +212,8 @@ Events, newest first, each with a time and a short line, from sources the panel 
 ## Build order
 
 1. **This design's first build:** the todo store and command, the controller-practice section, the band container
-   and the Your turn widget, idle time on rows. One agent.
-2. The ship's log, in the band's right half. One agent, after 1 merges.
+   and the Your turn widget, idle time on rows. One agent. **Built and merged.**
+2. The ship's log, in the band's right half. One agent, after 1 merges. **Built and merged 2026-12-08.**
 3. Up next as a full-width row (part of the fleet queue build, which must target this band).
 4. The sky items, in Nate's order.
 
