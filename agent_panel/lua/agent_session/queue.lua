@@ -520,6 +520,40 @@ local function rex_facts(cfg, names, opts)
   return open, state
 end
 
+-- An item's PR branch: its branch, else agent/<agent>, else agent/<id> when the id is an agent name (never #<n>).
+function M.pr_branch(item)
+  if item.branch then return item.branch end
+  if item.agent then return "agent/" .. item.agent end
+  if type(item.id) == "string" and item.id:match("^[a-z0-9][a-z0-9-]*$") and #item.id <= 41 then
+    return "agent/" .. item.id
+  end
+  return nil
+end
+
+-- The branches a PR lookup may ask about: each item's PR branch that exists here or has a recorded tip, so an
+-- unstarted item costs no gh call. Used by the refresh; reads nothing from gh itself.
+function M.pr_branches(cfg, now)
+  local q = M.load(cfg)
+  local seen = M.seen(cfg)
+  local base = q.items
+  if cfg.queue_source then base = M.source_items(cfg, q, seen, now) end
+  local roster = {}
+  for i, name in ipairs(require("agent_session.inspect").agent_names(cfg)) do roster[i] = { name = name } end
+  local wts = worktrees(cfg)
+  local out, taken = {}, {}
+  for _, item in ipairs(model.auto_link(base, roster)) do
+    if not item.branch and item.agent and wts[item.agent] then item.branch = wts[item.agent].branch end
+    local s = seen[item.key] or {}
+    if not item.branch and not item.agent and s.branch then item.branch = s.branch end
+    local branch = M.pr_branch(item)
+    if branch and not taken[branch] and (branch_tip(cfg, branch) or (s.branch == branch and s.sha)) then
+      taken[branch] = true
+      out[#out + 1] = branch
+    end
+  end
+  return out
+end
+
 -- Facts for derive, from git and Rex, and the agents ({ name, open, branch, sha }, one per agent worktree `new`
 -- made). Updates seen in place (tips, moved = has work of its own). items must already be auto-linked.
 function M.facts(cfg, items, opts, seen)
@@ -558,11 +592,20 @@ function M.facts(cfg, items, opts, seen)
       if sha then
         s.sha, s.branch, s.moved = sha, item.branch, worked or nil
       end
+      item.pr_branch = M.pr_branch(item)
       local landed = item.merged_sha
       if not landed and item.branch and s.sha and s.moved and s.branch == item.branch
           and is_ancestor(cfg, s.sha, target) then
         landed = s.sha
         facts.merged[item.key] = s.sha
+      end
+      -- MERGE_CHECK=gh: a merged PR counts only when its head is the tip recorded here, so an old PR for a reused
+      -- branch name never marks new work merged. The landed commit is then the PR's merge commit.
+      local pr = opts and opts.meta and item.pr_branch and opts.meta.pr[item.pr_branch]
+      if not landed and cfg.merge_check == "gh" and pr and pr.state == "merged" and pr.head_sha
+          and pr.head_sha == s.sha then
+        landed = pr.merge_sha or s.sha
+        facts.merged[item.key] = landed
       end
       if landed and facts.deploy_tracked and deployed(cfg, landed) then facts.deployed[item.key] = true end
     end
@@ -591,17 +634,13 @@ function M.source_items(cfg, q, seen, now)
              fetched_at = mtime, age = mtime and math.max(now - mtime, 0), stale = false, error = err,
              warnings = file and file.warnings or {}, cached = cards ~= nil }
   else
-    local qs = require("agent_session.queue_source")
-    if not qs.gh() then
-      err = "gh not found"
-    else
-      qs.kick(cfg, cache, rec, now)
-    end
+    if not require("agent_session.queue_source").gh() then err = "gh not found" end
     info = { type = src.type, spec = src.spec, name = "GitHub Project " .. src.owner .. "/" .. src.number,
              project = src.owner .. "/" .. src.number, filter = src.field and (src.field .. "=" .. src.value),
              fetched_at = cache and cache.fetched_at, age = cache and cache.age,
              stale = cache and cache.stale or false, error = err, warnings = {}, cached = cache ~= nil }
   end
+  info.cache, info.rec = cache, rec
   if not cards then return {}, info end
   local items = model.from_source(cards, q.items, seen, now)
   if src.type ~= "gh-project" then return items, info end         -- a row that left is gone at once (decision 12)
@@ -619,6 +658,40 @@ function M.source_items(cfg, q, seen, now)
   return items, info
 end
 
+-- Each item's meta ({ project, pr }) and tags. Project fields come from the item's own card with a gh-project source,
+-- else from QUEUE_META_PROJECT's cards matched by id (a key title gives its key, an Issue or PR card #<number>, a
+-- draft its slug); an item with no matching card gets none.
+function M.add_meta(cfg, items, meta, wants)
+  local by_id = nil
+  if wants.project and not (cfg.queue_source and cfg.queue_source.type == "gh-project") then
+    by_id = {}
+    for _, c in ipairs(meta.project and meta.project.cards or {}) do
+      local id = model.title_key(c.title)
+      if not id and (c.kind == "Issue" or c.kind == "PullRequest") and c.number then id = "#" .. tostring(c.number) end
+      id = id or model.derive_id(c.title, {})
+      if by_id[id] == nil then by_id[id] = c.fields or {} end
+    end
+  end
+  for _, it in ipairs(items) do
+    if not it.inferred then
+      local m = { fields = wants.project }
+      if wants.project then
+        local fields = by_id and by_id[it.id] or (not by_id and it.fields) or nil
+        if fields then
+          m.project = {}
+          for _, f in ipairs(wants.project) do m.project[f] = fields[f] end
+        end
+      end
+      local pr = wants.pr and it.pr_branch and meta.pr[it.pr_branch]
+      if pr and pr.number then
+        m.pr = { number = pr.number, state = pr.state, review = pr.review, checks = pr.checks }
+      end
+      it.meta = m
+      it.tags = model.tags(it, wants.project or {})
+    end
+  end
+end
+
 -- The model both the list and --json print from: load, auto-link, facts, derive, inferred rows.
 function M.view(cfg, opts)
   opts = opts or {}
@@ -630,7 +703,16 @@ function M.view(cfg, opts)
   for i, name in ipairs(names) do roster[i] = { name = name } end
   local base, source = q.items, nil
   if cfg.queue_source then base, source = M.source_items(cfg, q, seen, now) end
+  local qs = require("agent_session.queue_source")
+  local wants = qs.wants(cfg)
+  local meta = (wants.pr or wants.project) and qs.meta(cfg) or nil
+  local rec = source and source.rec or nil
+  if qs.uses_gh(cfg) and qs.gh() then
+    if not source then rec = qs.refresh_record(cfg) end
+    qs.kick(cfg, source and source.cache, rec, now)
+  end
   local items = model.auto_link(base, roster)
+  opts.meta = meta
   local facts, agents = M.facts(cfg, items, opts, seen)
   local taken = {}
   for _, item in ipairs(items) do
@@ -667,13 +749,40 @@ function M.view(cfg, opts)
   for _, it in ipairs(derived) do
     if not it.departed or it.merged then kept[#kept + 1] = it end   -- a departed card stays only while merged
   end
+  local providers = {}
+  if meta then
+    local errors = rec and type(rec.errors) == "table" and rec.errors or {}
+    local gh_source = cfg.queue_source and cfg.queue_source.type == "gh-project"
+    if wants.project then
+      providers[#providers + 1] = { name = "project",
+        fetched_at = gh_source and source.fetched_at or (meta.project and meta.project.fetched_at),
+        error = gh_source and source.error or errors.project }
+    end
+    if wants.pr then
+      providers[#providers + 1] = { name = "pr", fetched_at = meta.pr_checked_at, error = errors.pr }
+    end
+    M.add_meta(cfg, kept, meta, wants)
+  end
   M.save_seen(cfg, seen, seen_text)
   return { now = now, exists = exists, items = kept, agents = agents, epics = model.epics(kept),
-           suggestions = M.load_suggestions(cfg).suggestions, providers = {}, stale_refs = stale_refs(cfg),
+           suggestions = M.load_suggestions(cfg).suggestions, providers = providers, stale_refs = stale_refs(cfg),
            source = source }
 end
 
 local function bool(v) return v and true or false end
+
+local function meta_json(m)
+  if not m then return nil end
+  local project = nil
+  if m.project then
+    local list = {}
+    for i, f in ipairs(m.fields or {}) do list[i] = { f, m.project[f] } end
+    project = util.json_object(list)
+  end
+  local pr = m.pr and util.json_object({ { "number", m.pr.number }, { "state", m.pr.state }, { "review", m.pr.review },
+                                         { "checks", m.pr.checks } }) or nil
+  return util.json_object({ { "project", project }, { "pr", pr } })
+end
 
 local function item_json(it)
   return util.json_object({
@@ -683,7 +792,7 @@ local function item_json(it)
     { "done_in", it.done_in }, { "state", it.state }, { "open", bool(it.open) }, { "merged", bool(it.merged) },
     { "deployed", bool(it.deployed) }, { "waiting", bool(it.waiting) }, { "next", bool(it.next) },
     { "inferred", bool(it.inferred) }, { "stacks_on", it.stacks_on }, { "merged_at", it.merged_at },
-    { "hidden", bool(it.hidden) }, { "meta", it.meta } })
+    { "hidden", bool(it.hidden) }, { "meta", meta_json(it.meta) } })
 end
 
 local function epics_json(epics)
@@ -693,6 +802,14 @@ local function epics_json(epics)
   local pairs_list = {}
   for i, name in ipairs(names) do pairs_list[i] = { name, epics[name] } end
   return util.json_object(pairs_list)
+end
+
+local function providers_json(list)
+  local out = {}
+  for i, p in ipairs(list or {}) do
+    out[i] = util.json_object({ { "name", p.name }, { "fetched_at", p.fetched_at }, { "error", p.error } })
+  end
+  return out
 end
 
 local function warnings_json(list)
@@ -721,7 +838,7 @@ local function print_json(cfg, v)
   io.stdout:write(util.json(util.json_object({
     { "version", 1 }, { "now", v.now }, { "exists", v.exists }, { "setup_done", cfg.deploy_mode ~= nil },
     { "config", config }, { "source", source }, { "items", items }, { "epics", epics_json(v.epics) },
-    { "suggestions", sugs }, { "providers", v.providers }, { "stale_refs", v.stale_refs } })), "\n")
+    { "suggestions", sugs }, { "providers", providers_json(v.providers) }, { "stale_refs", v.stale_refs } })), "\n")
 end
 
 -- The plain list's first line with a source: what it is, or that it is stale, or why there is nothing.
@@ -786,19 +903,33 @@ function M.queue(args, cfg)
   if sub == "help" then usage() end
   if sub == "sync" then
     if argv[3] ~= nil then usage() end
-    local src = cfg.queue_source
-    if not src then
+    local qs = require("agent_session.queue_source")
+    if not qs.uses_gh(cfg) then
       io.stdout:write("no source; the queue's order is its own\n")
       return 0
     end
-    local report = require("agent_session.queue_source").refresh(cfg)
-    if report.source.error then util.die("source: " .. report.source.error) end
-    io.stdout:write("source: ", report.source.cards, " cards from ", src.name, "\n")
-    return 0
+    local report = qs.refresh(cfg, qs.SYNC_WAIT_S)   -- a read may have just started one
+    local failed = false
+    local function line(name, part, ok_text)
+      if not part then return end
+      if part.error then
+        io.stderr:write(util.prog, ": ", name, ": ", part.error, "\n")
+        failed = true
+      else
+        io.stdout:write(ok_text, "\n")
+      end
+    end
+    local src = cfg.queue_source
+    line("source", report.source, report.source and ("source: " .. tostring(report.source.cards) .. " cards from "
+                                                      .. (src and src.name or "")))
+    line("project", report.project, report.project and ("project: " .. tostring(report.project.cards) .. " cards"))
+    line("pr", report.pr, report.pr and ("pr: " .. tostring(report.pr.checked) .. " branches checked"))
+    return failed and 1 or 0
   end
   -- Hidden (not in usage): the detached refresh a read starts. Silent; a refresh already running is no error.
   if sub == "__refresh" then
-    if cfg.queue_source then pcall(require("agent_session.queue_source").refresh, cfg) end
+    local qs = require("agent_session.queue_source")
+    if qs.uses_gh(cfg) then pcall(qs.refresh, cfg) end
     return 0
   end
   local fn = WRITES[sub]

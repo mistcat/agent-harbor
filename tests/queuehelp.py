@@ -39,6 +39,18 @@ def wait_for(fn, seconds):
     assert fn(), f"still false after {seconds}s"
 
 
+def refresh_settled(world, seconds=15):
+    """Wait until a refresh a read started (detached) has finished: no refresh lock, and the last attempt finished."""
+    lock, rec = state_file(world, "queue-refresh.lock"), state_file(world, "queue-refresh.json")
+
+    def done():
+        if lock.exists() or not rec.exists():
+            return False
+        data = json.loads(rec.read_text())
+        return (data.get("finished_at") or 0) >= (data.get("attempted_at") or 0)
+    wait_for(done, seconds)
+
+
 @pytest.fixture(autouse=True)
 def setup_done(world):
     """A recorded setup choice, so the first-use notice (Task 12) never reaches these tests' stderr."""

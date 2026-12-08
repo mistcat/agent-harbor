@@ -570,4 +570,21 @@ function TestEncode:test_encode_suggestions()
     '"order":null,"agent":"a1","other":null,"deployed":false,"after":[],"created_at":9}]}\n')
 end
 
+TestTags = {}
+function TestTags:test_project_fields_then_the_pr()
+  local item = { meta = { project = { Kind = "Defect", Status = nil },
+                          pr = { number = 42, state = "open", review = "approved", checks = "passing" } } }
+  lu.assertEquals(M.tags(item, { "Kind", "Status" }), "[Defect] PR #42 checks passing, approved")
+end
+function TestTags:test_pr_words()
+  lu.assertEquals(M.tags({ meta = { pr = { number = 3, state = "draft", checks = "pending" } } }, {}),
+                  "PR #3 draft checks pending")
+  lu.assertEquals(M.tags({ meta = { pr = { number = 4, state = "open", review = "changes requested" } } }, {}),
+                  "PR #4 changes requested")
+  lu.assertEquals(M.tags({ meta = { project = { Kind = "Feature", Area = "ui" } } }, { "Area", "Kind" }),
+                  "[ui] [Feature]")
+  lu.assertEquals(M.tags({}, {}), "")
+  lu.assertEquals(M.tags({ meta = { pr = nil, project = nil } }, { "Kind" }), "")
+end
+
 os.exit(lu.LuaUnit.run())

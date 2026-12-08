@@ -573,6 +573,29 @@ function M.infer(agents, contains)
   return rows
 end
 
+-- The tags after a title in the plain list: each named project field's value in brackets, in the order the config
+-- names them, then the PR: "[Defect] PR #42 checks passing, approved". "" when there is nothing.
+function M.tags(item, fields)
+  local meta = item.meta or {}
+  local out = {}
+  if type(meta.project) == "table" then
+    for _, f in ipairs(fields or {}) do
+      local v = meta.project[f]
+      if v ~= nil and v ~= "" then out[#out + 1] = "[" .. tostring(v) .. "]" end
+    end
+  end
+  local pr = meta.pr
+  if type(pr) == "table" and pr.number then
+    local words = { "PR #" .. tostring(pr.number) }
+    if pr.state and pr.state ~= "open" then words[#words + 1] = pr.state end
+    if pr.checks then words[#words + 1] = "checks " .. pr.checks end
+    local text = table.concat(words, " ")
+    if pr.review then text = text .. (#words > 1 and ", " or " ") .. pr.review end
+    out[#out + 1] = text
+  end
+  return table.concat(out, " ")
+end
+
 -- One line of the plain list.
 function M.row(item)
   local hint = ""
