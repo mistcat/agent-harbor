@@ -693,6 +693,7 @@ def test_the_docked_and_overflow_counts_never_overwrite_each_other():
 
 # ---- Ship labels ----
 from agent_panel.harbor import FLAGSHIP_LABEL, labelled, ship_labels
+from agent_panel.labels import CLASH_LABEL_MAX
 
 
 def ships(*names):
@@ -723,12 +724,13 @@ def test_ticket_ids_ignore_case():
 
 
 def test_ships_with_the_same_label_are_numbered():
-    # A ticket id stays whole and takes the number past LABEL_MAX; other labels keep the cap.
-    assert ship_labels(ships("def-127-a", "def-127-b")) == {"": "Captain", "def-127-a": "def-127-1", "def-127-b": "def-127-2"}
+    # Only ships still alike after the next word is added (see test_labels.py). A ticket id stays whole and takes
+    # the number past LABEL_MAX; other labels keep the cap.
+    assert ship_labels(ships("def-127-a", "a:def-127-a")) == {"": "Captain", "def-127-a": "def-127-1", "a:def-127-a": "def-127-2"}
     assert ship_labels(ships("feat-255-a", "a:feat-255-a"))["a:feat-255-a"] == "feat-255-2"
     assert ship_labels(ships("integration-a", "integration-b"))["integration-a"] == "agent-1"  # too long to show whole
-    assert ship_labels(ships("harbor-prune", "harbor-labels")) == {"": "Captain", "harbor-prune": "harbor-1",
-                                                                 "harbor-labels": "harbor-2"}
+    assert ship_labels(ships("harbor-prune", "a:harbor-prune")) == {"": "Captain", "harbor-prune": "harbor-1",
+                                                                   "a:harbor-prune": "harbor-2"}
 
 
 def test_captain_crew_and_the_roles_are_reserved():
@@ -808,7 +810,7 @@ def test_the_pile_is_named_once_when_the_names_fit():
 def test_every_ship_gets_a_label_of_its_own(names):
     labels = ship_labels(ships(*names))
     assert len(set(labels.values())) == len(labels), labels
-    assert labels[""] == FLAGSHIP_LABEL and all(0 < len(v) <= 8 for v in labels.values())
+    assert labels[""] == FLAGSHIP_LABEL and all(0 < len(v) <= CLASH_LABEL_MAX for v in labels.values())
 
 
 @pytest.mark.parametrize("names", [("harbor-", "harbor"), ("fix--a", "fix-b"), ("repo:",)])

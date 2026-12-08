@@ -1,0 +1,92 @@
+"""Ship labels when worktree names clash: the next word is added, so a boat reads like its Rex session."""
+import pytest
+
+from agent_panel.harbor import layout, render_harbor, step
+from agent_panel.labels import CLASH_LABEL_MAX, LABEL_MAX, ship_labels
+from tests.test_harbor import hits, rect, ships
+
+
+def test_clashing_names_add_the_next_word_cutting_only_the_last():
+    assert ship_labels(ships("deps-gems", "deps-playwright", "deps-rails")) == {
+        "": "Captain", "deps-gems": "deps-gems", "deps-playwright": "deps-playwr", "deps-rails": "deps-rails"}
+
+
+def test_a_mixed_harbor_widens_only_the_clashing_labels():
+    assert ship_labels(ships("deps-gems", "harbor-ahoy", "deps-playwright", "def-127-grading", "monitoring-queries")) == {
+        "": "Captain", "deps-gems": "deps-gems", "harbor-ahoy": "harbor", "deps-playwright": "deps-playwr",
+        "def-127-grading": "def-127", "monitoring-queries": "agent"}
+
+
+def test_a_lone_ship_keeps_its_short_label():
+    assert ship_labels(ships("deps-gems"))["deps-gems"] == "deps"
+
+
+def test_clashing_ticket_ids_stay_whole_and_add_the_next_word():
+    assert ship_labels(ships("def-127-a", "DEF-127-b")) == {"": "Captain", "def-127-a": "def-127-a", "DEF-127-b": "DEF-127-b"}
+    assert ship_labels(ships("def-127-grading", "def-127-fixes")) == {
+        "": "Captain", "def-127-grading": "def-127-gra", "def-127-fixes": "def-127-fix"}
+
+
+def test_first_words_too_long_for_the_short_label_read_whole_when_they_clash():
+    # Both would read "agent"; with the clash cap each first word fits whole, with no room for a cut next word.
+    assert ship_labels(ships("monitoring-queries", "analytics-docs")) == {
+        "": "Captain", "monitoring-queries": "monitoring", "analytics-docs": "analytics"}
+
+
+@pytest.mark.parametrize("names,want", [
+    (("harbor-prune", "a:harbor-prune"), ("harbor-1", "harbor-2")),  # the same worktree name in two repos
+    (("feat-255-a", "a:feat-255-a"), ("feat-255-1", "feat-255-2")),
+    (("deps-Playwright", "deps-playwrights"), ("deps-1", "deps-2")),  # equal after the cut, ignoring case
+    (("harbor-", "harbor"), ("harbor-1", "harbor-2")),  # no next word
+    (("integration-a", "integration-b"), ("agent-1", "agent-2")),  # no room for any of the next word
+])
+def test_labels_still_equal_after_widening_are_numbered(names, want):
+    labels = ship_labels(ships(*names))
+    assert tuple(labels[n] for n in names) == want
+
+
+def test_widened_labels_keep_the_clash_cap_and_stay_unique():
+    names = ("deps-gems", "deps-playwright", "deps-rails", "harbor-prune", "harbor-labels", "crew-x", "crew-y",
+             "review-fixes", "default-ui", "def-x")
+    labels = ship_labels(ships(*names))
+    assert len({v.lower() for v in labels.values()}) == len(labels), labels
+    assert all(0 < len(v) <= CLASH_LABEL_MAX for v in labels.values()), labels
+    assert not {v.lower() for k, v in labels.items() if k} & {"captain", "crew", "review", "plan", "fix", "test",
+                                                               "explore", "docs", "build"}
+    assert labels["crew-x"] == "crew-x" and labels["harbor-labels"] == "harbor-labe"
+    assert len(labels["def-x"]) <= LABEL_MAX and labels["default-ui"] == "default"  # unique: today's short label
+
+
+def no_overlap(ags, boats, width, height, frame):
+    rects = {k: rect(b, height, frame) for k, b in boats.items()}
+    ids = sorted(rects)
+    bad = [(a, b) for i, a in enumerate(ids) for b in ids[i + 1:] if hits(rects[a], rects[b])]
+    assert not bad, (frame, bad, {k: (b.x, b.lane, b.label) for k, b in boats.items()})
+    lines = render_harbor(ags, boats, width, height, frame).plain.split("\n")
+    for b in boats.values():  # every label drawn whole under its hull
+        x0, _, _, row = rect(b, height, frame)
+        assert lines[row][x0:x0 + len(b.label)] == b.label, (frame, b.label)
+
+
+@pytest.mark.parametrize("width", [100, 60])
+def test_wide_labels_never_overlap_even_when_a_sibling_joins(width):
+    # Twelve-wide labels (a ticket id with its number) and labels that widen when a clashing sibling joins.
+    height = 30
+    first = ships("feat-25519-x", "a:feat-25519-x", "deps-gems", "harbor-ahoy", "tools-x", "docs2-x")
+    assert {len(v) for v in ship_labels(first).values()} >= {12}
+    boats = {}
+    for frame in range(60):
+        boats, _ = layout(first, width, height, boats)
+        step(boats, first, 0.1, width)
+        no_overlap(first, boats, width, height, frame)
+    joined = first + ships("deps-playwright", "harbor-labels")[2:]  # the siblings: deps-gems and harbor-ahoy widen
+    assert ship_labels(joined)["deps-gems"] == "deps-gems"
+    for frame in range(60, 160):
+        boats, _ = layout(joined, width, height, boats)
+        step(boats, joined, 0.1, width)
+        no_overlap(joined, boats, width, height, frame)
+    left = first  # and the siblings leave again: labels shorten
+    for frame in range(160, 220):
+        boats, _ = layout(left, width, height, boats)
+        step(boats, left, 0.1, width)
+        no_overlap(left, boats, width, height, frame)

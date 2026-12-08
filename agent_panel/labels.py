@@ -4,6 +4,8 @@ import re
 from agent_panel.model import Agent
 
 LABEL_MAX = 8  # a ship label under a boat (a whole ticket id may run past it)
+CLASH_LABEL_MAX = 11  # a ship label that adds its next word because another ship shares its short one
+CLASH_MIN_CUT = 3  # a next word cut shorter than this (unless it is that short) is left out
 FLAGSHIP_LABEL = "Captain"  # the controller: the main checkout's session, or the flagship when nothing says otherwise
 CREW_LABEL = "crew"  # a subagent whose role can't be told
 SHIP_LABEL = "agent"  # a worktree whose first word is too long to show whole
@@ -42,11 +44,28 @@ def _ship_word(name: str) -> str:
     return word if 0 < len(word) <= LABEL_MAX else SHIP_LABEL
 
 
+def _clash_word(name: str, short: str) -> str:
+    """A worktree name's label when another ship shares its short one: the ticket id or first word, whole, and the
+    next word, cut to fit CLASH_LABEL_MAX ("deps-playwright" reads "deps-playwr"). A next word with no room for
+    CLASH_MIN_CUT letters is left out; a first word that doesn't fit either leaves the short label."""
+    m = TICKET.match(name)
+    head = m.group(0) if m else name.split("-", 1)[0]
+    if not head:
+        return short
+    nxt = name[len(head):].lstrip("-").split("-", 1)[0]
+    room = CLASH_LABEL_MAX - len(head) - 1
+    if nxt and room >= min(CLASH_MIN_CUT, len(nxt)):
+        return f"{head}-{nxt[:room]}"
+    return head if len(head) <= CLASH_LABEL_MAX else short
+
+
 def ship_labels(agents: list[Agent]) -> dict[str, str]:
     """Each ship's short label. The controller, the session in the repo's main checkout, is "Captain"; so is the
     flagship, unless it runs in another worktree (then it reads like any ship). Every other ship reads the ticket id
     its worktree name (after any "<repo>:") starts with, "def-127" or "feat-255", kept whole, or else the name up to
     its first "-" when that fits LABEL_MAX, or else the fixed "agent": never a word cut short with an ellipsis.
+    Ships whose short labels clash, ignoring case, read their names' next word too (see `_clash_word`), so
+    "deps-gems" and "deps-playwright" read "deps-gems" and "deps-playwr" while a lone "deps-x" reads "deps".
     Labels are unique, ignoring case, and never read "Captain", "crew" or a role: ships that would still share one
     (the same worktree name in two repos, say) get a numbered label instead, e.g. "harbor-1" and "harbor-2"."""
     roots = {a.ship: a for a in agents if a.parent_id is None}
@@ -57,15 +76,28 @@ def ship_labels(agents: list[Agent]) -> dict[str, str]:
     if captain is None and "" in names and (flag is None or flag.controller or not flag.worktree):
         captain = ""
     out = {captain: FLAGSHIP_LABEL} if captain is not None else {}
-    full = {k: _ship_word(roots[k].worktree if not k and k in roots else name) for k, name in names.items() if k != captain}
+    src = {k: roots[k].worktree if not k and k in roots else name for k, name in names.items() if k != captain}
+    full = {k: _ship_word(name) for k, name in src.items()}
     taken = {FLAGSHIP_LABEL.lower(), CREW_LABEL, *(r for r, _ in ROLES)}
-    groups: dict[str, list[str]] = {}
-    for k, label in full.items():
-        groups.setdefault(label.lower(), []).append(k)
-    clashes = []
-    for low, keys in groups.items():
+
+    def grouped(labels: dict[str, str]) -> dict[str, list[str]]:
+        groups: dict[str, list[str]] = {}
+        for k, label in labels.items():
+            groups.setdefault(label.lower(), []).append(k)
+        return groups
+
+    clashes, wide = [], {}
+    for low, keys in grouped(full).items():
         if len(keys) == 1 and low not in taken:
             out[keys[0]] = full[keys[0]]
+            taken.add(low)
+        elif len(keys) == 1:  # a lone ship on a reserved word: numbered
+            clashes += keys
+        else:
+            wide.update({k: _clash_word(src[k], full[k]) for k in keys})
+    for low, keys in grouped(wide).items():  # widened labels that are still alike are numbered too
+        if len(keys) == 1 and low not in taken:
+            out[keys[0]] = wide[keys[0]]
             taken.add(low)
         else:
             clashes += keys
