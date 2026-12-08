@@ -220,4 +220,14 @@ function TestShips:test_a_read_refused_after_attach_all_attaches_and_retries()
   lu.assertEquals(calls.attach, 3)
 end
 
+function TestShips:test_is_claude_follows_the_panels_rule()
+  lu.assertTrue(ships.is_claude({ effective_app = "claude-code" }))
+  lu.assertTrue(ships.is_claude({ app = "claude-code" }))
+  lu.assertFalse(ships.is_claude({ app = "claude-code", effective_app = "cargo" }))
+  lu.assertTrue(ships.is_claude({}))  -- neither app key and no owner
+  lu.assertTrue(ships.is_claude({ owner = { name = "/usr/local/bin/claude" } }))
+  lu.assertFalse(ships.is_claude({ owner = { name = "node" } }))
+  lu.assertFalse(ships.is_claude({ owner = { name = "" } }))  -- as rexstatus.claude_record: "" is not claude
+end
+
 os.exit(lu.LuaUnit.run())

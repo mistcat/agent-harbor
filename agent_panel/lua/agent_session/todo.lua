@@ -16,6 +16,7 @@ local M = {}
 
 M.FILE = "todo.json"
 M.LOCK_WAIT_S = 5  -- how long a write waits for another to finish
+M.REX_FAILED = 2  -- `todo`'s exit code when Rex couldn't be read for blocked agents (an unparseable store is 1)
 M.LOCK_STALE_S = 60  -- a lock older than this was left by a write that died: it is cleared
 
 -- Seconds since 1970 for a UTC calendar date (Howard Hinnant's days_from_civil).
@@ -123,23 +124,48 @@ local function mtime(path)
   return tonumber(util.strip_newlines(r.stdout))
 end
 
+local function stale(path)
+  local t = mtime(path)
+  return t ~= nil and os.time() - t > M.LOCK_STALE_S
+end
+
+-- Clear the lock at dir if it is stale. Only one waiter does this at a time: it holds a second lock, dir.break, and
+-- checks the lock's age again under it, so a lock another waiter took a moment ago is never removed. A breaker that
+-- is itself stale (its waiter died) is removed, for the next pass.
+local function break_stale(dir)
+  local breaker = dir .. ".break"
+  if not util.run({ "mkdir", breaker }, { stderr = false }).ok then
+    if stale(breaker) then util.run({ "rmdir", breaker }, { stderr = false }) end
+    return
+  end
+  if stale(dir) then util.run({ "rm", "-rf", dir }, { stderr = false }) end
+  util.run({ "rmdir", breaker }, { stderr = false })
+end
+
 -- Run fn holding the store's lock, so two writes can't both read the same next_id. The lock is a directory made
--- with mkdir (atomic); a write waits up to LOCK_WAIT_S for it, clears one older than LOCK_STALE_S, and always
--- removes its own afterwards, whether fn returned or died.
+-- with mkdir (atomic) holding its owner's token file. A write waits up to LOCK_WAIT_S for it, checking at most once a
+-- second whether it is older than LOCK_STALE_S and, if so, clearing it (break_stale). Afterwards it removes its own
+-- token and then the directory, whether fn returned or died; that rmdir can't remove a lock someone else holds now,
+-- since theirs has their token in it.
 local function with_lock(path, fn)
   local dir = path .. ".lock"
   local deadline = os.time() + M.LOCK_WAIT_S
+  local checked = nil
   while not util.run({ "mkdir", dir }, { stderr = false }).ok do
-    local t = mtime(dir)
-    if t and os.time() - t > M.LOCK_STALE_S then
-      util.run({ "rmdir", dir }, { stderr = false })
-    elseif os.time() >= deadline then
-      util.die("the todo list is locked (" .. dir .. "); try again, or remove that directory if no todo command runs")
-    else
-      util.run({ "sleep", "0.1" })
+    local now = os.time()
+    if checked ~= now then
+      checked = now
+      if stale(dir) then break_stale(dir) end
     end
+    if now >= deadline then
+      util.die("the todo list is locked (" .. dir .. "); try again, or remove that directory if no todo command runs")
+    end
+    util.run({ "sleep", "0.1" })
   end
+  local token = dir .. "/" .. util.basename(util.tmp_name("owner"))
+  util.write_atomic(token, "")
   local ok, result = pcall(fn)
+  os.remove(token)
   util.run({ "rmdir", dir }, { stderr = false })
   if not ok then error(result, 0) end
   return result
@@ -243,7 +269,13 @@ local function list(argv, cfg, usage, path)
   local blocked = {}
   local ok, got = pcall(function() return require("agent_session.ships").blocked(cfg) end)
   local rex_err = nil
-  if ok then blocked = got else rex_err = util.die_message(got) or tostring(got) end
+  if ok then
+    blocked = got
+  else  -- a die message, an exit's status, or the error itself
+    rex_err = util.die_message(got)
+      or (type(got) == "table" and got.code and ("exit status " .. tostring(got.code)))
+      or tostring(got)
+  end
   local data, err = load(path)
   local items = sorted(data and data.items or {})
   local now = os.time()
@@ -256,9 +288,14 @@ local function list(argv, cfg, usage, path)
                                 { "since", str(s.updated_at) }, { "waited_s", since and math.max(now - since, 0) } })
     end
     for i, item in ipairs(items) do it[i] = item_object(item) end
-    io.stdout:write(util.json(util.json_object({ { "repo", repo }, { "blocked", b }, { "items", it } })), "\n")
+    io.stdout:write(util.json(util.json_object({ { "repo", repo }, { "blocked", b }, { "blocked_read", rex_err == nil },
+                                               { "items", it } })), "\n")
   else
     local out = { "Your turn in " .. repo .. " (this repo only)" }
+    if rex_err then
+      out[#out + 1] = ""
+      out[#out + 1] = "blocked agents couldn't be read from Rex: " .. rex_err
+    end
     for _, s in ipairs(blocked) do
       local since = M.iso_epoch(s.updated_at)
       local head = "⚑ " .. s.name .. " · " .. (str(s.kind) or "blocked")
@@ -274,7 +311,7 @@ local function list(argv, cfg, usage, path)
       if str(item.where) then out[#out + 1] = "    where: " .. item.where end
       if str(item.detail) and item.detail ~= "" then out[#out + 1] = indent(item.detail) end
     end
-    if #blocked == 0 and #items == 0 and data then
+    if #blocked == 0 and #items == 0 and data and not rex_err then
       out[#out + 1] = ""
       out[#out + 1] = "nothing waits on you"
     end
@@ -285,6 +322,7 @@ local function list(argv, cfg, usage, path)
     util.warn(err .. "; left as it is")
     return 1
   end
+  if rex_err then return M.REX_FAILED end
   return 0
 end
 

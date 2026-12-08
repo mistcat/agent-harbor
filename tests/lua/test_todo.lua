@@ -51,4 +51,50 @@ function TestTodo:test_next_id_never_reuses()
   lu.assertEquals(todo.next_number({ items = {} }), 1)
 end
 
+-- `todo` (the listing) with ships.blocked replaced, no store on disk: (exit code, stdout, stderr).
+local function listing(argv, blocked_fn)
+  local real = package.loaded["agent_session.ships"]
+  package.loaded["agent_session.ships"] = { blocked = blocked_fn }
+  local out, err = {}, {}
+  local real_out, real_err = io.stdout, io.stderr
+  local function sink(buf)
+    return { write = function(self, ...)
+      for _, x in ipairs({ ... }) do buf[#buf + 1] = tostring(x) end
+      return self
+    end, flush = function() end }
+  end
+  io.stdout, io.stderr = sink(out), sink(err)
+  local cfg = { root = "/tmp/proj", state = "/nonexistent-agent-session-state" }
+  local ok, code = pcall(todo.todo, { argv = argv }, cfg, function() error("usage") end)
+  io.stdout, io.stderr = real_out, real_err
+  package.loaded["agent_session.ships"] = real
+  if not ok then error(code, 0) end
+  return code, table.concat(out), table.concat(err)
+end
+
+function TestTodo:test_a_failed_rex_read_is_said_and_not_nothing_waits()
+  local code, out, err = listing({ "todo" }, function() H.util.die("no session list") end)
+  lu.assertEquals(code, todo.REX_FAILED)
+  lu.assertStrContains(out, "blocked agents couldn't be read from Rex: no session list")
+  lu.assertNotStrContains(out, "nothing waits on you")
+  lu.assertStrContains(err, "no session list")
+  code, out = listing({ "todo", "--json" }, function() H.util.die("no session list") end)
+  lu.assertEquals(code, todo.REX_FAILED)
+  lu.assertStrContains(out, '"blocked":[],"blocked_read":false')
+end
+
+function TestTodo:test_a_good_rex_read_says_so_in_json()
+  local code, out = listing({ "todo", "--json" }, function() return {} end)
+  lu.assertEquals(code, 0)
+  lu.assertStrContains(out, '"blocked":[],"blocked_read":true')
+  code, out = listing({ "todo" }, function() return {} end)
+  lu.assertStrContains(out, "nothing waits on you")
+end
+
+function TestTodo:test_an_exit_from_the_rex_read_shows_its_status()
+  local _, out = listing({ "todo" }, function() H.util.exit(3) end)
+  lu.assertStrContains(out, "exit status 3")
+  lu.assertNotStrContains(out, "table: ")
+end
+
 os.exit(lu.LuaUnit.run())

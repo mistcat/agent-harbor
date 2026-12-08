@@ -79,12 +79,13 @@ local function text(v)
 end
 
 -- Whether a root record speaks for Claude, by agent-panel's rule (rexstatus.claude_record): an effective_app (else
--- app) of claude-code; with neither, an owner named claude, or none.
-local function is_claude(rec)
+-- app) of claude-code; with neither, an owner named claude, or no owner name at all ("" is a name, and not claude).
+function M.is_claude(rec)
   local app = text(rec.effective_app) or text(rec.app)
   if app then return app == "claude-code" end
-  local name = type(rec.owner) == "table" and text(rec.owner.name) or nil
-  return name == nil or util.basename(name) == "claude"
+  local name = type(rec.owner) == "table" and rec.owner.name or nil
+  if name == nil or type(name) == "userdata" then return true end  -- absent, or JSON null
+  return util.basename(tostring(name)) == "claude"
 end
 
 -- This repo's agents whose Claude is blocked, in `ls` order: { name, kind, msg, updated_at } each (the controller
@@ -98,7 +99,7 @@ function M.blocked(cfg)
     local block = sid and rexids.agent_block(sid, nil, { attached = attached })
     if block then
       local _, _, raw = program_status(sid, block, attached)
-      if raw and raw.state == "blocked" and is_claude(raw) then
+      if raw and raw.state == "blocked" and M.is_claude(raw) then
         out[#out + 1] = { name = name, kind = text(raw.kind), msg = text(raw.msg), updated_at = text(raw.updated_at) }
       end
     end

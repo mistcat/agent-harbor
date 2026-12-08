@@ -25,7 +25,7 @@ def test_an_empty_list(world):
     assert not store(world).exists()  # listing never writes
     r = todo(world, "--json")
     assert r.returncode == 0, r.stderr
-    assert json.loads(r.stdout) == {"repo": "proj", "blocked": [], "items": []}
+    assert json.loads(r.stdout) == {"repo": "proj", "blocked": [], "blocked_read": True, "items": []}
 
 
 def test_add_list_and_done(world, tmp_path):
@@ -201,3 +201,57 @@ def test_an_item_without_a_good_added_at_lists_last(world):
     out = todo(world).stdout
     assert out.index("t3 ") < out.index("t1 ") < out.index("t2 ")
     assert [i["id"] for i in json.loads(todo(world, "--json").stdout)["items"]] == ["t3", "t1", "t2"]
+
+
+# ---- review round 2 ----
+
+def age(path, seconds):
+    import os
+    import time
+    t = time.time() - seconds
+    os.utime(path, (t, t))
+
+
+def test_a_stale_lock_with_its_owners_token_is_cleared(world):
+    lock(world).mkdir(parents=True)
+    (lock(world) / "owner.dead").write_text("")
+    age(lock(world), 3600)
+    r = todo(world, "add", "one")
+    assert (r.returncode, r.stdout) == (0, "t1\n"), r.stderr
+    assert not lock(world).exists()
+    assert not (lock(world).parent / "todo.json.lock.break").exists()
+
+
+def test_a_fresh_lock_is_never_taken_over_while_another_waiter_breaks(world):
+    todo(world, "add", "one")
+    before = store(world).read_text()
+    lock(world).mkdir()
+    (lock(world) / "owner.live").write_text("")
+    breaker = lock(world).parent / "todo.json.lock.break"
+    breaker.mkdir()  # another waiter is checking the lock: this one must not remove anything
+    r = todo(world, "done", "t1")
+    assert r.returncode == 1 and "locked" in r.stderr
+    assert (lock(world) / "owner.live").exists() and breaker.exists()
+    assert store(world).read_text() == before
+
+
+def test_a_stale_breaker_is_cleared(world):
+    lock(world).mkdir(parents=True)
+    age(lock(world), 3600)
+    breaker = lock(world).parent / "todo.json.lock.break"
+    breaker.mkdir()
+    age(breaker, 3600)
+    r = todo(world, "add", "one")
+    assert r.returncode == 0, r.stderr
+    assert not lock(world).exists() and not breaker.exists()
+
+
+def test_a_write_leaves_no_token_behind(world):
+    todo(world, "add", "one")
+    todo(world, "done", "t1")
+    assert sorted(p.name for p in store(world).parent.iterdir()) == ["todo.json"]
+
+
+def test_todo_says_when_rex_couldnt_be_read_in_json_too(world):
+    data = json.loads(todo(world, "--json").stdout)
+    assert data["blocked_read"] is True
