@@ -32,10 +32,13 @@ end
 
 local function discard() end
 
--- True when at least one app did it; false otherwise (no app, or every call failed or hung).
+-- "done" when at least one app did it, "failed" when apps were there but none did (a refusal, Remote
+-- Control off, a hang), "none" when no app is connected (or the listing failed).
 function M.session_action(action, session_id)
   local started = {}
-  for _, id in ipairs(apps()) do
+  local ids = apps()
+  if #ids == 0 then return "none" end
+  for _, id in ipairs(ids) do
     local ok, h = pcall(rex.exec.start, { "rex", "-C", id, "do", action, "session_id=" .. session_id },
                         { cwd = util.args.cwd, stdout = discard, stderr = discard, timeout = M.TIMEOUT })
     if ok and h then started[#started + 1] = h end
@@ -49,7 +52,7 @@ function M.session_action(action, session_id)
       pcall(h.kill, h, "SIGKILL")
     end
   end
-  return done
+  return done and "done" or "failed"
 end
 
 return M

@@ -72,7 +72,7 @@ function TestAppClient:test_runs_the_action_on_every_connected_app()
     { "rex", "-C", "c-app2", "do", "session.collapse", "session_id=session:s1" },
   })
   lu.assertEquals(err, "")
-  lu.assertTrue(result)
+  lu.assertEquals(result, "done")
 end
 
 function TestAppClient:test_the_apps_run_in_parallel_within_a_bound()
@@ -94,7 +94,7 @@ function TestAppClient:test_a_hung_action_is_killed_and_the_rest_still_count()
   lu.assertEquals(#argvs, 3)
   lu.assertEquals(killed, { "c-app SIGKILL" })
   lu.assertEquals(err, "")
-  lu.assertTrue(result)
+  lu.assertEquals(result, "done")
 end
 
 function TestAppClient:test_expand_is_the_same_call()
@@ -108,7 +108,7 @@ function TestAppClient:test_no_app_or_no_listing_runs_nothing_more()
     H.reset()
     local argvs, _, result = run_with(case[1], case[2])
     lu.assertEquals(argvs, { LS })
-    lu.assertFalse(result)
+    lu.assertEquals(result, "none")
   end
 end
 
@@ -116,18 +116,18 @@ function TestAppClient:test_failures_are_quiet_and_reported_as_false()
   local fail = { ok = false, code = 1, stdout = "", stderr = "Error: refused" }
   local _, err, result = run_with(APPS, { perform = function() return fail end })
   lu.assertEquals(err, "")
-  lu.assertFalse(result)
+  lu.assertEquals(result, "failed")
   H.reset()
   _, err, result = run_with(APPS, { perform = function(argv)
     if argv[3] == "c-app" then error("wait blew up") end
     return fail
   end })
   lu.assertEquals(err, "")
-  lu.assertFalse(result)
+  lu.assertEquals(result, "failed")
   H.reset()
   _, err, result = run_with(APPS, { start_fails = "c-app" })
   lu.assertEquals(err, "")
-  lu.assertTrue(result) -- c-app2 still worked
+  lu.assertEquals(result, "done") -- c-app2 still worked
 end
 
 function TestAppClient:test_a_broken_exec_never_raises()
@@ -135,7 +135,7 @@ function TestAppClient:test_a_broken_exec_never_raises()
   local result
   local err = H.stderr_of(function() result = appclient.session_action("session.collapse", "session:s1") end)
   lu.assertEquals(err, "")
-  lu.assertFalse(result)
+  lu.assertEquals(result, "none") -- the listing itself failed: no app to try
 end
 
 os.exit(lu.LuaUnit.run())

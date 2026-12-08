@@ -224,3 +224,19 @@ def test_an_owned_session_still_blocked_is_not_collapsed(rig, still):
     rig.wait_log(lambda log: "end collapse session:s1" in log)  # it does fold once it is really unblocked
     assert rig.stop() == 0
 
+
+# ---- no app is final for the episode: no retry ------------------------------------------------------
+
+def test_no_app_is_not_retried_but_a_new_episode_tries_again(rig):
+    (rig.dir / "rc-expand").write_text("3\n")
+    rig.set_ships([ship("a1", "session:s1")])
+    rig.start("1")
+    rig.wait_log(lambda log: "end expand session:s1" in log)
+    time.sleep(1.5)
+    assert rig.log() == ["start expand session:s1", "end expand session:s1"]
+    rig.set_ships([ship("a1", "session:s1", state="working")])
+    time.sleep(0.6)
+    assert not any("collapse" in l for l in rig.log())  # never expanded, so never collapsed
+    rig.set_ships([ship("a1", "session:s1", updated="2026-12-07T13:00:00Z")])
+    rig.wait_log(lambda log: log.count("end expand session:s1") == 2)
+    assert rig.stop() == 0

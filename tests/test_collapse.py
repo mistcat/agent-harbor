@@ -160,11 +160,11 @@ def test_ready_prints_first_and_the_collapse_is_bounded(world):
 
 
 @pytest.mark.parametrize("mode,apps,code", [("ok", LISTING, 0), ("fail", LISTING, 1),
-                                            ("ok", {"clients": [LISTING["clients"][0]]}, 1)],
+                                            ("ok", {"clients": [LISTING["clients"][0]]}, 3)],
                          ids=["worked", "failed", "no-app"])
 def test_app_step_exit_status_says_whether_an_app_did_it(world, mode, apps, code):
     # The follower marks a session expanded only when this says an app did it.
     log = fake_app(world, mode, apps=apps)
     r = run([str(SESSION), "__app", "expand", "session:s1"], world.repo, world.env)
     assert (r.returncode, r.stdout, r.stderr) == (code, "", "")
-    assert len(actions(log)) == (0 if code == 1 and mode == "ok" else 1)
+    assert len(actions(log)) == (0 if code == 3 else 1)  # 3: no app connected, nothing to try
