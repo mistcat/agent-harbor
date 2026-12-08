@@ -5,6 +5,7 @@ package.path = here .. "/?.lua;" .. package.path
 local H = require("helper")
 local lu = require("luaunit")
 local M = require("agent_session.queue_model")
+local config = require("agent_session.config")
 local unpack = table.unpack or unpack
 
 local HOUR, DAY = 3600, 86400
@@ -55,6 +56,12 @@ function TestIds:test_long_titles_are_cut_to_thirty_bytes_without_a_trailing_das
   lu.assertEquals(id, "an-extremely-long-title-that-g")
   lu.assertEquals(M.derive_id("abcdefghijklmnopqrstuvwxyz abc d", {}), "abcdefghijklmnopqrstuvwxyz-abc")
   lu.assertEquals(M.derive_id("abcdefghijklmnopqrstuvwxyzabc d", {}), "abcdefghijklmnopqrstuvwxyzabc")
+end
+function TestIds:test_a_key_needs_a_boundary_and_is_capped()
+  lu.assertEquals(M.derive_id("Re-2fa setup", {}), "re-2fa-setup")
+  lu.assertEquals(M.derive_id("DEF-127-foo", {}), "def-127")
+  lu.assertEquals(M.derive_id("FEAT-23", {}), "feat-23")
+  lu.assertEquals(M.derive_id(string.rep("a", 40) .. "-1 : x", {}), string.rep("a", 30))
 end
 function TestIds:test_valid_ids()
   lu.assertTrue(M.valid_id("feat-23")); lu.assertTrue(M.valid_id("#23")); lu.assertTrue(M.valid_id("a"))
@@ -239,6 +246,23 @@ function TestSuggest:test_a_roadmap_source_names_the_id_and_refuses_what_the_fil
   lu.assertEquals(M.apply(q, s, sid, roadmap), "Applied s4: link feat-27 a1")   -- sids are never reused
   lu.assertEquals(s.suggestions, {})
 end
+function TestSuggest:test_refusals_with_a_source_from_the_config()
+  local function source(line)
+    local path = os.tmpname(); H.write(path, "QUEUE_SOURCE=" .. line .. "\n")
+    local cfg = {}; config.parse(cfg, path); os.remove(path)
+    return cfg.queue_source
+  end
+  local q, s = queue({ "feat-27" }), { version = 1, suggestions = {} }
+  local gh, roadmap = source("gh-project acme/7 List=Focus"), source("roadmap-file ROADMAP.md")
+  local sid = M.suggest(s, "add", { title = "X" }, 1)
+  lu.assertEquals(H.dies(function() M.apply(q, s, sid, gh) end), "this repo's order comes from gh-project acme/7; change it there")
+  sid = M.suggest(s, "order", { id = "feat-27", order = 1 }, 1)
+  lu.assertEquals(M.apply(q, s, sid, gh), "move Title feat-27 in gh-project acme/7")
+  sid = M.suggest(s, "order", { id = "feat-27", order = 1 }, 1)
+  lu.assertEquals(M.apply(q, s, sid, roadmap), "move feat-27 in ROADMAP.md")
+  sid = M.suggest(s, "done", { id = "feat-27" }, 1)
+  lu.assertEquals(H.dies(function() M.apply(q, s, sid, roadmap) end), "mark it done in ROADMAP.md")
+end
 function TestSuggest:test_add_with_a_source_is_refused()
   local q, s = queue({ "a" }), { version = 1, suggestions = {} }
   local sid = M.suggest(s, "add", { title = "X" }, 1)
@@ -364,6 +388,23 @@ function TestDerive:test_only_three_merged_items_from_the_last_day_stay_visible(
   local hidden = {}
   for _, i in ipairs(items) do hidden[i.id] = i.hidden end
   lu.assertEquals(hidden, { m1 = false, m2 = false, m3 = false, m4 = true, m5 = true, old = true, open = false })
+end
+function TestDerive:test_merged_at_is_recorded_once_in_seen_and_ages_out()
+  local seen = {}
+  local q = queue({ "a" })
+  local items, changed = M.derive(q.items, no_facts({ merged = { a = "sha" }, seen = seen }), 1000)
+  lu.assertTrue(changed); lu.assertEquals({ seen.a.merged_at, items[1].merged_at, items[1].hidden }, { 1000, 1000, false })
+  items, changed = M.derive(q.items, no_facts({ merged = { a = "sha" }, seen = seen }), 1000 + 23 * HOUR)
+  lu.assertFalse(changed); lu.assertEquals({ items[1].merged_at, items[1].hidden }, { 1000, false })
+  items = M.derive(q.items, no_facts({ merged = { a = "sha" }, seen = seen }), 1000 + 25 * HOUR)
+  lu.assertEquals(items[1].hidden, true)
+  items, changed = M.derive(queue({ "b" }).items, no_facts({ seen = seen }), 5)
+  lu.assertFalse(changed); lu.assertNil(seen.b)                            -- nothing merged: nothing written
+end
+function TestDerive:test_merged_at_reaches_source_items_through_seen()
+  local seen = { K1 = { id = "t", title = "T", card_seen_at = 1, merged_at = 77 } }
+  local items = M.from_source({ { key = "K1", title = "T" } }, {}, seen, 2)
+  lu.assertEquals(items[1].merged_at, 77)
 end
 function TestDerive:test_merged_but_not_deployed_stays_while_deploys_are_tracked()
   local now = 100 * DAY

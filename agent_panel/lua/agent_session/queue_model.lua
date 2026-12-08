@@ -34,10 +34,10 @@ end
 -- An id from a title: a leading ABC-123 key, lowercased; else a slug of the title (at most 30 bytes, "item" when
 -- nothing is left). Then -2, -3, ... until it isn't in `taken`.
 function M.derive_id(title, taken)
-  local word, num = (title or ""):match("^%s*(%a+)%-(%d+)")
+  local word, num, after = (title or ""):match("^%s*(%a+)%-(%d+)(.?)")
   local base
-  if word then
-    base = word:lower() .. "-" .. num
+  if word and not after:match("%w") then             -- "Re-2fa" is no key: the digits must end a token
+    base = (word:lower() .. "-" .. num):sub(1, ID_MAX):gsub("%-+$", "")
   else
     base = (title or ""):lower():gsub("[^a-z0-9]+", "-"):gsub("^%-+", ""):gsub("%-+$", "")
     base = base:sub(1, ID_MAX):gsub("%-+$", "")
@@ -335,7 +335,7 @@ function M.from_source(cards, overlay_items, seen, now)
                           epic = card.epic, description = card.description, done_in = card.done_in,
                           fields = card.fields, after = after, agent = o.agent, branch = o.branch,
                           done = o.done or false, deployed = o.deployed or false, done_at = o.done_at,
-                          merged_sha = o.merged_sha, created_at = o.created_at }
+                          merged_sha = o.merged_sha, created_at = o.created_at, merged_at = last.merged_at }
     if last.id ~= id or last.title ~= card.title or not last.card_seen_at or now - last.card_seen_at >= SEEN_EVERY then
       last.id, last.title, last.card_seen_at = id, card.title, now
       changed = true
@@ -449,15 +449,31 @@ function M.epics(items)
 end
 
 -- Derived state, never stored. facts = { merged = {key -> sha|true}, deployed = {key -> true},
--- open = {agent -> true}, worktree = {agent -> true}, rex = {agent -> state}, deploy_tracked = bool }.
--- Returns copies of the items with state, finished, open, merged, deployed, waiting, waits_for, next and hidden
--- set; the items passed in are not changed.
+-- open = {agent -> true}, worktree = {agent -> true}, rex = {agent -> state}, deploy_tracked = bool,
+-- seen = queue-seen.json's items table (optional) }.
+-- Returns copies of the items with state, finished, open, merged, merged_at, deployed, waiting, waits_for, next and
+-- hidden set (the items passed in are not changed), and whether `seen` changed: the first read that finds an item
+-- merged records seen[key].merged_at.
 function M.derive(items, facts, now)
   items = copies(items)
+  local seen, seen_changed = facts.seen, false
   local by_id = {}
   for _, item in ipairs(items) do
     item.finished = M.finished(item.status)
     item.merged = (facts.merged[item.key] ~= nil) or item.merged_sha ~= nil
+    -- merged_at: when a read first saw the item merged, kept in seen (queue-seen.json), never in queue.json.
+    if seen and item.merged and not item.inferred then
+      local entry = seen[item.key]
+      if not entry then
+        entry = {}
+        seen[item.key] = entry
+      end
+      if not entry.merged_at then
+        entry.merged_at = now
+        seen_changed = true
+      end
+      item.merged_at = entry.merged_at
+    end
     item.deployed = (facts.deployed[item.key] or item.deployed) and true or false
     item.open = item.agent ~= nil and facts.open[item.agent] == true
     if not item.inferred then by_id[item.id] = item end
@@ -515,7 +531,7 @@ function M.derive(items, facts, now)
   end
   table.sort(recent, function(a, b) return a.t > b.t end)
   for i = 1, math.min(MERGED_SHOWN, #recent) do recent[i].item.hidden = false end
-  return items
+  return items, seen_changed
 end
 
 -- Rows for agents linked to no item, ordered so a branch built on another sorts after it.
