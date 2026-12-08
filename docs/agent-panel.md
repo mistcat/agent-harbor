@@ -125,8 +125,11 @@ instead, and shows that in its title when blocked ships are listed. When a read 
 (the file was cut short or isn't valid JSON), the box keeps the last list and its title says `stale`. It shows up to
 6 items. When more wait than fit,
 the oldest show and the last row says `+3 more · agent-session todo`. When a hidden item is an `--also-repo` ship,
-which that command doesn't list, the row says only `+3 more`. The box
-has a titled top border, `─ Your turn ───`. An agent's panel has no band.
+which that command doesn't list, the row says only `+3 more`. When something waits, the box's title row is a solid
+red bar in bold white, `⚑ YOUR TURN · 2 waiting`, counting every item, hidden ones too. Each item's text is bold and
+its age is yellow, turning bold red once it has waited an hour. When nothing waits, or the list hasn't been read, the
+title stays a calm dim rule, `─ Your turn ───`. A `stale` or `todo list not read` note shows in either title. An
+agent's panel has no band.
 
 The band takes the rows left once the header, the table and the harbor's 8 rows have theirs. It needs room for its
 title and 2 items. When that room isn't there and the box has items, the table's second lines go first. When the band

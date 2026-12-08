@@ -21,6 +21,12 @@ STALE = "stale"  # the last read of todo.json failed after a good one: the list 
 NOT_READ = "todo list not read"  # the panel has no read of todo.json yet (no agent-session, or no good __ships)
 MORE_HINT = " · agent-session todo"
 RULE_STYLE = "grey50"
+# The title row when something waits: a solid bar, white on a deep red that reads on dark and light themes alike.
+BANNER_STYLE = "bold #ffffff on #b71c1c"
+ASK_STYLE = "bold yellow"
+AGE_STYLE = "yellow"
+AGE_LATE_STYLE = "bold red"
+AGE_LATE_S = 3600  # an item waiting this long has its age in red
 
 
 @dataclass(frozen=True)
@@ -89,16 +95,25 @@ def title(name: str, width: int, note: str = "") -> Text:
     return t
 
 
+def banner(count: int, width: int, note: str = "") -> Text:
+    """The title row when `count` items wait: ` ⚑ YOUR TURN · 2 waiting` (and ` · note`), one solid bar `width`
+    cells wide."""
+    words = f" {BLOCKED_FLAG} YOUR TURN · {count} waiting" + (f" · {note}" if note else "")
+    words = cut(words, width)
+    return Text(words + " " * max(width - cell_len(words), 0), style=BANNER_STYLE, no_wrap=True)
+
+
 def _row(item: Item, width: int) -> Text:
     age = "" if item.age is None else fmt_age(item.age)
     room = width - 2 - (len(age) + 1 if age else 0)  # mark and space; a space and the age
     body = cut(item.text, max(room, 1))
     t = Text(no_wrap=True)
-    t.append(item.mark, style=BLOCKED_STYLE if item.mark == BLOCKED_FLAG else "yellow")
-    t.append(" " + body)
+    t.append(item.mark, style=BLOCKED_STYLE if item.mark == BLOCKED_FLAG else ASK_STYLE)
+    t.append(" ")
+    t.append(body, style="bold")
     if age:
         t.append(" " * max(width - 2 - cell_len(body) - len(age), 1))
-        t.append(age, style="dim")
+        t.append(age, style=AGE_LATE_STYLE if item.age >= AGE_LATE_S else AGE_STYLE)
     return t
 
 
@@ -110,7 +125,8 @@ def render_your_turn(items: list[Item], width: int, rows: int, read: bool = True
     width = max(width, 8)
     out = Text(no_wrap=True)
     note = STALE if read and stale else "" if read or not items else NOT_READ
-    out.append_text(title("Your turn", width, note))
+    # Loud when something waits (a red bar with the count), calm when nothing does.
+    out.append_text(banner(len(items), width, note) if items else title("Your turn", width, note))
     room = max(rows - 1, 1)
     if not items:
         out.append("\n")

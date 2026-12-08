@@ -68,7 +68,7 @@ def test_no_list_still_shows_blocked_ships():
 def test_rows_title_items_and_right_aligned_ages():
     items = your_turn_items(snap(todo=[ask(1, "approve merge: x", 4 * 60), ask(2, "answer: y", 2 * 3600)]), NOW)
     out = render_your_turn(items, 40, 3).plain.split("\n")
-    assert out[0].startswith("─ Your turn ") and out[0].endswith("─") and len(out[0]) == 40
+    assert out[0].startswith(" ⚑ YOUR TURN · 2 waiting") and len(out[0]) == 40  # the banner: something waits
     assert out[1] == "▸ answer: y" + " " * (40 - len("▸ answer: y") - 2) + "2h"
     assert out[2].startswith("▸ approve merge: x") and out[2].endswith(" 4m") and len(out[2]) == 40
 
@@ -200,7 +200,7 @@ def test_a_list_never_read_is_not_empty():
     assert out.plain.split("\n")[1] == "todo list not read"
     assert render_your_turn([], 40, 2).plain.split("\n")[1] == "nothing waits on you"
     shown = render_your_turn(your_turn_items(snap([blocked("a2", "q", 5)], todo=None), NOW), 60, 2, read=False)
-    assert shown.plain.split("\n")[0].startswith("─ Your turn · todo list not read ")
+    assert shown.plain.split("\n")[0].startswith(" ⚑ YOUR TURN · 1 waiting · todo list not read")
     assert shown.plain.split("\n")[1].startswith("⚑ answer a2: q")
 
 
@@ -326,13 +326,65 @@ def test_the_edges_in_the_app_with_and_without_items():
 def test_a_stale_list_says_so_in_the_title():
     items = your_turn_items(snap(todo=[ask(1, "x", 5)]), NOW)
     title = render_your_turn(items, 50, 2, stale=True).plain.split("\n")[0]
-    assert title.startswith("─ Your turn · stale ")
+    assert title.startswith(" ⚑ YOUR TURN · 1 waiting · stale")
     assert render_your_turn([], 50, 2, stale=True).plain.split("\n")[0].startswith("─ Your turn · stale ")
-    assert render_your_turn(items, 50, 2).plain.split("\n")[0].startswith("─ Your turn ──")
+    assert render_your_turn(items, 50, 2).plain.split("\n")[0].startswith(" ⚑ YOUR TURN · 1 waiting ")
 
 
 def test_the_app_marks_a_stale_list():
     s = Snapshot("abcdef12", [ag("main", None, 0, "main")], 0, None, controller=True,
                  todo=(ask(1, "x", 5),), todo_stale=True)
     out = run_app(s, (80, 24))
-    assert out["turn"].split("\n")[0].startswith("─ Your turn · stale ")
+    assert out["turn"].split("\n")[0].startswith(" ⚑ YOUR TURN · 1 waiting · stale")
+
+
+# ---- louder (Nate, 2026-12-07) ----
+
+def styles_at(text, line_no):
+    """[(substring, style)] of one line of a rendered Text."""
+    lines = text.plain.split("\n")
+    start = sum(len(l) + 1 for l in lines[:line_no])
+    end = start + len(lines[line_no])
+    return [(text.plain[max(s.start, start):min(s.end, end)], str(s.style)) for s in text.spans
+            if s.start < end and s.end > start]
+
+
+def test_a_banner_title_when_something_waits():
+    from agent_panel.band import BANNER_STYLE
+    items = your_turn_items(snap([blocked("a2", "q", 5)], [ask(1, "x", 60)]), NOW)
+    out = render_your_turn(items, 40, 3)
+    first = out.plain.split("\n")[0]
+    assert first.startswith(" ⚑ YOUR TURN · 2 waiting") and len(first) == 40
+    spans = styles_at(out, 0)
+    assert spans and all(style == BANNER_STYLE for _, style in spans)
+    assert "".join(s for s, _ in spans) == first  # the whole row is the bar
+    assert "bold" in BANNER_STYLE and " on " in BANNER_STYLE
+
+
+def test_the_banner_keeps_its_notes_and_counts_hidden_items_too():
+    items = your_turn_items(snap(todo=[ask(i, f"i{i}", 100 - i) for i in range(1, 6)]), NOW)
+    first = render_your_turn(items, 50, 3, stale=True).plain.split("\n")[0]
+    assert first.startswith(" ⚑ YOUR TURN · 5 waiting · stale")
+    one = your_turn_items(snap([blocked("a2", "q", 5)], todo=None), NOW)
+    assert render_your_turn(one, 60, 2, read=False).plain.split("\n")[0].startswith(
+        " ⚑ YOUR TURN · 1 waiting · todo list not read")
+
+
+def test_an_empty_or_unread_box_keeps_the_calm_rule():
+    for out in (render_your_turn([], 40, 2), render_your_turn([], 40, 2, read=False),
+                render_your_turn([], 40, 2, stale=True)):
+        first = out.plain.split("\n")[0]
+        assert first.startswith("─ Your turn")
+        assert not any(" on " in style for _, style in styles_at(out, 0))
+    assert render_your_turn([], 40, 2, stale=True).plain.startswith("─ Your turn · stale ")
+
+
+def test_items_are_bold_with_their_age_in_color():
+    items = your_turn_items(snap([blocked("a2", "Which branch?", 2 * 3600)], [ask(1, "approve merge: x", 4 * 60)]), NOW)
+    out = render_your_turn(items, 50, 3)
+    old, new = styles_at(out, 1), styles_at(out, 2)
+    assert ("⚑", "bold red") in old and ("▸", "bold yellow") in new
+    assert any(s.strip() == "answer a2: Which branch?" and "bold" in st and "dim" not in st for s, st in old)
+    assert any(s.strip() == "approve merge: x" and "bold" in st for s, st in new)
+    assert ("2h", "bold red") in old  # past an hour: red
+    assert ("4m", "yellow") in new
