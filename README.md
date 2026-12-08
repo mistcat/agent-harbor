@@ -117,8 +117,12 @@ You rarely type the `agent-session` commands yourself. The controller runs them,
 - A harbor where each agent is a boat. Boat size follows token burn, finished subagents moor at a pier, and the
   captain fires a cannon when the controller calls its advisor.
 - The whole fleet beside the controller: every worktree agent sails as its own ship, labelled with its ticket id
-  (`feat-23`, `def-127`). `--also-repo` adds another repo's agents.
+  (`feat-23`, `def-127`) or its name's first word. When two ships' names start alike, each label adds words until
+  it is unique (`deps-gems`, `deps-playwr`), so each boat reads like its Rex session. `--also-repo` adds another
+  repo's agents.
 - Blocked ships fly a red flag when an agent waits on a permission prompt or a question.
+- The controller's panel shows whether its inbox follower is running: `inbox ● watching` in the header, or
+  `inbox ○ not watching` once the follower has stopped or never started.
 - Sounds: a cannon when an agent checks in, a deep cannon when one is blocked, "Ahoy, matey" when merged work lands.
   `--no-sound` turns them off.
 

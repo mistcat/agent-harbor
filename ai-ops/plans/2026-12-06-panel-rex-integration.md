@@ -105,7 +105,7 @@ use and the `rex` on PATH are now 1.0.2-preview.1, API 37, the same binary `find
   `:209-213`: Rex is asked about `self._main` only, and `_mark_blocked` (`:89-95`) uses the record
   only when `state == "blocked"`. `:59-67`: the base branch rule lives inside `git_landed`.
 - `agent_panel/model.py:5-28`: `Agent`. `status` is `Literal["running","done","idle","blocked"]`
-  (`:14`). `harbor.py:352` and `sound.py:64,146-151` branch on it.
+  (`:14`). `harbor.py:273` and `sound.py:64,146-151` branch on it.
 - `agent_panel/tree.py:39-46`: `_mark` draws the kind only. `:59-72`: the truncation order.
   `:102-122`: `render_tree(agents, width, frame, advisor_model)`.
 - `agent_panel/app.py:16`: `POLL_S` 0.5. `:134`: the header string. `:135-138`: the tree is rendered

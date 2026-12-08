@@ -3,12 +3,15 @@
 ## Next
 
 - Panel and Rex integration, Phases 2 to 4: see `ai-ops/specs/2026-12-06-panel-rex-integration-design.md` and `ai-ops/plans/2026-12-06-panel-rex-integration.md`. Phase 1 is merged (2026-12-07). The plan's later phases still cite the README lines that moved to `docs/agent-panel.md`; re-check cites before briefing each phase.
-- Fleet queue: see `ai-ops/specs/2026-12-04-fleet-queue-design.md` (approved 2026-12-06; plan drafted on `agent/queue`, built on Phase 1). Fold `ai-ops/specs/2026-12-07-up-next-and-roadmap-source.md` into it first: the block is called Up next, and a `roadmap-file` source reads a table in `ROADMAP.md`.
-- The follower writes a heartbeat file each poll, and the panel header shows `inbox watching` or `inbox not watching`, so a monitor that expired unnoticed is visible. After the `tests-tab-optional` merge, since both edit `bin/agent-session-inbox`.
+- The panel's band, build 1: Your turn, the `agent-session todo` command and `idle 12m` on rows. In progress on `agent/your-turn`. Design: `ai-ops/specs/2026-12-07-panel-band-your-turn-design.md`. Build 2 is the ship's log.
+- Fleet queue: design revised and approved 2026-12-07 on `agent/queue` (Up next as a full-width row above the band; a `roadmap-file` source reading one table whose order is the priority, with `Status`, `Done in`, `Epic`, `After` and `Description` columns). The plan is refreshed next, then built after the band's build 1 merges, since both edit `app.py`.
+- Three small fixes from the 2026-12-07 session: keep an agent's whole final report on disk and print an 80-line preview with the file's path (today the Stop hook keeps 20 lines); `new` branches from the local base branch when it is ahead of origin; `ls` lists worktrees it didn't make, marked as not managed.
 
 ## Later
 
-- Readable boat labels when names clash (Nate, 2026-12-07). Today two worktrees whose names share a first word (`deps-gems`, `deps-playwright`) both read `deps` and get numbered `deps-1`, `deps-2` (`ship_labels`, `harbor.py:158-191`). Instead, add the next word, cutting only the last one: `deps-gems`, `deps-playwr`, so a label can be matched to its Rex session label. Raise `LABEL_MAX` for clashing labels only (about 12); unique names keep the short label, and the number stays as the last fallback for the same name in two repos. A crowded harbor taking wider slots is fine. Do it with the `ships.py` extraction (naming code out of `harbor.py`, which re-exports the moved names), after panel-rex Phase 1 has merged.
+- Boat placement as one rule: try a boat's old place, then the nearest clear spot in its lane without passing a neighbour, then a fresh spot, for grown boats before newcomers. Two attempts on 2026-12-07 (packing wide boats closer, sliding a boat whose label widened) each brought regressions and were taken out. Today a wider label just makes a wider boat.
+- Label edge cases: a worktree named exactly `deps-playwr` beside `deps-playwright` gets a number though its own name is unique; a one-word name longer than 11 characters reads `agent` and clashes with a real `agent` worktree. `harbor.py` still re-exports names that now live in `labels.py`.
+- Heartbeat loose ends: the path rule lives in bash and in Python (a test pins them together); the file sits beside the inbox, so a configured inbox inside a repo gets a file next to it; a follower killed between writing its temp file and the `mv` leaves `<inbox>.heartbeat.<pid>.tmp` behind; an inbox override the panel doesn't share shows "not watching" for good.
 - A transcript-format canary: when Claude Code changes its transcript fields, the panel says "transcript format not recognised" instead of showing a frozen fleet. Add fixture tests from real transcripts, one set per Claude Code version.
 - Move the inbox follower onto the panel's Rex event stream (after the stream has run for a while), so one detector decides "blocked".
 - Re-check, on the current Claude Code, that Claude never re-sends its blocked status: the episode rule rests on one 60 s observation.
@@ -26,6 +29,17 @@ None open.
 
 ## Done
 
+- Readable boat labels and the follower's heartbeat (2026-12-07, merged, not yet released). Release notes to paste:
+  - Harbor labels now read like Rex session names when worktree names clash: `deps-gems` and `deps-playwright` show
+    `deps-gems` and `deps-playwr` instead of `deps-1` and `deps-2`. A ship with a unique name keeps its short label.
+    Only ships that can't be told apart by their names (the same worktree in two repos) get a number. A clashing
+    ship's wider label makes its boat wider, so a crowded harbor may show fewer boats before `+N more`. The naming
+    code moved from `harbor.py` to `labels.py`.
+  - The controller's panel header now shows whether `agent-session inbox --follow` is running (`inbox ● watching` or
+    `inbox ○ not watching`), from a heartbeat file the follower writes beside the inbox. The panel checks the
+    follower's pid with signal 0, which sends nothing.
+  Checked live on 2026-12-07: `live-a` and `live-b` read as such; the mark turned red a few seconds after the
+  follower stopped.
 - Tests tab switch, collapsed agent sessions and an Opus controller (2026-12-07, merged, not yet released).
   Release notes to paste:
   - New: `TESTS_TAB=0` in `.agent-session/config` skips the Tests tab. Nothing changes without it.
