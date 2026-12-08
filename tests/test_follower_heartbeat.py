@@ -149,3 +149,15 @@ def test_a_missing_directory_for_the_beat_is_made_once_at_start(rig, tmp_path):
     rig.procs.append(p)
     wait_for((tmp_path / "fresh" / "state" / "inbox.heartbeat").exists)
 
+
+@pytest.mark.parametrize("arg", ["{t}/a/inbox", "{t}/b/inbox/", "{t}/c/inbox///", "rel/inbox", "rel/inbox//"])
+def test_the_follower_and_the_panel_agree_on_the_path(rig, tmp_path, arg):
+    """The path rule lives twice, in bash (bin/agent-session-inbox) and in Python (rexstatus.heartbeat_path): run
+    both on the same inputs. The panel only takes an absolute inbox (bin/agent-session always passes one)."""
+    from agent_panel.rexstatus import heartbeat_path
+    inbox = arg.format(t=tmp_path)
+    p = start(rig, inbox, cwd=tmp_path)  # the string itself: Path() would drop the trailing slashes
+    rig.procs.append(p)
+    expected = heartbeat_path(inbox) if inbox.startswith("/") else heartbeat_path(str(tmp_path / inbox))
+    wait_for(expected.exists)
+    assert [f for f in expected.parent.iterdir() if f.name.endswith(".heartbeat")] == [expected]
