@@ -247,8 +247,9 @@ end
 
 -- Items from a source's cards, in card order, with the local overlay (agent, branch, after, hand marks) merged
 -- by key. A card is { key, id, title, status, epic, after, description, done_in, fields }; a card with no id
--- gets one from its title. `seen` (key -> { id, title, card_seen_at }) is updated in place; the second
--- result says whether it changed. An overlay entry whose card was last seen over 7 days ago is ignored.
+-- gets one from its title. `seen` (key -> { id, title, card_seen_at, overlay_expired }) is updated in place; the
+-- second result says whether it changed. An overlay entry whose card was last seen over 7 days ago is ignored, then
+-- and on every later read, until a write command removes it and clears overlay_expired.
 function M.from_source(cards, overlay_items, seen, now)
   local overlay = {}
   for _, o in ipairs(overlay_items or {}) do overlay[o.key] = o end
@@ -261,7 +262,13 @@ function M.from_source(cards, overlay_items, seen, now)
     taken[id] = true
     local last = seen[card.key]
     local o = overlay[card.key]
-    if o and last and last.card_seen_at and now - last.card_seen_at > OVERLAY_DAYS * DAY then o = nil end
+    -- Once a card has been gone over 7 days its overlay stays ignored (seen.overlay_expired) until a write command
+    -- drops the old entry and clears the mark.
+    if last and last.card_seen_at and now - last.card_seen_at > OVERLAY_DAYS * DAY and o and not last.overlay_expired then
+      last.overlay_expired = true
+      changed = true
+    end
+    if last and last.overlay_expired then o = nil end
     o = o or {}
     local item = { key = card.key, id = id, title = card.title, order = pos, status = card.status,
                    epic = card.epic, description = card.description, done_in = card.done_in, fields = card.fields,
@@ -284,7 +291,7 @@ end
 -- Linking (seam 1). tickets: every <letters>-<digits> token pair in an agent name, in order, lowercased.
 function M.tickets(name)
   local tokens = {}
-  for t in (name or ""):lower():gmatch("[^-]+") do tokens[#tokens + 1] = t end
+  for t in ((name or ""):lower() .. "-"):gmatch("([^-]*)%-") do tokens[#tokens + 1] = t end  -- "" kept: "a--1" is no pair
   local out = {}
   for i = 1, #tokens - 1 do
     if tokens[i]:match("^%a+$") and tokens[i + 1]:match("^%d+$") then

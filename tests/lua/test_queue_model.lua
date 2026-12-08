@@ -236,6 +236,7 @@ function TestLinks:test_the_design_table()
 end
 function TestLinks:test_ids_compare_lowercased()
   lu.assertTrue(M.links("FEAT-23", "feat-23-x"))
+  lu.assertFalse(M.links("feat-23", "feat--23"))
 end
 function TestLinks:test_tickets_from_the_shared_cases()
   -- one line per case in tests/fixtures/ticket-tokens.txt: "<name> <token> <token> ..." or "<name> -";
@@ -387,6 +388,16 @@ function TestFromSource:test_an_overlay_older_than_seven_days_is_ignored()
   lu.assertEquals(items[1].agent, "a1")
   items = M.from_source({ { key = "K1", title = "T" } }, overlay, { K1 = { card_seen_at = now - 8 * DAY } }, now)
   lu.assertNil(items[1].agent)
+end
+function TestFromSource:test_an_expired_overlay_stays_ignored_on_later_reads()
+  local now = 100 * DAY
+  local overlay = { { key = "K1", agent = "a1", after = {} } }
+  local seen = { K1 = { id = "t", title = "T", card_seen_at = now - 8 * DAY } }
+  local items = M.from_source({ { key = "K1", title = "T" } }, overlay, seen, now)
+  lu.assertNil(items[1].agent)
+  items = M.from_source({ { key = "K1", title = "T" } }, overlay, seen, now + 10)
+  lu.assertNil(items[1].agent)
+  lu.assertTrue(seen.K1.overlay_expired)
 end
 function TestFromSource:test_card_seen_at_moves_at_most_hourly()
   local now = 100 * DAY
