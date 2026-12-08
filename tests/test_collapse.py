@@ -114,3 +114,26 @@ def test_controller_is_never_collapsed(world):
     r = run([str(SESSION), "controller"], world.repo, world.env)
     assert r.returncode == 0, r.stderr
     assert not any(a[3] == "session.collapse" for a in actions(log)), actions(log)
+
+
+def lua_step(world, *argv):
+    """Run agent-session.lua's step `argv` straight through `rex do`; returns its stdout."""
+    from tests.test_outcomes import BIN
+    args = {"argv": list(argv), "cwd": str(world.repo), "bin_dir": str(BIN), "journal": "",
+            "env": {k: world.env[k] for k in ("HOME", "XDG_STATE_HOME", "PATH")}}
+    lua = BIN.parent / "agent_panel" / "lua" / "agent-session.lua"
+    r = world.server.rex("do", str(lua.resolve()), "--args", json.dumps(args))
+    assert r.returncode == 0, r.stderr
+    return r.stdout
+
+
+def test_inbox_step_prints_only_the_path(world):
+    # bin/agent-session takes the whole of this stdout as the inbox path, so nothing else may be on it.
+    write_config(world, "config", "COLLAPSE_AGENTS=0\n")
+    assert lua_step(world, "inbox") == str(world.inbox) + "\n"
+
+
+@pytest.mark.parametrize("line,value", [("", "1"), ("COLLAPSE_AGENTS=0\n", "0"), ("COLLAPSE_AGENTS=1\n", "1")])
+def test_collapse_agents_step_prints_the_setting(world, line, value):
+    write_config(world, "config", line)
+    assert lua_step(world, "__collapse_agents") == value + "\n"

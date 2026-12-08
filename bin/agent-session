@@ -154,6 +154,7 @@ trap 'exit 129' HUP
 json='{"argv":['
 sep=""
 for a in "$@"; do json_str "$a"; json+="$sep$REPLY"; sep=","; done
+argv_end=${#json} # where the argv list ends: what follows is the same for any step (see inbox)
 json_str "$PWD"; json+="],\"cwd\":$REPLY"
 json_str "$HERE"; json+=",\"bin_dir\":$REPLY"
 json_str "$journal"; json+=",\"journal\":$REPLY,\"env\":{"
@@ -181,12 +182,19 @@ printf '%s' "$json" >"$tmp" || die "can't write $tmp"
 }
 
 if [[ "${1:-}" == inbox ]]; then
-  # Two lines from the Lua: the inbox path, then COLLAPSE_AGENTS (the last line).
-  out="$("${REX[@]}" do "$LUA" --args "@$tmp")" || exit
-  inbox="${out%$'\n'*}"
+  inbox="$("${REX[@]}" do "$LUA" --args "@$tmp")" || exit
+  # --follow also needs COLLAPSE_AGENTS: a step of its own, so the inbox step's stdout stays the path.
+  # Anything but 0 or 1 leaves the follower to its default (1, as the key's).
+  collapse=""
+  if [[ " ${*:2} " == *" --follow "* ]]; then
+    printf '%s' '{"argv":["__collapse_agents"'"${json:argv_end}" >"$tmp" &&
+      collapse="$("${REX[@]}" do "$LUA" --args "@$tmp" 2>/dev/null)" || collapse=""
+    [[ "$collapse" == 0 || "$collapse" == 1 ]] || collapse=""
+  fi
   rm -f "$tmp" "$tmp.err" "$journal"
   trap - EXIT INT TERM HUP
-  AGENT_SESSION_COLLAPSE_AGENTS="${out##*$'\n'}" exec "$HERE/agent-session-inbox" "$inbox" "${@:2}"
+  if [[ -n "$collapse" ]]; then export AGENT_SESSION_COLLAPSE_AGENTS="$collapse"; else unset AGENT_SESSION_COLLAPSE_AGENTS; fi
+  exec "$HERE/agent-session-inbox" "$inbox" "${@:2}"
 fi
 
 # Undo what an interrupted `new` made, from the journal the Lua wrote (util.journal): `rex do`

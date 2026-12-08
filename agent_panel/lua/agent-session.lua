@@ -59,11 +59,16 @@ function COMMANDS.peek(args, root)
   return load("agent_session.inspect").peek(args, config.load(root), usage)
 end
 
--- For bin/agent-session, which execs bin/agent-session-inbox with them: the inbox path, then (on the
--- last line) COLLAPSE_AGENTS, which the follower reads to unfurl a blocked agent.
 function COMMANDS.inbox(args, root)
   local cfg = config.load(root)
-  io.stdout:write(cfg.inbox, "\n", cfg.collapse_agents, "\n")
+  io.stdout:write(cfg.inbox, "\n")
+  return 0
+end
+
+-- Hidden (not in usage): COLLAPSE_AGENTS, for `inbox --follow` (bin/agent-session passes it to the
+-- follower, which unfurls a blocked agent's session only with 1).
+COMMANDS.__collapse_agents = function(args, root)
+  io.stdout:write(config.load(root).collapse_agents, "\n")
   return 0
 end
 
