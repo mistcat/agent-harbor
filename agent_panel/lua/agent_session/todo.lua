@@ -5,7 +5,7 @@
 --   agent-session todo done <id>
 --
 -- The store is <state>/todo.json, { next_id, items = [ { id, added_at, line, detail, where } ] }, written only
--- here, through a temp file and a rename. Ids are t1, t2, ... and never reused within a store. Only the controller
+-- here, through a temp file and a rename, under a lock (an atomic mkdir of todo.json.lock beside it). Ids are t1, t2, ... and never reused within a store. Only the controller
 -- writes it: `add` and `done` refuse when AGENT_SESSION_NAME is set (every agent's Claude has it). The listing puts
 -- this repo's blocked agents first (from Rex, as `__ships` reads them), then the controller's asks, oldest first.
 -- A missing store is an empty list; one that can't be parsed is reported and never overwritten. agent-panel reads
@@ -15,6 +15,8 @@ local util = require("agent_session.util")
 local M = {}
 
 M.FILE = "todo.json"
+M.LOCK_WAIT_S = 5  -- how long a write waits for another to finish
+M.LOCK_STALE_S = 60  -- a lock older than this was left by a write that died: it is cleared
 
 -- Seconds since 1970 for a UTC calendar date (Howard Hinnant's days_from_civil).
 local function days_from_civil(y, m, d)
@@ -113,6 +115,36 @@ local function refuse_agents()
   end
 end
 
+-- A directory's modification time in epoch seconds, or nil (BSD stat, else GNU stat).
+local function mtime(path)
+  local r = util.run({ "/usr/bin/stat", "-f", "%m", path }, { stderr = false })
+  if not r.ok then r = util.run({ "stat", "-c", "%Y", path }, { stderr = false }) end
+  if not r.ok then return nil end
+  return tonumber(util.strip_newlines(r.stdout))
+end
+
+-- Run fn holding the store's lock, so two writes can't both read the same next_id. The lock is a directory made
+-- with mkdir (atomic); a write waits up to LOCK_WAIT_S for it, clears one older than LOCK_STALE_S, and always
+-- removes its own afterwards, whether fn returned or died.
+local function with_lock(path, fn)
+  local dir = path .. ".lock"
+  local deadline = os.time() + M.LOCK_WAIT_S
+  while not util.run({ "mkdir", dir }, { stderr = false }).ok do
+    local t = mtime(dir)
+    if t and os.time() - t > M.LOCK_STALE_S then
+      util.run({ "rmdir", dir }, { stderr = false })
+    elseif os.time() >= deadline then
+      util.die("the todo list is locked (" .. dir .. "); try again, or remove that directory if no todo command runs")
+    else
+      util.run({ "sleep", "0.1" })
+    end
+  end
+  local ok, result = pcall(fn)
+  util.run({ "rmdir", dir }, { stderr = false })
+  if not ok then error(result, 0) end
+  return result
+end
+
 -- The store for writing: dies when it can't be parsed, so it is never overwritten.
 local function load_for_write(path)
   local data, err = load(path)
@@ -148,40 +180,46 @@ local function add(argv, cfg, usage, path)
   end
   refuse_agents()
   util.must({ "mkdir", "-p", cfg.state })
-  local data = load_for_write(path)
-  local n = M.next_number(data)
-  local id = "t" .. n
-  data.items[#data.items + 1] = { id = id, added_at = os.date("!%Y-%m-%dT%H:%M:%SZ"), line = line,
-                                   detail = detail, where = where }
-  data.next_id = n + 1
-  save(path, data)
+  local id = with_lock(path, function()
+    local data = load_for_write(path)
+    local n = M.next_number(data)
+    data.items[#data.items + 1] = { id = "t" .. n, added_at = os.date("!%Y-%m-%dT%H:%M:%SZ"), line = line,
+                                     detail = detail, where = where }
+    data.next_id = n + 1
+    save(path, data)
+    return "t" .. n
+  end)
   io.stdout:write(id, "\n")
   return 0
 end
 
-local function done(argv, path, usage)
+local function done(argv, cfg, path, usage)
   local id = argv[3]
   if id == nil or argv[4] ~= nil then usage() end
   refuse_agents()
-  local data = load_for_write(path)
-  local kept, found = {}, nil
-  for _, item in ipairs(data.items) do
-    if item.id == id then found = item else kept[#kept + 1] = item end
-  end
-  if not found then util.die("no todo item " .. id .. " (see agent-session todo)") end
-  data.items = kept
-  data.next_id = M.next_number({ next_id = data.next_id, items = { found } })
-  save(path, data)
+  util.must({ "mkdir", "-p", cfg.state })  -- for the lock; a missing store is then "no todo item"
+  local found = with_lock(path, function()
+    local data = load_for_write(path)
+    local kept, hit = {}, nil
+    for _, item in ipairs(data.items) do
+      if item.id == id then hit = item else kept[#kept + 1] = item end
+    end
+    if not hit then util.die("no todo item " .. id .. " (see agent-session todo)") end
+    data.items = kept
+    data.next_id = M.next_number({ next_id = data.next_id, items = { hit } })
+    save(path, data)
+    return hit
+  end)
   io.stdout:write(id, " done: ", found.line, "\n")
   return 0
 end
 
--- Items oldest first (added_at, then id number).
+-- Items oldest first (added_at, then id number); one without a good added_at last, as the panel puts it.
 local function sorted(items)
   local list = {}
   for i, item in ipairs(items) do list[i] = item end
   local function key(item)
-    return M.iso_epoch(item.added_at) or 0, tonumber(item.id:match("^t(%d+)$") or "") or 0
+    return M.iso_epoch(item.added_at) or math.huge, tonumber(item.id:match("^t(%d+)$") or "") or 0
   end
   table.sort(list, function(a, b)
     local at, an = key(a)
@@ -254,7 +292,7 @@ function M.todo(args, cfg, usage)
   local argv = args.argv
   local path = cfg.state .. "/" .. M.FILE
   if argv[2] == "add" then return add(argv, cfg, usage, path) end
-  if argv[2] == "done" then return done(argv, path, usage) end
+  if argv[2] == "done" then return done(argv, cfg, path, usage) end
   return list(argv, cfg, usage, path)
 end
 

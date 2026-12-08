@@ -141,3 +141,63 @@ def test_added_at_is_utc_now_and_the_panel_reads_the_store(world):
     assert item["line"] == "approve merge: café ⚓"
     assert abs(_epoch(item["added_at"]) - time.time()) < 60
     assert read_todo(store(world)) == ({"id": "t1", "line": "approve merge: café ⚓", "added_at": item["added_at"]},)
+
+
+# ---- review round 1 ----
+
+def lock(world):
+    return store(world).parent / "todo.json.lock"
+
+
+def test_concurrent_adds_keep_every_item_with_its_own_id(world):
+    import subprocess
+    from tests.test_outcomes import SESSION
+    todo(world, "add", "first")  # the state dir exists, so every add races on the store itself
+    procs = [subprocess.Popen([str(SESSION), "todo", "add", f"ask {i}"], cwd=world.repo, env=world.env,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for i in range(5)]
+    outs = [p.communicate(timeout=60) for p in procs]
+    assert [p.returncode for p in procs] == [0] * 5, [o[1] for o in outs]
+    ids = sorted(o[0].strip() for o in outs)
+    assert ids == ["t2", "t3", "t4", "t5", "t6"]
+    items = json.loads(store(world).read_text())["items"]
+    assert sorted(i["line"] for i in items) == ["ask 0", "ask 1", "ask 2", "ask 3", "ask 4", "first"]
+    assert not lock(world).exists()
+
+
+def test_a_stale_lock_is_cleared(world):
+    import os
+    import time
+    lock(world).mkdir(parents=True)
+    old = time.time() - 3600
+    os.utime(lock(world), (old, old))
+    r = todo(world, "add", "one")
+    assert (r.returncode, r.stdout) == (0, "t1\n"), r.stderr
+    assert not lock(world).exists()
+
+
+def test_a_held_lock_makes_a_write_wait_then_fail(world):
+    todo(world, "add", "one")
+    before = store(world).read_text()
+    lock(world).mkdir()
+    r = todo(world, "done", "t1")
+    assert r.returncode == 1 and "locked" in r.stderr and str(lock(world)) in r.stderr
+    assert store(world).read_text() == before
+    assert lock(world).exists()  # someone else's: left alone
+    lock(world).rmdir()
+
+
+def test_a_failed_write_releases_the_lock(world):
+    store(world).parent.mkdir(parents=True)
+    store(world).write_text("{not json")
+    assert todo(world, "add", "one").returncode == 1
+    assert not lock(world).exists()
+
+
+def test_an_item_without_a_good_added_at_lists_last(world):
+    store(world).parent.mkdir(parents=True)
+    store(world).write_text(json.dumps({"next_id": 4, "items": [
+        {"id": "t1", "line": "undated"}, {"id": "t2", "line": "bad date", "added_at": "soon"},
+        {"id": "t3", "line": "dated", "added_at": "2026-12-07T10:00:00Z"}]}))
+    out = todo(world).stdout
+    assert out.index("t3 ") < out.index("t1 ") < out.index("t2 ")
+    assert [i["id"] for i in json.loads(todo(world, "--json").stdout)["items"]] == ["t3", "t1", "t2"]
