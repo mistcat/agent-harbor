@@ -8,6 +8,8 @@ import sys
 import time
 from pathlib import Path
 
+import pytest
+
 from tests.test_outcomes import controller, controller_sid_from, git, new
 
 # A fake claude that reports itself blocked on a question (OSC 7501) when it is agent a2, then sleeps.
@@ -22,6 +24,39 @@ print("FAKE-AGENT-MARKER claude", flush=True)
 os.execv("/bin/sleep", ["sleep", "600"])
 '''
 QUESTION = "Which branch should I use?"
+
+# The same, compiled, so that the process is really named `claude`: Rex records a report's owner by the
+# foreground process's executable, and the panel ignores records another program owns (a script's owner is its
+# interpreter, `Python` or `bash`). It stays the foreground process.
+C_BLOCKED_CLAUDE = r"""
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+int main(void) {
+    const char *who = getenv("AGENT_SESSION_NAME");
+    if (who && strcmp(who, "a2") == 0) {
+        printf("\033]7501;state=blocked:kind=question:app=claude-code:msg=%s\033\\", MSG);
+    }
+    printf("FAKE-AGENT-MARKER claude\n");
+    fflush(stdout);
+    for (;;) sleep(600);
+}
+"""
+
+
+def compiled_claude(world, msg):
+    """A fake `claude` binary built from C_BLOCKED_CLAUDE, or skip without a C compiler."""
+    import shutil
+    import subprocess
+    cc = shutil.which("cc")
+    if cc is None:
+        pytest.skip("no C compiler for a fake named claude")
+    src = world.tmp / "fake_claude.c"
+    src.write_text(C_BLOCKED_CLAUDE)
+    out = world.fakes.dir / "claude"
+    out.unlink(missing_ok=True)
+    subprocess.run([cc, f'-DMSG="{msg}"', "-o", str(out), str(src)], check=True, capture_output=True)
 
 
 def ships(world):
@@ -162,13 +197,13 @@ def test_agent_panel_reads_blocked_through_the_real_launcher(world):
     from tests.test_outcomes import SESSION
     from tests.test_session import make_session
 
-    fake = world.fakes.dir / "claude"
-    fake.write_text(BLOCKED_CLAUDE.format(python=sys.executable, log=str(world.fakes.dir / "claude.log"),
-                                          msg=base64.b64encode(QUESTION.encode()).decode()))
+    compiled_claude(world, base64.b64encode(QUESTION.encode()).decode())
     controller(world)
     new(world, "a1")
     new(world, "a2")
-    wait_status(world, "blocked")
+    data = wait_status(world, "blocked")
+    a2 = next(s for s in data["ships"] if s["name"] == "a2")
+    assert a2["status"]["owner"]["name"] == "claude"  # the fake reports as a real Claude does
     cfg = world.tmp / "panel-cfg"
     for p in (world.repo, world.wt("a1"), world.wt("a2")):
         make_session(slug_dir(p.resolve(), cfg), "s-" + p.name)

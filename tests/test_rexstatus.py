@@ -669,3 +669,22 @@ def test_an_agents_panel_keeps_rex_state_through_one_missed_refresh(tmp_path):
     assert (b.status, b.state_from) == ("running", "rex")
     from agent_panel.app import rex_mark
     assert rex_mark(snap) == ""  # not stale yet either
+
+
+
+def test_a_record_counts_only_when_claude_owns_it():
+    """The live check saw every real Claude record owned by a process named `claude`. The fakes' owner is their
+    interpreter, so this is tested on hand-made records (and end to end in tests/test_ships.py with a fake run as
+    `claude`)."""
+    from agent_panel.rexstatus import claude_record
+    assert claude_record({"status": claude("done", owner={"pid": 7, "name": "claude"})})
+    assert claude_record({"status": claude("done")})  # no owner: Rex left it out
+    assert claude_record({"status": claude("done", owner=None)})
+    assert claude_record({"status": claude("done", owner={"pid": 7, "name": "python3.15"})}) is None
+    assert claude_record({"status": {"state": "blocked", "owner": {"pid": 7, "name": "bash"}}}) is None
+
+
+def test_a_record_another_program_left_doesnt_drive_the_ship(tmp_path):
+    fleet, _, _ = fleet_with(tmp_path, {"alpha": claude("done", owner={"pid": 9, "name": "cargo"})})
+    a = roots(fleet.poll())["alpha"]
+    assert (a.status, a.state_from, a.rex_state) == ("running", "transcript", None)

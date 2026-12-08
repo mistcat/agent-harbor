@@ -28,8 +28,8 @@ STALE_S = 60.0
 REX_LATE_S = 15.0  # a last good read older than this shows as stale in the panel's header
 CLAUDE_STATES = ("idle", "working", "done", "blocked", "error")
 CLAUDE_APPS = ("claude-code",)  # a record's effective_app (else app) when it is Claude's
-# The live check (2026-12-07, Rex 1.0.2-preview.1) saw every record of a real Claude carry owner {pid, name: "claude"}.
-# Not checked yet: the test fakes are run by Python, so their owner is the interpreter.
+# A record's owner is the terminal's foreground process when the report arrived. The live check (2026-12-07,
+# Rex 1.0.2-preview.1) saw every record of a real Claude owned by a process named "claude".
 CLAUDE_OWNER = "claude"
 
 
@@ -87,14 +87,19 @@ def state_fresh_s(every: float) -> float:
 
 
 def claude_record(ship: dict) -> dict | None:
-    """The ship's root status record when it speaks for Claude: a known state, and an effective_app (else app) in
-    CLAUDE_APPS. A record with neither key set counts (a server that doesn't send them). Else None. Child records (a
-    subagent's, a Monitor's) never count: only the root record is the ship's state."""
+    """The ship's root status record when it speaks for Claude: a known state, an effective_app (else app) in
+    CLAUDE_APPS, and an owner named CLAUDE_OWNER. A record without the app keys, or without an owner, passes that
+    check (a server that doesn't send them). Else None, so a record another program left in the block can't drive
+    the ship. Child records (a subagent's, a Monitor's) never count: only the root record is the ship's state."""
     st = ship.get("status") if isinstance(ship, dict) else None
     if not isinstance(st, dict) or st.get("state") not in CLAUDE_STATES:
         return None
     app = st.get("effective_app") or st.get("app")
-    return st if app is None or app in CLAUDE_APPS else None
+    if app is not None and app not in CLAUDE_APPS:
+        return None
+    owner = st.get("owner")
+    name = owner.get("name") if isinstance(owner, dict) else None
+    return st if name is None or os.path.basename(str(name)) == CLAUDE_OWNER else None
 
 
 def _statuses(data: dict) -> dict[str, dict]:
