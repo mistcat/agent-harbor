@@ -103,7 +103,8 @@ def run_briefly(rig: Rig, inbox: Path) -> tuple[str, str, int]:
     (inbox / "alpha-100").write_text("agent: alpha\n")
     p = start(rig, inbox)
     rig.procs.append(p)
-    time.sleep(1.2)
+    wait_for((inbox / "read" / "alpha-100").exists, timeout=15)  # inside the loop, so past the trap
+    time.sleep(0.5)  # a few more passes
     p.send_signal(signal.SIGTERM)
     out, err = p.communicate(timeout=5)
     return out, err, p.returncode
