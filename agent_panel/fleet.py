@@ -4,8 +4,10 @@ each worktree of any --also-repo. Read-only.
 With a RexStatus, every ship `agent-session __ships` lists has a row, with or without a transcript, and each ship's
 root carries what Rex says of it (open, state, message, since). A ship whose Rex program status is `blocked` shows
 as blocked (spec decision 5); a ship with no transcript takes its status from Rex alone. A fresh record from Claude
-(rexstatus.state_fresh_s) decides running and idle for the others; without one, their status stays transcript-driven. Ships from an --also-repo are matched in that repo's own read. A controller's fleet (the flagship in the main checkout) also notices an agent's
-worktree leaving `git worktree list` with its work merged into base: that ship has landed."""
+(rexstatus.state_fresh_s) decides running and idle for the others; without one, their status stays transcript-
+driven. Ships from an --also-repo are matched in that repo's own read. A controller's fleet (the flagship in the
+main checkout) also notices an agent's worktree leaving `git worktree list` with its work merged into base: that
+ship has landed."""
 import os
 import subprocess
 import time

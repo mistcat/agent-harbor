@@ -23,7 +23,6 @@ def fps_for(agents: list[Agent]) -> float:
     return 10 if any(a.status == "running" for a in agents) else 2
 
 
-
 def tree_max_lines(height: int) -> int | None:
     """The tree's share of a pane `height` rows tall; None (no limit) before layout, while the size is still 0."""
     return int(height * TREE_MAX_FRAC) if height > 0 else None
@@ -39,6 +38,7 @@ def rex_mark(snap: Snapshot) -> str:
     if snap.rex_expected and (age is None or age > STALE_S):
         return " · no rex"
     return ""
+
 
 class AgentPanelApp(App):
     CSS = """
