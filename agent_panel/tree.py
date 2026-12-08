@@ -54,9 +54,9 @@ def detail_parts(a: Agent, now: float) -> list[str]:
         text = " · ".join(x for x in (a.blocked_msg, waited) if x)
         if text:
             parts.append(text)
-    elif a.rex_state == "error":
+    elif a.rex_state == "error" and a.state_from == "rex":  # as the ✗ mark: only when Rex decides the row
         parts.append(f"error: {a.rex_msg}" if a.rex_msg else "error")
-    elif a.rex_state == "working" and a.rex_msg:
+    elif a.rex_state == "working" and a.rex_msg and a.status == "running":  # activity only on a running row
         parts.append(a.rex_msg)
     return parts
 

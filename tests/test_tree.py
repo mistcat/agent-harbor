@@ -191,3 +191,15 @@ def test_error_mark_only_when_rex_decides_the_row():
     stale = ag("main", None, 0, "main", status="running", rex_state="error", rex_msg="boom", state_from="transcript")
     assert tree([fresh])[0].endswith("✗")
     assert not tree([stale])[0].endswith("✗")
+
+
+def test_detail_agrees_with_the_row():
+    """The second line only reports a Rex state the row shows: an error only with ✗, activity only while running."""
+    stale_error = ag("main", None, 0, "main", status="running", rex_state="error", rex_msg="boom",
+                     state_from="transcript")
+    assert len(tree([stale_error])) == 1
+    idle_working = ag("main", None, 0, "main", status="idle", rex_state="working", rex_msg="Writing x",
+                      state_from="transcript")
+    assert len(tree([idle_working])) == 1
+    fresh_error = ag("main", None, 0, "main", status="idle", rex_state="error", rex_msg="boom", state_from="rex")
+    assert tree([fresh_error])[1] == "   ↳ error: boom"
