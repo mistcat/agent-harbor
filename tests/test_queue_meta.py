@@ -124,12 +124,31 @@ def test_a_closed_pr_then_a_new_open_one_is_seen(world):
     commit(world, "a1")
     qjson(world)
     refresh_settled(world)
-    fakegh.install(world, prs={"agent/a1": [fakegh.pr(7, "CLOSED", None)]})
+    tip = git(world.wt("a1"), "rev-parse", "HEAD")
+    fakegh.install(world, prs={"agent/a1": [fakegh.pr(7, "CLOSED", tip)]})     # real gh always sends the head
     q(world, "sync")
-    fakegh.install(world, prs={"agent/a1": [fakegh.pr(7, "CLOSED", None), fakegh.pr(9, "OPEN", None)]})
+    fakegh.install(world, prs={"agent/a1": [fakegh.pr(7, "CLOSED", tip), fakegh.pr(9, "OPEN", tip)]})
     backdate_pr(world, "agent/a1", 301)
     assert q(world, "sync").stdout == "pr: 1 branches checked\n"
     assert qjson(world)["items"][0]["meta"]["pr"]["number"] == 9
+
+
+def test_a_closed_pr_at_the_tip_is_never_final_so_its_merge_after_a_reopen_is_seen(world):
+    conf(world, "MERGE_TARGET=origin\nMERGE_CHECK=gh\n")
+    new(world, "a1")
+    q(world, "add", "One", "--agent", "a1")
+    commit(world, "a1")
+    qjson(world)
+    refresh_settled(world)
+    tip = git(world.wt("a1"), "rev-parse", "HEAD")
+    fakegh.install(world, prs={"agent/a1": [fakegh.pr(7, "CLOSED", tip)]})
+    q(world, "sync")
+    squash = squash_onto_origin(world, "a1")
+    fakegh.install(world, prs={"agent/a1": [fakegh.pr(7, "MERGED", tip, mergeCommit={"oid": squash})]})
+    backdate_pr(world, "agent/a1", 301)
+    assert q(world, "sync").stdout == "pr: 1 branches checked\n"
+    item = qjson(world)["items"][0]
+    assert (item["merged"], item["meta"]["pr"]["state"]) == (True, "merged")
 
 
 def test_a_branch_agent_after_done_still_gets_its_pr_looked_up(world):

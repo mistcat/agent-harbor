@@ -344,9 +344,10 @@ function M.refresh(cfg, wait_s)
         if n >= M.PR_MAX then break end
         local branch = b.branch
         local c = meta.pr[branch]
-        -- A merged or closed PR is final only while its head is the branch's tip: a branch name reused for new
-        -- work gets its PR looked up again, on the usual 300 s rule.
-        local final = c and (c.state == "merged" or c.state == "closed") and c.head_sha == b.tip
+        -- A merged PR is final only while its head is the branch's tip: a branch name reused for new work gets
+        -- its PR looked up again, on the usual 300 s rule. A closed PR is never final: it can be reopened, or a
+        -- new PR opened from the same commit.
+        local final = c and c.state == "merged" and c.head_sha == b.tip
         local due = not c or (not final and os.time() - (tonumber(c.fetched_at) or 0) >= M.PR_EVERY_S)
         if due then
           n = n + 1
