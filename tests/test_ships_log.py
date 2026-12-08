@@ -219,3 +219,167 @@ def test_row_counts():
     assert log_rows(1) == 2 and log_min_rows(1) == 2
     assert log_rows(5) == 6 and log_min_rows(5) == 3  # title and 2 events
     assert log_rows(50) == 1 + LOG_CAP == 7
+
+
+# ---- the budget: Your turn's minimum, then the log's minimum, then extras; never the harbor's rows ----
+
+from agent_panel.band import MIN_HARBOR_ROWS, band_rows, band_split  # noqa: E402
+
+
+def h(budget, tree_h=1):
+    """A pane height leaving `budget` rows for the band beside a full harbor."""
+    return 1 + tree_h + MIN_HARBOR_ROWS + budget
+
+
+def test_stacked_the_logs_minimum_comes_before_your_turns_extras():
+    # 4 items (wants 5, needs 3) and 3 events (wants 4, needs 3).
+    assert band_split(h(6), 1, 5, 3, False, 4, 3, side=False) == (6, 3, 3)
+    assert band_split(h(5), 1, 5, 3, False, 4, 3, side=False) == (5, 5, 0)  # no room for the log: it gives way
+    assert band_split(h(8), 1, 5, 3, False, 4, 3, side=False) == (8, 5, 3)  # extras: Your turn first
+    assert band_split(h(20), 1, 5, 3, False, 4, 3, side=False) == (9, 5, 4)
+
+
+def test_side_by_side_the_band_is_as_tall_as_the_taller():
+    assert band_split(h(6), 1, 5, 3, False, 4, 3, side=True) == (5, 5, 4)
+    assert band_split(h(6), 1, 2, 2, False, 7, 3, side=True) == (6, 2, 6)
+    assert band_split(h(2), 1, 2, 2, False, 7, 3, side=True) == (2, 2, 0)  # below the log's minimum
+
+
+def test_no_events_is_build_1s_band():
+    for height in range(0, 40):
+        for empty, want, minimum in ((True, 2, 2), (False, 5, 3), (False, 7, 3)):
+            got = band_split(height, 2, want, minimum, empty, 0, 0, side=True)
+            assert got[0] == got[1] == band_rows(height, 2, want, minimum, empty), (height, empty)
+
+
+def test_the_log_never_takes_the_harbors_rows():
+    for height in range(0, 45):
+        for empty, want, minimum in ((True, 2, 2), (False, 3, 2), (False, 7, 3)):
+            alone = band_rows(height, 2, want, minimum, empty)
+            harbor = height - 1 - 2 - alone >= MIN_HARBOR_ROWS
+            for side in (True, False):
+                band, turn, log = band_split(height, 2, want, minimum, empty, 7, 3, side)
+                assert (height - 1 - 2 - band >= MIN_HARBOR_ROWS) == harbor, (height, empty, side)
+                assert turn >= (minimum if alone else 0)
+                assert band == 0 or turn > 0  # the log never shows without Your turn
+
+
+# ---- the app ----
+
+import asyncio  # noqa: E402
+from pathlib import Path  # noqa: E402
+
+from agent_panel.app import AgentPanelApp  # noqa: E402
+from agent_panel.band import render_your_turn, your_turn_items  # noqa: E402
+
+
+class Seq:
+    """A watcher that returns its snapshots in turn, then the last one again."""
+    def __init__(self, *snaps):
+        self.snaps = list(snaps)
+
+    def poll(self, now=None):
+        return self.snaps.pop(0) if len(self.snaps) > 1 else self.snaps[0]
+
+
+def blocked_ship(key, ago=60):
+    return ship(key, "blocked", blocked_at=iso(time.time() - ago), msg=f"question for {key}")
+
+
+def fleet(*ships, todo=(), landed=()):
+    return Snapshot("ctrl", [ag("main", None, 0, "main", status="idle"), *ships], 0, None, controller=True,
+                    landed=tuple(landed), rex_age=0.0, todo=tuple(todo))
+
+
+def run_app(watcher, size, resize=None, pause=1.2):
+    async def go():
+        app = AgentPanelApp(watcher, Path("/proj/demo"))
+        async with app.run_test(size=size) as pilot:
+            await pilot.pause(pause)
+            if resize:
+                await pilot.resize_terminal(*resize)
+                await pilot.pause(0.6)
+            q = app.query_one
+            return {"band": q("#band").display, "band_h": q("#band").size.height,
+                    "turn": str(q("#yourturn").content), "turn_w": q("#yourturn").size.width,
+                    "turn_y": q("#yourturn").region.y, "log": q("#log").display, "log_y": q("#log").region.y,
+                    "log_text": str(q("#log").content), "log_w": q("#log").outer_size.width,
+                    "log_x": q("#log").region.x, "log_h": q("#log").size.height,
+                    "harbor": q("#harbor").display, "harbor_h": q("#harbor").size.height,
+                    "tree": str(q("#tree").content), "width": app.size.width}
+    return asyncio.run(go())
+
+
+def with_events(n_blocked=3, todo=()):
+    """A fleet whose ships are blocked at startup: Your turn items and the log's startup entries alike."""
+    return fleet(*[blocked_ship(f"s{i}", 60 + i) for i in range(n_blocked)], todo=todo)
+
+
+def test_wide_the_log_sits_beside_your_turn():
+    out = run_app(Seq(with_events()), (120, 40))
+    assert out["band"] and out["log"]
+    assert out["turn_w"] + out["log_w"] == 120 and out["log_x"] == out["turn_w"]
+    assert out["turn_y"] == out["log_y"]
+    lines = out["log_text"].split("\n")
+    assert lines[0].startswith(" ─ Ship's log") or lines[0].startswith("─ Ship's log")
+    assert len(lines) == 4 and "s0 blocked: question for s0" in lines[1]  # newest first: s0 blocked last
+
+
+def test_narrow_the_log_stacks_below_your_turn():
+    out = run_app(Seq(with_events()), (80, 40))
+    assert out["band"] and out["log"]
+    assert out["turn_w"] == out["log_w"] == 80
+    assert out["log_y"] > out["turn_y"]
+    assert out["band_h"] == 4 + 4  # Your turn: title and 3; the log: title and 3
+
+
+def test_wide_your_turn_keeps_the_full_width_until_the_first_event():
+    quiet = fleet(ship("a1"), todo=[{"id": "t1", "line": "approve merge: a1", "added_at": iso(time.time() - 60)}])
+    out = run_app(Seq(quiet), (120, 40))
+    assert out["band"] and not out["log"] and out["turn_w"] == 120
+    later = fleet(ship("a1"), todo=quiet.todo, landed=("b7",))
+    out = run_app(Seq(quiet, later), (120, 40))
+    assert out["log"] and out["turn_w"] < 120 and "b7 merged" in out["log_text"]
+
+
+def test_a_resize_across_90_columns_moves_the_log():
+    wide_to_narrow = run_app(Seq(with_events()), (120, 40), resize=(80, 40))
+    assert wide_to_narrow["turn_w"] == wide_to_narrow["log_w"] == 80 and wide_to_narrow["log_y"] > wide_to_narrow["turn_y"]
+    narrow_to_wide = run_app(Seq(with_events()), (80, 40), resize=(100, 40))
+    assert narrow_to_wide["turn_w"] + narrow_to_wide["log_w"] == 100 and narrow_to_wide["log_y"] == narrow_to_wide["turn_y"]
+
+
+def test_an_agents_panel_has_no_log():
+    s = with_events()
+    s.controller = False
+    out = run_app(Seq(s), (120, 40))
+    assert not out["band"] and not out["log"]
+
+
+def test_the_log_never_costs_the_harbor_or_the_table():
+    """Nate's rule: only Your turn's items take the harbor's rows; the log never does, with events or without."""
+    ticks = [{"id": f"t{i}", "line": f"ask {i}", "added_at": iso(time.time() - 100 - i)} for i in range(2)]
+    for width in (80, 120):
+        for height in range(6, 24):
+            bare = run_app(Seq(fleet(ship("a1"), ship("a2"), todo=ticks)), (width, height), pause=0.7)
+            logged = run_app(Seq(fleet(ship("a1"), ship("a2"), todo=ticks),
+                                 fleet(ship("a1"), ship("a2"), todo=ticks, landed=("x1", "x2", "x3"))),
+                             (width, height), pause=0.7)
+            assert logged["harbor"] == bare["harbor"], (width, height)
+            assert not logged["harbor"] or logged["harbor_h"] >= MIN_HARBOR_ROWS
+            assert logged["tree"] == bare["tree"], (width, height)
+            assert logged["band"] == bare["band"], (width, height)
+            if bare["band"]:  # two items: Your turn has no extras for the log to take, so it keeps every row
+                assert logged["turn"].count("\n") == bare["turn"].count("\n"), (width, height)
+
+
+# ---- Your turn at half width ----
+
+def test_the_banner_reads_whole_at_half_of_90_columns():
+    many = [{"id": f"t{i}", "line": f"ask {i}", "added_at": iso(NOW - i)} for i in range(12)]
+    items = your_turn_items(Snapshot("c", [], 0, None, controller=True, todo=tuple(many)), NOW)
+    for width in (44, 45):
+        for kw in ({}, {"stale": True}, {"read": False}):
+            first = render_your_turn(items, width, 3, **kw).plain.split("\n")[0]
+            assert first.startswith(" ⚑ YOUR TURN · 12 waiting"), (width, kw, first)
+            assert len(first) == width

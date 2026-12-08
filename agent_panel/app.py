@@ -6,8 +6,9 @@ from textual.app import App, ComposeResult
 from textual.containers import Horizontal, Vertical
 from textual.widgets import Static
 
-from agent_panel.band import (MIN_HARBOR_ROWS, band_rows, render_your_turn, your_turn_items, your_turn_min_rows,
+from agent_panel.band import (MIN_HARBOR_ROWS, band_split, render_your_turn, your_turn_items, your_turn_min_rows,
                               your_turn_rows)
+from agent_panel.shipslog import ShipsLog, log_min_rows, log_rows, render_log
 
 from agent_panel.effects import FLASH_FRAMES, Shot, advance, fire
 from agent_panel.harbor import KEEP_DONE_S, Boat, flagship_boat, layout, render_harbor, retire, step
@@ -20,6 +21,7 @@ from agent_panel.tree import fmt_age, render_tree, table_rows
 
 POLL_S = 0.5
 TREE_MAX_FRAC = 0.6
+SIDE_BY_SIDE_W = 90  # the band's Your turn and ship's log sit side by side from this width; below it they stack
 
 
 def fps_for(agents: list[Agent]) -> float:
@@ -119,14 +121,15 @@ class AgentPanelApp(App):
         self._last_tick = time.monotonic()
         self._shown: dict[str, Text] = {}  # last content per widget, so unchanged frames cost nothing
         self._turn = None  # Your turn's items from the last poll (a controller's panel), else None
+        self.ships_log = ShipsLog()  # the band's right half: fed each fresh snapshot
 
     def compose(self) -> ComposeResult:
         yield Static("agent-panel", id="header")
         yield Static("", id="tree")
         # Up next's place, full width directly above the band: hidden and empty until the queue build fills it.
         yield Static("", id="upnext")
-        # The band (a controller's panel only): Your turn and the ship's log side by side. Build 1 fills Your turn
-        # alone; the log's half stays hidden and empty.
+        # The band (a controller's panel only): Your turn and the ship's log, side by side from SIDE_BY_SIDE_W
+        # columns, stacked below that. The log stays hidden until it has an event, and Your turn takes the width.
         with Vertical(id="band"):
             with Horizontal(id="band-row"):
                 yield Static("", id="yourturn")
@@ -139,10 +142,14 @@ class AgentPanelApp(App):
         self._timer = self.set_interval(1 / self._fps, self.tick)
 
     def poll(self) -> None:
+        fresh = False
         try:
             self.snapshot = self.watcher.poll() if self.watcher else None
+            fresh = True
         except Exception:  # a transcript shape we didn't expect: keep the last view, retry next tick
             pass
+        if fresh and self.snapshot is not None:  # a kept view is no news for the log
+            self.ships_log.update(self.snapshot, time.time())
         # Your turn's items, worked out once a poll rather than on every frame (their ages move by the second).
         snap = self.snapshot
         self._turn = your_turn_items(snap, time.time()) if snap is not None and snap.controller else None
@@ -231,19 +238,42 @@ class AgentPanelApp(App):
         tree_h = min(rendered.plain.count("\n") + 1, int(height * TREE_MAX_FRAC))
         band = 0
         if items is not None:
-            band = band_rows(height, tree_h, your_turn_rows(len(items)), your_turn_min_rows(len(items)),
-                             empty=not items)
+            events = self.ships_log.newest()
+            side = self.size.width >= SIDE_BY_SIDE_W
+            band, turn, log = band_split(height, tree_h, your_turn_rows(len(items)), your_turn_min_rows(len(items)),
+                                         not items, log_rows(len(events)), log_min_rows(len(events)), side)
             if band:
-                self.paint_band(items, band, snap.todo is not None, snap.todo_stale)
+                self.paint_band(items, band, turn, log, events, side, snap.todo is not None, snap.todo_stale)
         self.query_one("#band").display = band > 0
         self._show(tree, rendered)
         self.paint_harbor(agents, tree_h, band)
 
-    def paint_band(self, items, rows: int, read: bool, stale: bool = False) -> None:
-        """The band in `rows` rows. Its log half stays hidden in this build, so Your turn takes the full width (the
-        side-by-side and stacking rule arrives with the log)."""
+    def paint_band(self, items, rows: int, turn_rows: int, log_rows_: int, events, side: bool, read: bool,
+                   stale: bool = False) -> None:
+        """The band in `rows` rows: Your turn in `turn_rows`, the ship's log in `log_rows_` (0: hidden, and Your
+        turn takes the full width). `side`: side by side, Your turn on the left, with a column between them; else the
+        log stacks below Your turn. Both widths are worked out here, never read back from the widgets."""
+        width = self.size.width
+        turn, log = self.query_one("#yourturn", Static), self.query_one("#log", Static)
         self.query_one("#band").styles.height = rows
-        self._show(self.query_one("#yourturn", Static), render_your_turn(items, self.size.width, rows, read, stale))
+        self.query_one("#band-row").styles.layout = "horizontal" if side else "vertical"
+        log.display = log_rows_ > 0
+        if not log_rows_:
+            turn_w, log_w = width, 0
+        elif side:
+            log_w = (width - 1) // 2  # its text; the column before it is the gap
+            turn_w = width - 1 - log_w
+        else:
+            turn_w = log_w = width
+        turn.styles.width = turn_w
+        turn.styles.height = turn_rows if log_rows_ and not side else "auto"
+        self._show(turn, render_your_turn(items, turn_w, turn_rows, read, stale))
+        if log_rows_:
+            gap = 1 if side else 0
+            log.styles.width = log_w + gap
+            log.styles.height = log_rows_
+            log.styles.padding = (0, 0, 0, gap)
+            self._show(log, render_log(events, self.snapshot, log_w, log_rows_))
 
     def paint_harbor(self, agents: list[Agent], tree_h: int, band: int = 0) -> None:
         """The harbor in the rows below the header, the table (`tree_h` rows on screen) and the band."""

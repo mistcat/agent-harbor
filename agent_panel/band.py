@@ -1,6 +1,6 @@
 """Pure renderers for the band between the table and the harbor (a controller's panel only): snapshot and width in,
-Rich Text out. Build 1 has the Your turn box; the ship's log (the band's right half) and Up next (a full-width row
-above it) come later.
+Rich Text out, plus the band's row budget. Your turn is the left half; the ship's log (agent_panel/shipslog.py) is
+the right half; Up next (a full-width row above it) comes with the fleet queue.
 
 Your turn lists only what waits on the user: each blocked agent ship (from Rex, `⚑`) and each of the controller's
 asks from todo.json (`▸`), oldest first, with its age."""
@@ -82,6 +82,30 @@ def band_rows(height: int, tree_h: int, want: int, minimum: int, empty: bool = F
     if empty and left >= MIN_HARBOR_ROWS:
         return 0
     return min(want, left) if left >= minimum else 0
+
+
+def band_split(height: int, tree_h: int, turn_want: int, turn_min: int, empty: bool, log_want: int, log_min: int,
+               side: bool) -> tuple[int, int, int]:
+    """(the band's rows, Your turn's, the log's) in a pane `height` tall under a table `tree_h` tall; (0, 0, 0)
+    hides the band. Your turn has the rows band_rows gives it, as in build 1: only its items ever take the harbor's.
+    The log never does. It gets rows only from what Your turn may have (the harbor's 8 kept, unless Your turn's items
+    already hid the harbor), and only after Your turn's minimum: then the log's minimum, then extras to Your turn and
+    the log, up to their wants. Side by side (`side`) they share rows and the band is as tall as the taller; stacked,
+    they add up. Below its minimum the log hides (0 rows), and without Your turn it never shows."""
+    budget = band_rows(height, tree_h, max(height, 0), turn_min, empty)
+    if budget == 0:
+        return 0, 0, 0
+    turn = min(turn_want, budget)
+    if not log_want:
+        return turn, turn, 0
+    if side:
+        log = min(log_want, budget) if log_min <= budget else 0
+        return max(turn, log), turn, log
+    if turn_min + log_min > budget:
+        return turn, turn, 0
+    turn = min(turn_want, budget - log_min)
+    log = min(log_want, budget - turn)
+    return turn + log, turn, log
 
 
 def title(name: str, width: int, note: str = "") -> Text:
