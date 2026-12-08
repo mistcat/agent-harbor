@@ -37,6 +37,114 @@ local function home_words(s)
   return list
 end
 
+-- The fleet queue's keys (design: ai-ops/specs/2026-12-04-fleet-queue-design.md). Each value rule, by key:
+-- validate(key, val) returns the parsed value or dies; parse and `queue setup` both use it.
+local SOURCE_USAGE = "config: QUEUE_SOURCE must be 'gh-project <owner>/<number> [<field>=<value>]' or " ..
+                     "'roadmap-file <path> [\"<heading>\"]': "
+
+local function clean_text(s)
+  return s ~= "" and not s:find("[%c\"'\\]")
+end
+
+local function owner_number(s)
+  local owner, num = s:match("^([^/]+)/(%d+)$")
+  if not owner or not owner:match("^[A-Za-z0-9][A-Za-z0-9%-]*$") then return nil end
+  return owner, tonumber(num)
+end
+
+local function parse_source(val)
+  local bad = function() util.die(SOURCE_USAGE .. "'" .. val .. "'") end
+  local kind, rest = val:match("^(%S+)%s*(.*)$")
+  if kind == "gh-project" then
+    local proj, filter = rest:match("^(%S+)%s*(.*)$")
+    local owner, number = owner_number(proj or "")
+    if not owner then bad() end
+    local src = { spec = val, type = "gh-project", owner = owner, number = number }
+    if filter ~= "" then
+      local field, value = filter:match("^([^=]+)=(.+)$")
+      if not field or not clean_text(field) or not clean_text(value) then bad() end
+      src.field, src.value = field, value
+    end
+    return src
+  elseif kind == "roadmap-file" then
+    local path, heading = rest:match("^(%S+)%s*(.*)$")
+    if not path then bad() end
+    if path:sub(1, 1) == "/" or ("/" .. path .. "/"):find("/../", 1, true) then
+      util.die("config: QUEUE_SOURCE: roadmap-file path must be relative, without '..': '" .. path .. "'")
+    end
+    if heading:match('^".*"$') or heading:match("^'.*'$") then heading = heading:sub(2, -2) end
+    if heading:find("%c") then bad() end
+    return { spec = val, type = "roadmap-file", path = path, heading = heading ~= "" and heading or "Roadmap" }
+  end
+  bad()
+end
+
+local function parse_meta(val)
+  local list = {}
+  for _, w in ipairs(words(val)) do
+    local name, settings = w:match("^([^:]+):?(.*)$")
+    if name == "project" then
+      local fields = {}
+      if settings == "" or settings:find(",,", 1, true) or settings:match("^,") or settings:match(",$") then
+        util.die("config: QUEUE_META: project fields are names without spaces or commas: '" .. w .. "'")
+      end
+      for f in settings:gmatch("[^,]+") do fields[#fields + 1] = f end
+      list[#list + 1] = { name = "project", fields = fields }
+    elseif name == "pr" and settings == "" and not w:find(":", 1, true) then
+      list[#list + 1] = { name = "pr" }
+    else
+      util.die("config: QUEUE_META: unknown provider '" .. w .. "'")
+    end
+  end
+  return list
+end
+
+local VALIDATE = {
+  DEPLOY_REF = function(v)
+    if not v:match("^[A-Za-z0-9._/][A-Za-z0-9._/%-]*$") then
+      util.die("config: DEPLOY_REF must be a git ref name: '" .. v .. "'")
+    end
+    return v
+  end,
+  DEPLOY_TAG_PATTERN = function(v)
+    if not v:match("^[A-Za-z0-9._/*?%[%]][A-Za-z0-9._/*?%[%]%-]*$") then
+      util.die("config: DEPLOY_TAG_PATTERN must be a tag glob without spaces: '" .. v .. "'")
+    end
+    return v
+  end,
+  DEPLOY_MODE = function(v)
+    if v ~= "branch" and v ~= "tag" and v ~= "manual" then
+      util.die("config: DEPLOY_MODE must be branch, tag or manual: '" .. v .. "'")
+    end
+    return v
+  end,
+  MERGE_CHECK = function(v)
+    if v ~= "git" and v ~= "gh" and v ~= "manual" then
+      util.die("config: MERGE_CHECK must be git, gh or manual: '" .. v .. "'")
+    end
+    return v
+  end,
+  QUEUE_NUDGE = function(v)
+    if v ~= "0" and v ~= "1" then util.die("config: QUEUE_NUDGE must be 0 or 1: '" .. v .. "'") end
+    return v
+  end,
+  QUEUE_LOW = function(v)
+    if not v:match("^%d+$") then util.die("config: QUEUE_LOW must be a whole number: '" .. v .. "'") end
+    return tonumber(v)
+  end,
+  QUEUE_SOURCE = parse_source,
+  QUEUE_META = parse_meta,
+  QUEUE_META_PROJECT = function(v)
+    local owner, number = owner_number(v)
+    if not owner then util.die("config: QUEUE_META_PROJECT must be <owner>/<number>: '" .. v .. "'") end
+    return { owner = owner, number = number }
+  end,
+}
+
+function M.validate(key, val)
+  return VALIDATE[key](val)
+end
+
 -- Apply the KEY=value lines of the file at path (if it is a file) to cfg.
 function M.parse(cfg, path)
   if not util.is_file(path) then return end
@@ -111,11 +219,44 @@ function M.parse(cfg, path)
           end
           cfg.ls_values[#cfg.ls_values + 1] = { label = label, key = k }
         end
+      elseif VALIDATE[key] then
+        cfg[key:lower()] = M.validate(key, val)
       else
         util.warn("ignoring unknown config key '" .. key .. "' in " .. path)
       end
     end
   end
+end
+
+-- Set or remove KEY=value lines in the config file at path, keeping every other line byte for byte.
+-- pairs_list: { { "KEY", "value" }, { "KEY2", false } }; false removes the key. An existing line for a key is
+-- replaced where it stands (later lines for it are dropped); new keys are appended. Written atomically.
+-- Returns true, or nil and an error; never raises. Values are not checked here (callers use validate).
+function M.set_keys(path, pairs_list)
+  local text = util.read(path) or ""
+  local want, order = {}, {}
+  for _, kv in ipairs(pairs_list) do
+    if want[kv[1]] == nil then order[#order + 1] = kv[1] end
+    want[kv[1]] = kv[2]
+  end
+  local out, done = {}, {}
+  for line in util.lines(text) do
+    local key = line:match("^([^=#]*)=") and (line:match("^([^=]*)="):gsub("%s", "")) or nil
+    if key and not line:match("^%s*#") and want[key] ~= nil then
+      if not done[key] and want[key] ~= false then out[#out + 1] = key .. "=" .. want[key] end
+      done[key] = true
+    else
+      out[#out + 1] = line
+    end
+  end
+  for _, key in ipairs(order) do
+    if not done[key] and want[key] ~= false then out[#out + 1] = key .. "=" .. want[key] end
+  end
+  local body = #out > 0 and (table.concat(out, "\n") .. "\n") or ""
+  local ok, res, err = pcall(util.write_atomic, path, body)
+  if not ok then return nil, tostring(res) end
+  if not res then return nil, err end
+  return true
 end
 
 -- The shipped default practice doc: package data next to the Lua dir, in a clone or an install.
@@ -154,6 +295,10 @@ function M.load(root)
     push = "never",
     panel_args = {},
     ls_values = {},
+    merge_check = "git",
+    queue_nudge = "1",
+    queue_low = 1,
+    queue_meta = {},
   }
   if util.is_file(root .. "/ai-ops/local-config/agent-sessions.md") then
     cfg.practice_doc = "ai-ops/local-config/agent-sessions.md"

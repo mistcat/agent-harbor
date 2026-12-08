@@ -475,4 +475,114 @@ function TestRequireOptIn:test_wrapper_only_scope()
   lu.assertNil(H.dies(function() config.require_opt_in({ hooks = {}, launch_wrapper = { "mise" }, run_hooks = true }, true) end))
 end
 
+TestQueueKeys = {}
+function TestQueueKeys:setUp() H.reset() end
+function TestQueueKeys:test_defaults()
+  local cfg = parsed("")
+  lu.assertNil(cfg.queue_source); lu.assertNil(cfg.deploy_mode)
+end
+function TestQueueKeys:test_load_defaults()
+  local dir = H.tmpdir()
+  util.args.env = { HOME = dir }
+  local cfg = config.load(dir)
+  lu.assertEquals({ cfg.merge_check, cfg.queue_nudge, cfg.queue_low, cfg.queue_meta },
+                  { "git", "1", 1, {} })
+  lu.assertNil(cfg.queue_source); lu.assertNil(cfg.deploy_mode); lu.assertNil(cfg.queue_meta_project)
+  H.rmtree(dir)
+end
+function TestQueueKeys:test_deploy_and_merge_keys()
+  local cfg = parsed("DEPLOY_REF=origin/production\nDEPLOY_TAG_PATTERN=v*\nDEPLOY_MODE=tag\nMERGE_CHECK=gh\nQUEUE_NUDGE=0\nQUEUE_LOW=3\n")
+  lu.assertEquals({ cfg.deploy_ref, cfg.deploy_tag_pattern, cfg.deploy_mode, cfg.merge_check, cfg.queue_nudge, cfg.queue_low },
+                  { "origin/production", "v*", "tag", "gh", "0", 3 })
+end
+function TestQueueKeys:test_source_with_filter()
+  local s = parsed("QUEUE_SOURCE=gh-project acme/7 List=Focus\n").queue_source
+  lu.assertEquals({ s.type, s.owner, s.number, s.field, s.value, s.spec },
+                  { "gh-project", "acme", 7, "List", "Focus", "gh-project acme/7 List=Focus" })
+end
+function TestQueueKeys:test_source_without_filter_and_a_value_with_spaces()
+  local s = parsed("QUEUE_SOURCE=gh-project acme/7\n").queue_source
+  lu.assertEquals({ s.owner, s.number, s.field, s.value }, { "acme", 7, nil, nil })
+  s = parsed("QUEUE_SOURCE=gh-project acme/7 Status=In progress\n").queue_source
+  lu.assertEquals({ s.field, s.value }, { "Status", "In progress" })
+end
+function TestQueueKeys:test_roadmap_file_source()
+  local s = parsed("QUEUE_SOURCE=roadmap-file ROADMAP.md\n").queue_source
+  lu.assertEquals({ s.type, s.path, s.heading }, { "roadmap-file", "ROADMAP.md", "Roadmap" })
+  s = parsed('QUEUE_SOURCE=roadmap-file docs/plan.md "Next up"\n').queue_source
+  lu.assertEquals({ s.path, s.heading }, { "docs/plan.md", "Next up" })
+  s = parsed("QUEUE_SOURCE=roadmap-file docs/plan.md Next\n").queue_source
+  lu.assertEquals({ s.path, s.heading, s.spec }, { "docs/plan.md", "Next", "roadmap-file docs/plan.md Next" })
+end
+function TestQueueKeys:test_meta_providers()
+  local m = parsed("QUEUE_META=project:Kind,Status pr\n").queue_meta
+  lu.assertEquals(m, { { name = "project", fields = { "Kind", "Status" } }, { name = "pr" } })
+  lu.assertEquals(parsed("QUEUE_META=\n").queue_meta, {})
+  lu.assertEquals(parsed("QUEUE_META_PROJECT=acme/12\n").queue_meta_project, { owner = "acme", number = 12 })
+end
+function TestQueueKeys:test_bad_values_die()
+  for text, msg in pairs({
+    ["DEPLOY_REF=--upload-pack=x\n"] = "config: DEPLOY_REF must be a git ref name: '--upload-pack=x'",
+    ["DEPLOY_TAG_PATTERN=v* x\n"] = "config: DEPLOY_TAG_PATTERN must be a tag glob without spaces: 'v* x'",
+    ["DEPLOY_MODE=prod\n"] = "config: DEPLOY_MODE must be branch, tag or manual: 'prod'",
+    ["MERGE_CHECK=hub\n"] = "config: MERGE_CHECK must be git, gh or manual: 'hub'",
+    ["QUEUE_NUDGE=2\n"] = "config: QUEUE_NUDGE must be 0 or 1: '2'",
+    ["QUEUE_LOW=-1\n"] = "config: QUEUE_LOW must be a whole number: '-1'",
+    ["QUEUE_SOURCE=trello x\n"] = "config: QUEUE_SOURCE must be 'gh-project <owner>/<number> [<field>=<value>]' or 'roadmap-file <path> [\"<heading>\"]': 'trello x'",
+    ["QUEUE_SOURCE=roadmap-file ../x.md\n"] = "config: QUEUE_SOURCE: roadmap-file path must be relative, without '..': '../x.md'",
+    ["QUEUE_META=jira\n"] = "config: QUEUE_META: unknown provider 'jira'",
+    ["QUEUE_META_PROJECT=acme\n"] = "config: QUEUE_META_PROJECT must be <owner>/<number>: 'acme'",
+  }) do
+    local _, _, died = parse(text); lu.assertEquals(died, msg)
+  end
+end
+function TestQueueKeys:test_more_bad_sources_die()
+  local general = "config: QUEUE_SOURCE must be 'gh-project <owner>/<number> [<field>=<value>]' or 'roadmap-file <path> [\"<heading>\"]': "
+  for _, v in ipairs({ "gh-project acme", "gh-project -acme/7", "gh-project acme/x", "gh-project acme/7 List",
+                       "gh-project acme/7 List=Fo\"cus", "roadmap-file", "" }) do
+    local _, _, died = parse("QUEUE_SOURCE=" .. v .. "\n")
+    lu.assertEquals(died, general .. "'" .. v .. "'", v)
+  end
+  local _, _, died = parse("QUEUE_SOURCE=roadmap-file /etc/x.md\n")
+  lu.assertEquals(died, "config: QUEUE_SOURCE: roadmap-file path must be relative, without '..': '/etc/x.md'")
+  _, _, died = parse("QUEUE_META=project:Kind,,X\n")
+  lu.assertEquals(died, "config: QUEUE_META: project fields are names without spaces or commas: 'project:Kind,,X'")
+  _, _, died = parse("QUEUE_META=pr:x\n")
+  lu.assertEquals(died, "config: QUEUE_META: unknown provider 'pr:x'")
+end
+function TestQueueKeys:test_validate_is_the_parse_rule()
+  lu.assertEquals(config.validate("MERGE_CHECK", "gh"), "gh")
+  lu.assertEquals(config.validate("QUEUE_LOW", "2"), 2)
+  lu.assertEquals(H.dies(function() config.validate("DEPLOY_MODE", "x") end),
+                  "config: DEPLOY_MODE must be branch, tag or manual: 'x'")
+end
+
+TestSetKeys = {}
+function TestSetKeys:setUp() H.reset() end
+function TestSetKeys:test_replaces_in_place_appends_and_removes()
+  local path = os.tmpname(); H.write(path, "# mine\nPREFIX=zz-\nDEPLOY_REF=old\n\nPANEL=0\n")
+  lu.assertTrue(config.set_keys(path, { { "DEPLOY_REF", "origin/production" }, { "MERGE_CHECK", "gh" }, { "PANEL", false } }))
+  lu.assertEquals(util.read(path), "# mine\nPREFIX=zz-\nDEPLOY_REF=origin/production\n\nMERGE_CHECK=gh\n")
+  os.remove(path)
+end
+function TestSetKeys:test_a_missing_file_is_made_and_a_last_line_without_newline_kept()
+  local dir = H.tmpdir()
+  lu.assertTrue(config.set_keys(dir .. "/config", { { "DEPLOY_MODE", "manual" }, { "X", false } }))
+  lu.assertEquals(util.read(dir .. "/config"), "DEPLOY_MODE=manual\n")
+  H.write(dir .. "/config", "PREFIX=zz-")
+  lu.assertTrue(config.set_keys(dir .. "/config", { { "DEPLOY_MODE", "manual" } }))
+  lu.assertEquals(util.read(dir .. "/config"), "PREFIX=zz-\nDEPLOY_MODE=manual\n")
+  H.rmtree(dir)
+end
+function TestSetKeys:test_spaced_keys_and_duplicates()
+  local path = os.tmpname(); H.write(path, " MERGE_CHECK = git\nMERGE_CHECK=manual\nKEEP=1\n")
+  lu.assertTrue(config.set_keys(path, { { "MERGE_CHECK", "gh" } }))
+  lu.assertEquals(util.read(path), "MERGE_CHECK=gh\nKEEP=1\n")
+  os.remove(path)
+end
+function TestSetKeys:test_an_unwritable_place_is_an_error_not_a_raise()
+  local ok, err = config.set_keys("/nonexistent-dir/config", { { "A", "1" } })
+  lu.assertNil(ok); lu.assertNotNil(err)
+end
+
 os.exit(lu.LuaUnit.run())
