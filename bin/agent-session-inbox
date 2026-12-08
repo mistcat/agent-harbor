@@ -27,7 +27,8 @@
 # `new` collapsed it. When an agent's session turns up blocked, `agent-session __app expand <session id>`
 # (`rex -C <app> do session.expand session_id=<id>` on each connected app). The expand counts once
 # __app says an app did it; one that failed is tried again on a later pass, up to 3 times per episode,
-# and never more often however many passes it stays blocked. When a pass sees a session it expanded
+# and never more often however many passes it stays blocked. One call per session at a time: the next
+# one for it starts only once the last has ended, so they land in order; other sessions don't wait. When a pass sees a session it expanded
 # not blocked any more, `__app collapse` folds it away again. Sessions are tracked by ID, and it only
 # collapses sessions it expanded itself, which it remembers in memory only: a restarted follower
 # forgets them, and folds away only the sessions it sees blocked (and so expands) itself.
@@ -174,8 +175,8 @@ tries_of() { # tries_of <session id>: REPLY = its failed expands this episode
   done <<<"$tries"
 }
 
-job_for() { # job_for <session id> [action]: whether such a call is in flight for it
-  [[ "$jobs" == *$'\n'"$1"$'\t'"${2:-}"* ]]
+job_for() { # job_for <session id>: whether a call for it is in flight
+  [[ "$jobs" == *$'\n'"$1"$'\t'* ]]
 }
 
 unfurl() { # unfurl <blocked session IDs, one per line>: expand the newly blocked, collapse the owned that aren't
@@ -183,14 +184,14 @@ unfurl() { # unfurl <blocked session IDs, one per line>: expand the newly blocke
   reap_jobs
   while IFS= read -r sid; do
     [[ -n "$sid" && "$owned" != *$'\n'"$sid"$'\n'* ]] || continue
-    job_for "$sid" expand && continue
+    job_for "$sid" && continue # one call per session at a time, so they land in order
     tries_of "$sid"
     ((REPLY < EXPAND_TRIES)) || continue
     app_action expand "$sid"
   done <<<"$1"
   while IFS= read -r sid; do
     [[ -n "$sid" ]] || continue
-    if [[ "$1" == *$'\n'"$sid"$'\n'* ]]; then rest+="$sid"$'\n'; else app_action collapse "$sid"; fi
+    if [[ "$1" == *$'\n'"$sid"$'\n'* ]] || job_for "$sid"; then rest+="$sid"$'\n'; else app_action collapse "$sid"; fi
   done <<<"$owned"
   owned="$rest"
   # A session not blocked any more starts its next episode with no failed tries.

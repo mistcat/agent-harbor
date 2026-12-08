@@ -173,3 +173,37 @@ def test_a_recreated_agent_with_a_new_session_is_unfurled(rig):
     log = rig.wait_log(lambda log: "end expand session:s2" in log and "end collapse session:s1" in log)
     assert log.count("start expand session:s2") == 1
     assert rig.stop() == 0
+
+
+# ---- 2: one action at a time per session, in order, without holding up the polls ----------------------
+
+def test_collapse_waits_for_a_slow_expand_and_polls_go_on(rig):
+    (rig.dir / "delay").write_text("1.5\n")
+    rig.set_ships([ship("a1", "session:s1")])
+    rig.start("1")
+    rig.wait_log(lambda log: "start expand session:s1" in log)
+    rig.set_ships([ship("a1", "session:s1", state="working"), ship("a2", "session:s2")])
+    # The next poll still runs while the expand is in flight: a2's report comes at once.
+    end = time.monotonic() + 1.0
+    while not any(r.startswith("a2-") for r in reports(rig)):
+        assert time.monotonic() < end, "a2's report waited for a1's expand"
+        time.sleep(0.05)
+    log = rig.wait_log(lambda log: "end collapse session:s1" in log)
+    s1 = [l for l in log if l.endswith("session:s1")]
+    assert s1 == ["start expand session:s1", "end expand session:s1",
+                  "start collapse session:s1", "end collapse session:s1"]
+    assert rig.stop() == 0
+
+
+def test_expand_waits_for_a_slow_collapse_of_the_same_session(rig):
+    (rig.dir / "delay-collapse").write_text("1.5\n")
+    rig.set_ships([ship("a1", "session:s1")])
+    rig.start("1")
+    rig.wait_log(lambda log: "end expand session:s1" in log)
+    rig.set_ships([ship("a1", "session:s1", state="working")])
+    rig.wait_log(lambda log: "start collapse session:s1" in log)
+    rig.set_ships([ship("a1", "session:s1", updated="2026-12-07T12:00:00Z")])  # blocked again at once
+    log = rig.wait_log(lambda log: log.count("end expand session:s1") == 2)
+    assert log == ["start expand session:s1", "end expand session:s1", "start collapse session:s1",
+                   "end collapse session:s1", "start expand session:s1", "end expand session:s1"]
+    assert rig.stop() == 0
