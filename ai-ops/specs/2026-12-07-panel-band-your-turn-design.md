@@ -130,6 +130,11 @@ the detail and its recommendation; it marks it done as soon as he answers. Agent
   - **Blocked ships** from the snapshot (root agents with `status == "blocked"`): `⚑ answer <ship>: <question>`,
     aged from `blocked_at`. They leave as soon as the ship is no longer blocked.
   - **The controller's asks** from `todo.json`: `▸ <line>`, aged from `added_at`.
+  - **Stale off-list worktrees** (amended 2026-12-07, Nate): an agent worktree with no roadmap row, idle for more
+    than 5 days, is `▸ review & delete: <ship> (idle 6d)`, aged from its last activity (the newer of its
+    transcript's last entry and Rex's record time). This source needs the fleet queue (it knows which ships have a
+    roadmap row), so it arrives with the queue build, not in this design's first build. `agent-session todo` lists
+    these too.
 - Each row: mark, text cut to fit, age right-aligned (`4m`, `2h`, `1d`).
 - When there are more items than rows: the oldest ones show, and a last row says `+3 more · agent-session todo`.
 - Empty: one dim line, `nothing waits on you`.
