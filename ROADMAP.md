@@ -26,6 +26,22 @@ None open.
 
 ## Done
 
+- Tests tab switch, collapsed agent sessions and an Opus controller (2026-12-07, merged, not yet released).
+  Release notes to paste:
+  - New: `TESTS_TAB=0` in `.agent-session/config` skips the Tests tab. Nothing changes without it.
+  - New: `COLLAPSE_AGENTS` (default 1). `new` collapses each agent's session in the Rex app's sidebar, after its
+    summary. It needs the Rex app with Remote Control on, and does nothing without it. Set it to 0 to keep sessions
+    expanded.
+  - New: `inbox --follow` expands a blocked agent's collapsed session and collapses it again once the agent is
+    unblocked. A session you opened by hand also folds after the block clears, because Rex can't report whether a
+    session is open.
+  - Changed: the controller's default model is now `opus` instead of `sonnet`. The advisor stays `fable`. A
+    controller that is already running keeps its model until it is restarted or switched by hand.
+  - Changed: agent sessions start collapsed in the sidebar, and a collapsed session shows no activity dot. Watch the
+    panel's boats instead, or set `COLLAPSE_AGENTS=0`.
+  - Changed: `new` can take up to about 2 s longer to exit, after it prints "Ready.", while it collapses the session.
+  - Unchanged: the Tests tab is still on by default.
+  Checked live on 2026-12-07: a new session starts collapsed, a blocked one unfurls, and it folds after the answer.
 - Panel and Rex integration, Phase 1 (2026-12-07). Every ship Rex lists has a row, with or without a transcript. A dim second line under a ship shows what Rex knows (the blocked question, time waited, `session closed`), and the header marks Rex status as stale or missing. Rex's `working` and `done` decide running and idle when its read is fresh, and the transcript is the fallback and wins when a `working` record outlived its Claude. `__ships --json` returns the whole status record, with child records, and reads through one `session.attach_all`. A ship that joins after the panel starts sounds once; one already blocked or ended at start stays silent. `--also-repo` ships get Rex status. The live check of Claude's status record, the Stop hook input and the event stream is in `ai-ops/local-config/rex-lua-notes.md`.
 - README images (2026-12-07). The harbor GIFs are re-rendered with the current pier hulls and role labels. A still of
   the whole panel and a sketch of a roadmap board are drawn from a made-up fleet by scripts, replacing a screenshot

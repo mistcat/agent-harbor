@@ -126,12 +126,19 @@ You rarely type the `agent-session` commands yourself. The controller runs them,
 - One worktree, branch and Rex session per agent, started and torn down by the controller.
 - Briefs (`new --brief`): read-only analysis agents that write a report and change nothing else.
 - Per-repo setup and teardown hooks, for a test database or dev-server port per agent, and a Server tab.
-- Per-agent models (`--model`, `--advisor`).
+- Each agent gets a Tests tab, a shell in its worktree with setup's values in its environment. Set `TESTS_TAB=0` in
+  `.agent-session/config` to skip it.
+- Models: the controller runs on Opus with a Fable advisor by default. `CONTROLLER_MODEL` and `ADVISOR_MODEL` in the
+  config change that, and `--model` and `--advisor` set them per session, agents included.
 - The controller resumes its conversation after it exits, and agents keep reporting after Rex restores them.
 - `MERGE_TARGET=origin` for repos that merge through GitHub pull requests.
 
 **Rex integration**
 - Claude reports its own status to Rex, so blocked agents are known, not guessed.
+- New agent sessions start collapsed in the Rex sidebar, since the panel's boats show what each agent is doing. It
+  needs the Rex app with Remote Control on. Set `COLLAPSE_AGENTS=0` to keep them expanded.
+- While the controller follows its inbox, a blocked agent's session unfolds in the sidebar and folds away again once
+  the agent is unblocked.
 - An opt-in palette action, "Agents: Jump to Blocked Agent…" ([examples/rex/](examples/rex/README.md)).
 
 **New in 0.6:** per-repo hooks, briefs, controller resume, `MERGE_TARGET=origin` and a hardened `done`. See
