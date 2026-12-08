@@ -225,9 +225,10 @@ def test_a_narrow_header_keeps_the_mark_in_view():
     from rich.text import Text
     base = Text("agent-panel · 1a2b3c4d · agent-harbor · 5 ships")  # 47 columns
     assert fit_header(base, snap(True), 80).plain == base.plain + " · inbox ● watching"
-    assert fit_header(base, snap(False), 58).plain == base.plain + " · inbox ○"
-    cut = fit_header(base, snap(True), 48)
-    assert len(cut) == 48 and cut.plain.endswith("… · inbox ●")
+    cut = fit_header(base, snap(False), 58)  # the left part is cut first; the mark stays whole
+    assert cut.cell_len == 58 and cut.plain.endswith("… · inbox ○ not watching")
+    tight = fit_header(base, snap(True), 12)  # no room beside the whole mark: the short one
+    assert tight.plain == "a… · inbox ●"
     assert fit_header(base, snap(None), 20).plain == base.plain  # no mark: the header as before
     assert fit_header(base, snap(True), 0).plain.endswith(" · inbox ● watching")  # width unknown yet
 
@@ -246,7 +247,37 @@ def test_a_controllers_header_at_50_columns_shows_the_mark(tmp_path):
             return h.content.plain, h.size.width
 
     plain, width = asyncio.run(go())
-    assert len(plain) <= width and plain.endswith(" · inbox ○")
+    assert len(plain) <= width and plain.endswith(" · inbox ○ not watching")
+
+
+def rex_snap(watching, age=40.0):
+    return Snapshot("1a2b3c4d5e", [], 0, None, controller=True, inbox_watching=watching, rex_age=age,
+                    rex_expected=True, rex_fresh_s=16.0)
+
+
+def test_a_50_column_header_keeps_rex_stale_and_the_inbox_mark():
+    from rich.text import Text
+    left = Text("agent-panel · 1a2b3c4d · agent-harbor · 5 ships")
+    out = fit_header(left, rex_snap(True), 48)  # a 50-column pane's header (padding 1 each side)
+    assert out.cell_len <= 48
+    assert " · rex stale 40s" in out.plain and out.plain.endswith(" · inbox ● watching")
+    assert out.plain.startswith("agent-panel")  # only the left part was cut
+
+
+def test_a_narrower_header_keeps_the_rex_warning_and_the_dot():
+    from rich.text import Text
+    left = Text("agent-panel · 1a2b3c4d · agent-harbor · 5 ships")
+    for width in (20, 25, 30):
+        out = fit_header(left, rex_snap(True), width)
+        assert out.cell_len <= width, (width, out.plain)
+        assert "rex stale 40s" in out.plain and "●" in out.plain, (width, out.plain)
+    no_rex = rex_snap(True, age=None)
+    out = fit_header(left, no_rex, 12)
+    assert out.plain.endswith(" · no rex ●") and out.cell_len <= 12
+    # Narrower still: the healthy dot goes before the warning does.
+    out = fit_header(left, rex_snap(True), 15)
+    assert "rex stale" in out.plain and out.cell_len <= 15
+    assert fit_header(left, rex_snap(True), 8).plain.startswith("rex sta")
 
 
 def test_a_header_narrower_than_the_short_mark_shows_only_what_fits():
@@ -255,7 +286,7 @@ def test_a_header_narrower_than_the_short_mark_shows_only_what_fits():
     for width in range(1, 12):
         out = fit_header(base, snap(True), width)
         assert out.cell_len <= width, width
-        assert "●" in out.plain, width  # the dot always shows
+        assert "●" in out.plain, width  # with no Rex warning, the dot always shows
     assert fit_header(base, snap(False), 1).plain == "○"
 
 

@@ -52,20 +52,31 @@ def inbox_mark(snap: Snapshot, short: bool = False) -> Text:
     return t
 
 
-def fit_header(base: Text, snap: Snapshot, width: int) -> Text:
-    """The header with the inbox mark kept in view, measured in cells: whole when it fits in `width` (0: unknown),
-    else the short mark with the rest cut (`…`) to make room, else the dot alone."""
-    mark = inbox_mark(snap)
-    if not mark or width <= 0 or base.cell_len + mark.cell_len <= width:
-        return base + mark
-    mark = inbox_mark(snap, short=True)
-    room = width - mark.cell_len
-    if room <= 0:  # narrower than the short mark: the dot alone (Rich won't truncate to nothing)
-        return mark[len(mark) - 1:]
-    if base.cell_len > room:
-        base = base.copy()
-        base.truncate(room, overflow="ellipsis")
-    return base + mark
+def fit_header(left: Text, snap: Snapshot, width: int) -> Text:
+    """The header in `width` cells (0: unknown): the left part, then the Rex mark, then the inbox mark. Warnings never
+    drop before decoration, so when it doesn't fit the left part is cut first (`…`); when the marks alone don't fit
+    beside at least that `…`, the inbox mark shortens to `inbox ●`, then to the dot, then goes. A Rex warning is cut
+    last."""
+    rex = Text(rex_mark(snap))
+    full, short = inbox_mark(snap), inbox_mark(snap, short=True)
+    dot = Text(" ") + short[len(short) - 1:] if short else Text("")
+    if not rex and not full:  # no marks: the header as it always was
+        return left
+    if width <= 0 or left.cell_len + rex.cell_len + full.cell_len <= width:
+        return left + rex + full
+    for marks in (rex + full, rex + short, rex + dot, *([rex] if rex and full else [])):
+        room = width - marks.cell_len
+        if room >= 1:  # Rich won't truncate to nothing, so the left part keeps at least its `…`
+            if left.cell_len > room:
+                left = left.copy()
+                left.truncate(room, overflow="ellipsis")
+            return left + marks
+    # Too narrow for the left part at all: the Rex warning alone (cut if it must be), else the dot alone.
+    if rex:
+        out = rex[len(" · "):]
+        out.truncate(width, overflow="ellipsis")
+        return out
+    return dot[1:]
 
 
 class AgentPanelApp(App):
@@ -178,8 +189,8 @@ class AgentPanelApp(App):
         fleet = f" · {ships} ships" if ships > 1 else ""
         done = f" · {retired} done" if retired else ""
         sid = f" · {snap.session_id[:8]}" if snap.session_id else ""  # none yet: a ship Rex lists before its transcript
-        self._show(header, fit_header(Text(f"agent-panel{sid} · {self.waiting_dir.name}{fleet}{done}{rex_mark(snap)}"),
-                                      snap, header.size.width))
+        self._show(header, fit_header(Text(f"agent-panel{sid} · {self.waiting_dir.name}{fleet}{done}"), snap,
+                                      header.size.width))
         width = tree.size.width or self.size.width
         rendered = render_tree(agents, width, self.frame, snap.advisor_model, now=time.time(),
                                max_lines=tree_max_lines(self.size.height))
