@@ -13,9 +13,10 @@
 #                      | done <id>]
 #
 # Run it from any git repo. `new` creates ../<repo>-worktrees/<name> (on a new agent/<name>
-# branch off origin/<base>, or on an existing branch), copies the git-ignored files a worktree
-# needs (COPY_FILES, default .env), and opens a Rex session with Agent (claude) and Tests
-# (shell) tabs. <base> is origin's default branch (origin/HEAD), or master if that isn't set.
+# branch, or on an existing branch). A new branch starts from the local <base> when it is strictly
+# ahead of origin/<base>, else from origin/<base> (always origin with MERGE_TARGET=origin); `new`
+# prints which. It copies the git-ignored files a worktree needs (COPY_FILES, default .env) and
+# opens a Rex session with Agent (claude) and Tests (shell) tabs. <base> is origin's default branch (origin/HEAD), or master if that isn't set.
 #
 # The Tests tab is most useful with worktrees, since it opens in that agent's worktree with setup's
 # values in its environment, so nobody has to find the directory and open a terminal there. Set
@@ -35,9 +36,9 @@
 # MERGE_TARGET=origin, into origin/<base>). It refuses on uncommitted or unmerged work, or a
 # detached HEAD with commits not on origin/<base>, unless --force.
 #
-# `new --brief` opens a read-only analysis session on a detached checkout of origin/<base>
-# (needs a prompt; not with --branch or --server). The agent writes only the files its task names
-# under <BRIEF_DIR>/.
+# `new --brief` opens a read-only analysis session on a detached checkout of the same start
+# (origin/<base>, or the local base when it is ahead; needs a prompt; not with --branch or
+# --server). The agent writes only the files its task names under <BRIEF_DIR>/.
 # `new --server` opens a Server tab running .agent-session/server (with or without the Tests tab).
 # --model and --advisor set that agent's models (controller takes them too, and --fresh).
 #
