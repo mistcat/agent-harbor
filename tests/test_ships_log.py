@@ -178,7 +178,7 @@ def test_rows_newest_first_with_times_and_marks():
          start=NOW, step=60)
     out = render_log(log.newest(), snap(), 50, 4).plain.split("\n")
     assert out[0].startswith("─ Ship's log ") and len(out[0]) == 50
-    assert out[1] == f"{hhmm(NOW + 120)} ✓ a1 checked in: done it"
+    assert out[1] == f"{hhmm(NOW + 120)} ✓  a1 checked in: done it"  # a 1-cell mark is padded to the 2-cell ones
     assert out[2] == f"{hhmm(NOW + 60)} ⛵ a3 launched"
     assert len(out) == 3  # only as many rows as events
 
@@ -369,6 +369,8 @@ def test_the_log_never_costs_the_harbor_or_the_table():
             assert not logged["harbor"] or logged["harbor_h"] >= MIN_HARBOR_ROWS
             assert logged["tree"] == bare["tree"], (width, height)
             assert logged["band"] == bare["band"], (width, height)
+            if height == 23:
+                assert logged["log"] and "x3 merged" in logged["log_text"], width  # the second poll landed
             if bare["band"]:  # two items: Your turn has no extras for the log to take, so it keeps every row
                 assert logged["turn"].count("\n") == bare["turn"].count("\n"), (width, height)
 
@@ -383,3 +385,49 @@ def test_the_banner_reads_whole_at_half_of_90_columns():
             first = render_your_turn(items, width, 3, **kw).plain.split("\n")[0]
             assert first.startswith(" ⚑ YOUR TURN · 12 waiting"), (width, kw, first)
             assert len(first) == width
+
+
+# ---- review: a late Rex read, a failed listing ----
+
+def test_a_rex_working_read_late_after_the_turn_end_does_not_check_in_twice():
+    log = ShipsLog()
+    got = feed(log, snap(ship("a1", ended=True, rex="done")),
+               snap(ship("a1", rex="done")),  # a new turn: the transcript reopens, Rex hasn't caught up
+               snap(ship("a1", ended=True, last="short turn", rex="done")),
+               snap(ship("a1", ended=True, last="short turn", rex="working")),  # Rex's late read of that turn
+               snap(ship("a1", ended=True, last="short turn", rex="done")))
+    assert got == [[], [], ["a1 checked in: short turn"], [], []]
+
+
+def test_one_snapshot_that_isnt_a_controllers_keeps_the_log():
+    log = ShipsLog()
+    feed(log, snap(ship("a1")), snap(ship("a1"), landed=("b2",)))
+    log.update(snap(ship("a1"), controller=False), NOW + 5)
+    log.update(snap(ship("a1")), NOW + 6)
+    assert [e.line for e in log.newest()] == ["b2 merged"]
+
+
+def test_the_marks_are_one_column_or_padded_to_two():
+    from rich.cells import cell_len
+    from agent_panel.shipslog import MARKS
+    log = ShipsLog()
+    feed(log, snap(ship("a1")), snap(ship("a1"), ship("a3"), landed=("a9",), shots=1),
+         snap(ship("a1", ended=True), ship("a3")))
+    rows = render_log(log.newest(), snap(), 60, 5).plain.split("\n")[1:]
+    # The text after each mark starts in the same column.
+    cols = []
+    for r, ev in zip(rows, log.newest()):
+        head = r.split(ev.line)[0]
+        cols.append(cell_len(head))
+    assert len(set(cols)) == 1, (cols, [cell_len(m) for m in MARKS.values()])
+
+
+def test_stacked_and_short_your_turn_shrinks_to_its_minimum_beside_the_logs():
+    asks = [{"id": f"t{i}", "line": f"ask {i}", "added_at": iso(time.time() - 100 - i)} for i in range(4)]
+    first = fleet(ship("a1"), todo=asks)
+    later = fleet(ship("a1"), todo=asks, landed=("x1", "x2", "x3"))
+    out = run_app(Seq(first, later), (80, 1 + 2 + MIN_HARBOR_ROWS + 6))  # 6 rows for the band
+    turn, log = out["turn"].split("\n"), out["log_text"].split("\n")
+    assert len(turn) == 3 and turn[2].startswith("+3 more")  # title, the oldest item, the more line
+    assert len(log) == 3 and log[1].endswith("x3 merged")  # title and 2 of its 3 events
+    assert out["harbor"] and out["harbor_h"] == MIN_HARBOR_ROWS

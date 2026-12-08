@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 
 import time
 
+from rich.cells import cell_len
 from rich.text import Text
 
 from agent_panel.session import Snapshot, _epoch
@@ -29,6 +30,7 @@ TITLE = "Ship's log"
 MARKS = {"checkin": "✓", "blocked": BLOCKED_FLAG, "merged": "⚓", "launched": "⛵", "advisor": "◆"}
 MARK_STYLES = {"checkin": "green", "blocked": "dim", "merged": "blue", "launched": "cyan", "advisor": "grey70"}
 TIME_STYLE = "dim"
+MARK_W = max(cell_len(m) for m in MARKS.values())
 
 
 @dataclass
@@ -71,8 +73,7 @@ class ShipsLog:
 
     def update(self, snap: Snapshot, now: float) -> list[Event]:
         """Fold in a snapshot taken at `now`; return the new events (not the startup entries)."""
-        if not snap.controller:
-            self.__init__(self.keep)
+        if not snap.controller:  # an agent's panel has no log; one such snapshot (a failed listing) keeps it
             return []
         if snap is self._last:
             return []
@@ -93,8 +94,10 @@ class ShipsLog:
             if quiet and (joined or baseline):
                 st.armed = not (ended or done)
             else:
-                if (st.ended and not ended) or (a.rex_state == "working" and st.rex != "working"):
-                    st.armed, st.checkin = True, None  # a new turn
+                # A new turn: the transcript reopens it, or Rex says working while the transcript shows no ended
+                # turn (Rex is read less often, so a late `working` can follow the transcript's turn end).
+                if (st.ended and not ended) or (a.rex_state == "working" and st.rex != "working" and not ended):
+                    st.armed, st.checkin = True, None
                 rose = (ended and not st.ended) or (done and st.rex != "done")
                 if rose and st.armed:
                     st.armed = False
@@ -175,7 +178,7 @@ def render_log(events: list[Event], snap: Snapshot | None, width: int, rows: int
         row.append(stamp, style=TIME_STYLE)
         row.append(" ")
         row.append(mark, style=BLOCKED_STYLE if live else MARK_STYLES[ev.kind])
-        row.append(" ")
+        row.append(" " * (MARK_W + 1 - cell_len(mark)))  # ⚓ and ⛵ take 2 cells: the text starts in one column
         room = width - row.cell_len
         row.append(cut(ev.line, max(room, 1)), style=BLOCKED_STYLE if live else "")
         row.truncate(width)
