@@ -15,7 +15,13 @@ The pid in it is checked with signal 0, which sends nothing.
 
 On a controller's panel the refresh also reads the controller's asks, <state>/todo.json (written only by
 `agent-session todo`), found through the read's `state` key in the same way. A missing file is an empty list; a file
-that can't be read or parsed keeps the last good list."""
+that can't be read or parsed keeps the last good list.
+
+On a controller's panel the refresh also reads the fleet queue (`agent-session queue --json`, fleet queue Phase B),
+last, after the Rex, beat and todo results are stored, so they are never held back by it: at most every
+QUEUE_REFRESH_S, bounded at QUEUE_TIMEOUT_S, without autostart. The root stays busy until it ends, so a slow call
+delays the next Rex refresh by up to that bound (the user's decision 7). A failed read keeps the last good view
+until it is STALE_S old."""
 import json
 import math
 import os
@@ -28,6 +34,8 @@ import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
+
+from agent_panel.queuedata import UpNextView, parse_queue
 
 TIMEOUT_S = 2.0  # one __ships call may take this long
 REFRESH_S = 2.0  # how often a controller's panel re-reads the statuses
@@ -55,6 +63,9 @@ BEAT_CAP_S = 600.0
 BEAT_FUTURE_S = 5.0
 BEAT_MAX_BYTES = 4096
 TODO_MAX_BYTES = 1 << 20  # a todo.json past this (its details are free text) is a failed read
+QUEUE_TIMEOUT_S = 5.0  # one `queue --json` call may take this long
+QUEUE_REFRESH_S = 10.0  # how often a controller's panel re-reads the queue
+QUEUE_MAX_BYTES = 1 << 20  # a `queue --json` answer past this is a failed read
 
 
 def heartbeat_path(inbox) -> Path | None:
@@ -248,6 +259,10 @@ class RexStatus:
         self._todos: dict[Path, tuple[dict, ...]] = {}  # each root's last good todo list
         self._todo_sigs: dict[Path, tuple[int, int] | None] = {}  # and the file's (size, mtime) when it was read
         self._todo_stale: dict[Path, bool] = {}  # the last todo read failed after a good one
+        self._queues: dict[Path, UpNextView] = {}  # each root's last good queue view
+        self._queue_at: dict[Path, float] = {}  # and when it was read
+        self._queue_due: dict[Path, float] = {}
+        self._queue_tried: set[Path] = set()  # roots with at least one finished queue read, good or failed
         self._lock = threading.Lock()
 
     def fetch(self, root: Path) -> dict | None:
@@ -300,7 +315,47 @@ class RexStatus:
         except Exception:
             return None, None
 
-    def _refresh(self, root: Path, every: float, heartbeat: bool = False, todo: bool = False) -> None:
+    def fetch_queue(self, root: Path) -> UpNextView | None:
+        """One `queue --json` call, now: its view, or None on any failure (an exception, a non-zero exit, a timeout,
+        an answer past QUEUE_MAX_BYTES, one that doesn't parse)."""
+        env = {**(os.environ if self.base_env is None else self.base_env), "AGENT_SESSION_NO_AUTOSTART": "1"}
+        try:
+            r = self.runner([self.exe, "queue", "--json"], cwd=str(root), env=env, stdin=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL, timeout=QUEUE_TIMEOUT_S)
+            out = r.stdout or ""
+            if r.returncode != 0 or len(out.encode("utf-8", "replace")) > QUEUE_MAX_BYTES:
+                return None
+            return parse_queue(out)
+        except Exception:
+            return None
+
+    def _read_queue(self, root: Path) -> None:
+        """The queue read, when due for `root`; stores a good view, and always the time of the next."""
+        with self._lock:
+            if self.clock() < self._queue_due.get(root, float("-inf")):
+                return
+        view = None
+        try:
+            view = self.fetch_queue(root)
+        finally:
+            with self._lock:
+                now = self.clock()
+                if view is not None:  # a failed read keeps the last good view
+                    self._queues[root], self._queue_at[root] = view, now
+                self._queue_due[root] = now + (QUEUE_REFRESH_S if view is not None else BACKOFF_S)
+                self._queue_tried.add(root)
+
+    def _refresh(self, root: Path, every: float, heartbeat: bool = False, todo: bool = False,
+                 queue: bool = False) -> None:
+        try:
+            self._refresh_rex(root, every, heartbeat, todo)
+            if queue:  # last, once the Rex, beat and todo results are stored
+                self._read_queue(root)
+        finally:  # whatever happened, the root is free for its next refresh
+            with self._lock:
+                self._busy.discard(root)
+
+    def _refresh_rex(self, root: Path, every: float, heartbeat: bool, todo: bool) -> None:
         result = beat = items = sig = None
         todo_read = False
         try:
@@ -309,7 +364,7 @@ class RexStatus:
             if todo:
                 items, sig = self._todo(root, result)
                 todo_read = True
-        finally:  # whatever happened, the root is free for its next refresh
+        finally:  # whatever happened, the results are stored
             with self._lock:
                 now = self.clock()
                 if heartbeat:  # a read that wasn't asked for the beat (an --also-repo one) keeps the stored one
@@ -321,13 +376,13 @@ class RexStatus:
                 if result is not None:  # a failed read keeps the last good one
                     self._results[root], self._read_at[root] = result, now
                 self._due[root] = now + (every if result is not None else BACKOFF_S)
-                self._busy.discard(root)
                 self._tried.add(root)
 
-    def read(self, root: Path, every: float = REFRESH_S, heartbeat: bool = False, todo: bool = False) -> dict | None:
+    def read(self, root: Path, every: float = REFRESH_S, heartbeat: bool = False, todo: bool = False,
+             queue: bool = False) -> dict | None:
         """The last good `__ships` object; a refresh starts when `every` seconds have passed since the last one.
         With `heartbeat`, that refresh also reads the inbox follower's heartbeat (see `heartbeat`); with `todo`, the
-        controller's todo list (see `todo`)."""
+        controller's todo list (see `todo`); with `queue`, the fleet queue when it is due (see `queue`)."""
         if not self.exe:
             return None
         with self._lock:
@@ -336,9 +391,10 @@ class RexStatus:
                 self._busy.add(root)
         if start:
             if self.background:
-                threading.Thread(target=self._refresh, args=(root, every, heartbeat, todo), daemon=True).start()
+                threading.Thread(target=self._refresh, args=(root, every, heartbeat, todo, queue),
+                                 daemon=True).start()
             else:
-                self._refresh(root, every, heartbeat, todo)
+                self._refresh(root, every, heartbeat, todo, queue)
         with self._lock:
             age = self._age(root)
             return self._results.get(root) if age is not None and age <= STALE_S else None
@@ -379,3 +435,14 @@ class RexStatus:
         """Whether the last todo read for `root` failed after a good one, so `todo(root)` may be out of date."""
         with self._lock:
             return self._todo_stale.get(root, False)
+
+    def queue(self, root: Path) -> UpNextView | None:
+        """The last good queue view for `root` while it is at most STALE_S old, else None."""
+        with self._lock:
+            at = self._queue_at.get(root)
+            return self._queues.get(root) if at is not None and self.clock() - at <= STALE_S else None
+
+    def queue_tried(self, root: Path) -> bool:
+        """Whether a queue read for `root` has finished, good or failed."""
+        with self._lock:
+            return root in self._queue_tried

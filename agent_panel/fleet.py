@@ -16,6 +16,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from agent_panel.model import Agent
+from agent_panel.queuedata import UNREAD, UpNextView
 from agent_panel.rexstatus import (AGENT_REFRESH_S, REFRESH_S, RexStatus, claude_record, inbox_watching,
                                    state_fresh_s)
 from agent_panel.session import MAIN_RUNNING_S, Snapshot, Watcher, _epoch, resolve_project
@@ -260,6 +261,14 @@ class Fleet:
                     out.append(p)
         return out
 
+    def _queue(self) -> UpNextView | None:
+        """A controller's queue view for its main checkout: the last good one, UNREAD once a read has finished and
+        none is good (no good read in the last minute), None before any finished or on an agent's panel."""
+        if not self.controller or self.rex is None or self._main is None:
+            return None
+        view = self.rex.queue(self._main)
+        return view if view is not None else UNREAD if self.rex.queue_tried(self._main) else None
+
     def poll(self, now: float | None = None) -> Snapshot | None:
         now = time.time() if now is None else now
         snap = self.flagship.poll(now)
@@ -268,7 +277,8 @@ class Fleet:
             self._rescan()
         # Only a controller's panel needs Rex often (it plays the fleet sounds); an agent's shows flags only.
         every = REFRESH_S if self.controller else AGENT_REFRESH_S
-        read = (self.rex.read(self._main, every, heartbeat=self.controller, todo=self.controller)
+        read = (self.rex.read(self._main, every, heartbeat=self.controller, todo=self.controller,
+                              queue=self.controller)
                 if self.rex is not None and self._main is not None else None)
         # Each --also-repo is asked in its own main checkout, and its ships are matched in that read only.
         also = {m: self.rex.read(m, every) for m in self._also_mains} if self.rex is not None else {}
@@ -326,4 +336,5 @@ class Fleet:
                        rex_expected=expected, rex_fresh_s=state_fresh_s(every) if age is not None else None,
                        inbox_watching=watching,
                        todo=self.rex.todo(self._main) if self.controller and self.rex is not None else None,
-                       todo_stale=self.controller and self.rex is not None and self.rex.todo_stale(self._main))
+                       todo_stale=self.controller and self.rex is not None and self.rex.todo_stale(self._main),
+                       queue=self._queue())

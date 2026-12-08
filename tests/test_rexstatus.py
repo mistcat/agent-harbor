@@ -8,7 +8,10 @@ from pathlib import Path
 
 import pytest
 
+from dataclasses import replace
+
 from agent_panel.fleet import Fleet
+from agent_panel.queuedata import UNREAD
 from agent_panel.rexstatus import BACKOFF_S, REFRESH_S, STALE_S, TIMEOUT_S, RexStatus
 from agent_panel.sound import FleetCalls
 from tests.test_fleet import flotilla, git, repo_with_worktrees
@@ -33,6 +36,8 @@ class FakeRunner:
         self.calls = []
 
     def __call__(self, argv, **kw):
+        if argv[1:2] == ["queue"]:  # a controller's queue read (tests/test_queue_read.py): answered apart, failing
+            return subprocess.CompletedProcess(argv, 1, "", None)
         self.calls.append((argv, kw))
         if self.exc:
             raise self.exc
@@ -126,7 +131,9 @@ def test_blocked_overrides_transcript_status(tmp_path):
 def test_rex_unavailable_keeps_transcript_status(tmp_path):
     fleet, root, _ = fleet_with(tmp_path, {}, runner=FakeRunner(code=1))
     plain = Fleet(root, tmp_path / "cfg")
-    assert fleet.poll() == plain.poll()
+    # The queue read failed too: Up next says "queue not read" (fleet queue Phase B); all else is the transcripts'.
+    snap = fleet.poll()
+    assert snap.queue is UNREAD and replace(snap, queue=None) == plain.poll()
 
 
 def test_ships_match_by_path_through_symlinks(tmp_path):
@@ -215,6 +222,8 @@ class SeqRunner:
         self.calls = 0
 
     def __call__(self, argv, **kw):
+        if argv[1:2] == ["queue"]:  # a controller's queue read (tests/test_queue_read.py): answered apart, failing
+            return subprocess.CompletedProcess(argv, 1, "", None)
         a = self.answers[min(self.calls, len(self.answers) - 1)]
         self.calls += 1
         if isinstance(a, BaseException):
@@ -471,6 +480,8 @@ class CwdRunner:
         self.calls = []
 
     def __call__(self, argv, **kw):
+        if argv[1:2] == ["queue"]:  # a controller's queue read (tests/test_queue_read.py): answered apart, failing
+            return subprocess.CompletedProcess(argv, 1, "", None)
         self.calls.append(kw["cwd"])
         out = self.answers.get(kw["cwd"])
         return subprocess.CompletedProcess(argv, 1 if out is None else 0, out or "", None)
