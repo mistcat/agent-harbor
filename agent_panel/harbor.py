@@ -175,11 +175,11 @@ def _blocked(b: Boat, x: float, w: int, boats) -> bool:
 
 def _spots(lane: int, w: int, width: int, others) -> list[float]:
     """Where a new boat of width w may go in a lane, left first: the slots, and, for a boat too wide to clear the
-    next slot, also the first whole cell clear of each wide boat already there, so wide boats take only the
-    columns they need rather than two whole slots. A narrower boat keeps to the slots, with water to sail in."""
+    next slot, also the first whole cell clear of each boat already there, so a wide boat takes only the columns
+    it needs rather than two whole slots. A narrower boat keeps to the slots, with water to sail in."""
     xs = {float(s * SLOT_W) for s in range(lane_width(lane, width) // SLOT_W + 1)}
     if w >= SLOT_W - 1:
-        xs |= {float(math.floor(o.x + _width(o) + 1) + 1) for o in others if o.lane == lane and _width(o) >= SLOT_W - 1}
+        xs |= {float(math.floor(o.x + _width(o) + 1) + 1) for o in others if o.lane == lane}
     return sorted(xs)
 
 

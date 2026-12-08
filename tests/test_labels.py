@@ -207,3 +207,14 @@ def test_only_a_parked_boat_whose_footprint_grew_slides():
     boats, _ = layout(ags, 100, 30, prev)
     assert boats["rr/main"].x % SLOT_W == 0, {k: (b.x, b.lane) for k, b in boats.items()}
     no_overlap(ags, boats, 100, 30, 0)
+
+
+def test_wide_ships_with_narrow_subagents_fit_as_many_as_short_labels():
+    # The reviewer's probe: eight clashing ships (11-wide labels), each with a narrow subagent, at 100x17, hide no
+    # more boats than eight ships with short labels.
+    clash = ships(*[f"deps-{c}bcdefgh" for c in "abcdefgh"])
+    short = ships(*[f"d{c}-x" for c in "abcdefgh"])
+    assert {len(v) for k, v in ship_labels(clash).items() if k} == {CLASH_LABEL_MAX}
+    (boats, over), (_, over_short) = layout(clash, 100, 17, {}), layout(short, 100, 17, {})
+    assert over <= over_short, (over, over_short)
+    no_overlap(clash, boats, 100, 17, 0)
