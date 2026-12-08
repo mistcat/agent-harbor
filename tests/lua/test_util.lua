@@ -289,4 +289,26 @@ function TestJson:test_ordered_objects_keep_nulls()
   lu.assertEquals(util.json(obj), '{"z":1,"a":null,"list":["x",{}],"empty":[]}')
 end
 
+-- One mtime for every module. BSD stat first; GNU stat also accepts `-f %m` (filesystem info) and exits 0
+-- printing "?", so only a number counts, else the GNU form is tried.
+function TestUtil:test_mtime_bsd_then_gnu_only_a_number_counts()
+  H.exec_handler = function(argv)
+    if argv[2] == "-f" then return { ok = true, code = 0, stdout = "1700000000\n", stderr = "" } end
+    return { ok = false, code = 1, stdout = "", stderr = "" }
+  end
+  lu.assertEquals(util.mtime("/x"), 1700000000)
+  H.reset()
+  H.exec_handler = function(argv)
+    if argv[2] == "-f" then return { ok = true, code = 0, stdout = "?\n", stderr = "" } end
+    if argv[2] == "-c" then return { ok = true, code = 0, stdout = "1600000000\n", stderr = "" } end
+    return { ok = false, code = 1, stdout = "", stderr = "" }
+  end
+  lu.assertEquals(util.mtime("/x"), 1600000000)
+  lu.assertEquals(H.exec_calls[2].argv, { "stat", "-c", "%Y", "/x" })
+  H.reset()
+  H.exec_handler = function() return { ok = true, code = 0, stdout = "?\n", stderr = "" } end
+  lu.assertNil(util.mtime("/x"))
+end
+
+
 os.exit(lu.LuaUnit.run())

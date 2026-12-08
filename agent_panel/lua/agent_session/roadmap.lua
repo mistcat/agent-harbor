@@ -208,15 +208,6 @@ function M.parse(text, heading)
   return { cards = cards, warnings = warnings }
 end
 
--- A file's modification time in epoch seconds, or nil (BSD stat, else GNU stat). The same helper is private in
--- todo.lua; move both to util when convenient.
-local function mtime(path)
-  local r = util.run({ "/usr/bin/stat", "-f", "%m", path }, { stderr = false })
-  if not r.ok then r = util.run({ "stat", "-c", "%Y", path }, { stderr = false }) end
-  if not r.ok then return nil end
-  return tonumber(util.strip_newlines(r.stdout))
-end
-
 -- The source as it is on disk now, in the main checkout (never an agent's worktree): parse's result plus mtime.
 -- src = { path, heading }.
 function M.read(cfg, src)
@@ -224,7 +215,7 @@ function M.read(cfg, src)
   local text = util.read(path)
   if text == nil then return { cards = {}, warnings = {}, error = "file not found" } end
   local r = M.parse(text, src.heading or "Roadmap")
-  r.mtime = mtime(path)
+  r.mtime = util.mtime(path)
   return r
 end
 

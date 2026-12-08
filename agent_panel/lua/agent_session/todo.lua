@@ -167,16 +167,8 @@ local function refuse_agents(cfg)
   end
 end
 
--- A directory's modification time in epoch seconds, or nil (BSD stat, else GNU stat).
-local function mtime(path)
-  local r = util.run({ "/usr/bin/stat", "-f", "%m", path }, { stderr = false })
-  if not r.ok then r = util.run({ "stat", "-c", "%Y", path }, { stderr = false }) end
-  if not r.ok then return nil end
-  return tonumber(util.strip_newlines(r.stdout))
-end
-
 local function stale(path)
-  local t = mtime(path)
+  local t = util.mtime(path)
   return t ~= nil and os.time() - t > M.LOCK_STALE_S
 end
 

@@ -237,6 +237,18 @@ function M.read(path)
   return text
 end
 
+-- A path's modification time in epoch seconds, or nil. BSD stat first; GNU stat reads `-f` as "filesystem"
+-- and can exit 0 printing "?", so a result counts only when it is a number, else the GNU form is tried.
+function M.mtime(path)
+  local tries = { { "/usr/bin/stat", "-f", "%m", path }, { "stat", "-c", "%Y", path } }
+  for _, argv in ipairs(tries) do
+    local r = M.run(argv, { stderr = false })
+    local out = r.ok and M.strip_newlines(r.stdout) or ""
+    if out:match("^%d+$") then return tonumber(out) end
+  end
+  return nil
+end
+
 -- `[[ -f path ]]`: a readable regular file (a directory opens but can't be read).
 function M.is_file(path)
   local f = io.open(path, "rb")
