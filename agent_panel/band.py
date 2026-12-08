@@ -36,11 +36,12 @@ def your_turn_items(snap: Snapshot, now: float) -> list[Item]:
     for a in snap.agents:
         if a.parent_id is None and a.status == "blocked" and not a.flagship and not a.controller:
             since = _epoch(a.blocked_at)
-            items.append(Item(BLOCKED_FLAG, f"answer {a.label}: {a.blocked_msg or a.blocked_kind or 'blocked'}",
+            question = " ".join((a.blocked_msg or a.blocked_kind or "blocked").split())  # one row, however many lines
+            items.append(Item(BLOCKED_FLAG, f"answer {a.label}: {question}",
                               None if since is None else max(now - since, 0.0)))
     for t in snap.todo or ():
         since = _epoch(t.get("added_at"))
-        items.append(Item(ASK_MARK, t["line"], None if since is None else max(now - since, 0.0)))
+        items.append(Item(ASK_MARK, " ".join(t["line"].split()), None if since is None else max(now - since, 0.0)))
     order = sorted(range(len(items)), key=lambda i: (items[i].age is None, -(items[i].age or 0.0), i))
     return [items[i] for i in order]
 

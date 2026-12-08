@@ -122,10 +122,11 @@ class AgentPanelApp(App):
     def compose(self) -> ComposeResult:
         yield Static("agent-panel", id="header")
         yield Static("", id="tree")
-        # The band (a controller's panel only): Up next, full width, then Your turn and the ship's log side by side.
-        # Build 1 fills Your turn alone; the other two stay hidden and empty.
+        # Up next's place, full width directly above the band: hidden and empty until the queue build fills it.
+        yield Static("", id="upnext")
+        # The band (a controller's panel only): Your turn and the ship's log side by side. Build 1 fills Your turn
+        # alone; the log's half stays hidden and empty.
         with Vertical(id="band"):
-            yield Static("", id="upnext")
             with Horizontal(id="band-row"):
                 yield Static("", id="yourturn")
                 yield Static("", id="log")

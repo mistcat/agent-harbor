@@ -159,3 +159,21 @@ def test_second_lines_give_way_before_the_band_hides():
     assert out["harbor_h"] == MIN_HARBOR_ROWS
     roomy = run_app(snap(agents, []), (80, height + 3 + 1))
     assert roomy["tree"].count("↳") == 3 and roomy["band_h"] == 4
+
+
+def test_a_question_over_several_lines_keeps_to_one_row():
+    items = your_turn_items(snap([blocked("a2", "Which branch?\nmain or\tdev", 5)]), NOW)
+    assert items[0].text == "answer a2: Which branch? main or dev"
+    assert len(render_your_turn(items, 40, 2).plain.split("\n")) == 2
+
+
+def test_up_next_has_its_place_directly_above_the_band():
+    async def go():
+        app = AgentPanelApp(OneSnapshot(snap([ag("main", None, 0, "main")])), Path("/proj/demo"))
+        async with app.run_test(size=(80, 24)) as pilot:
+            await pilot.pause(0.3)
+            ids = [w.id for w in app.screen.children]
+            return ids, app.query_one("#upnext").display, str(app.query_one("#upnext").content)
+    ids, shown, text = asyncio.run(go())
+    assert ids == ["header", "tree", "upnext", "band", "harbor"]
+    assert not shown and text == ""  # no placeholder until the queue build fills it
