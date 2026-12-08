@@ -9,6 +9,9 @@ package.path = here .. "/../../agent_panel/lua/?.lua;" .. here .. "/?.lua;" .. p
 
 local H = {}
 
+-- The repo root, for suites that read shared fixtures (tests/fixtures/...).
+H.root = here .. "/../.."
+
 -- Under `rex do`, the real API (kept for shelling out: os.execute raises there).
 local real_rex = rex
 
