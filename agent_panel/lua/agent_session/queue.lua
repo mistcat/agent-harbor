@@ -202,20 +202,216 @@ function WRITES.rm(cfg, argv)
   end)
 end
 
--- Everything a read knows. Task 6 fills facts from git and Rex.
-local function no_facts()
-  return { merged = {}, deployed = {}, open = {}, worktree = {}, rex = {}, deploy_tracked = false }
+-- queue-seen.json: what reads learn, by item key: { id, title, branch, sha, moved, merged_at, card_seen_at,
+-- missing_since, overlay_expired }. Never queue.json.
+local SEEN_FIELDS = { "id", "title", "branch", "sha", "moved", "merged_at", "card_seen_at", "missing_since",
+                      "overlay_expired" }
+
+local function encode_seen(seen)
+  local keys = {}
+  for k in pairs(seen) do keys[#keys + 1] = k end
+  table.sort(keys)
+  local list = {}
+  for i, k in ipairs(keys) do
+    local fields = {}
+    for _, f in ipairs(SEEN_FIELDS) do
+      if seen[k][f] ~= nil then fields[#fields + 1] = { f, seen[k][f] } end
+    end
+    list[i] = { k, util.json_object(fields) }
+  end
+  return util.json(util.json_object({ { "version", 1 }, { "items", util.json_object(list) } })) .. "\n"
 end
 
--- The model both the list and --json print from.
+-- The seen table, and the text it was read from (so a save can tell whether anything changed). A file that
+-- can't be parsed is read as empty: it holds nothing a read can't learn again.
+function M.seen(cfg)
+  local path = M.path(cfg, "queue-seen.json")
+  local text = util.read(path)
+  if text == nil then return {}, nil end
+  local ok, data = pcall(rex.json.decode, text)
+  if not ok or type(data) ~= "table" or type(data.items) ~= "table" then return {}, text end
+  local seen = {}
+  for k, v in pairs(data.items) do
+    if type(k) == "string" and type(v) == "table" then seen[k] = v end
+  end
+  return seen, text
+end
+
+-- Writes queue-seen.json only when its text changed, and never makes the state directory.
+function M.save_seen(cfg, seen, old_text)
+  local text = encode_seen(seen)
+  if text == old_text or not util.test("-d", cfg.state) then return end
+  util.write_atomic(M.path(cfg, "queue-seen.json"), text)
+end
+
+local function git(cfg, argv)
+  local full = { "git", "-C", cfg.root }
+  for _, a in ipairs(argv) do full[#full + 1] = a end
+  return util.run(full, { stderr = false })
+end
+
+local function git_out(cfg, argv)
+  local r = git(cfg, argv)
+  if not r.ok then return nil end
+  return util.strip_newlines(r.stdout)
+end
+
+local function is_ancestor(cfg, a, b)
+  return git(cfg, { "merge-base", "--is-ancestor", a, b }).ok
+end
+
+-- Every linked worktree but the main checkout, by folder name: { branch, sha }. One `git worktree list`.
+local function worktrees(cfg)
+  local out, first = {}, true
+  local text = git_out(cfg, { "worktree", "list", "--porcelain" }) or ""
+  for block in (text .. "\n\n"):gmatch("(.-)\n\n") do
+    local path = block:match("^worktree ([^\n]+)")
+    if path then
+      if not first then
+        out[util.basename(path)] = { sha = block:match("\nHEAD (%x+)"),
+                                     branch = block:match("\nbranch refs/heads/([^\n]+)") }
+      end
+      first = false
+    end
+  end
+  return out
+end
+
+-- A local branch's tip, or nil; and whether it has moved since it was made (its reflog has more than one entry).
+local function branch_tip(cfg, branch)
+  local sha = git_out(cfg, { "rev-parse", "--verify", "-q", "refs/heads/" .. branch })
+  if not sha or sha == "" then return nil, false end
+  local log = git_out(cfg, { "reflog", "show", "--format=%H", "refs/heads/" .. branch }) or ""
+  local n = 0
+  for _ in log:gmatch("[^\n]+") do n = n + 1 end
+  return sha, n > 1
+end
+
+-- Whether a landed commit is deployed: an ancestor of DEPLOY_REF, or inside a tag matching DEPLOY_TAG_PATTERN.
+local function deployed(cfg, sha)
+  if cfg.deploy_ref and is_ancestor(cfg, sha, cfg.deploy_ref) then return true end
+  if cfg.deploy_tag_pattern then
+    local tags = git_out(cfg, { "tag", "--list", cfg.deploy_tag_pattern, "--contains", sha })
+    if tags and tags:match("%S") then return true end
+  end
+  return false
+end
+
+-- Rex's word for a Claude, as the panel reads it: done and error are idle.
+local REX_STATES = { working = "working", blocked = "blocked", idle = "idle", done = "idle", error = "idle" }
+
+-- Which agents have an open session (never attaching), and, with opts.rex_state, each open one's Rex state.
+local function rex_facts(cfg, names, opts)
+  local open, state, sids = {}, {}, {}
+  local rexids = require("agent_session.rexids")
+  local ok, list = pcall(rexids.sessions)
+  if not ok then return open, state end
+  for _, name in ipairs(names) do
+    local sid = rexids.agent_sid(cfg, name, list)
+    if sid then open[name], sids[name] = true, sid end
+  end
+  if opts.rex_state and next(sids) then
+    local ships = require("agent_session.ships")
+    local attached = rex.call("session.attach_all", { event_scope = "session" }) ~= nil
+    for name, sid in pairs(sids) do
+      local block = rexids.agent_block(sid, nil, { attached = attached })
+      if block then
+        local _, _, raw = ships.program_status(sid, block, attached)
+        if raw and ships.is_claude(raw) then state[name] = REX_STATES[raw.state] end
+      end
+    end
+  end
+  return open, state
+end
+
+-- Facts for derive, from git and Rex, and the agents ({ name, open, branch, sha }, one per agent worktree `new`
+-- made). Updates seen in place (tips, moved). items must already be auto-linked.
+function M.facts(cfg, items, opts, seen)
+  local names = require("agent_session.inspect").agent_names(cfg)
+  local wts = worktrees(cfg)
+  local open, rex_state = rex_facts(cfg, names, opts or {})
+  local agents, worktree = {}, {}
+  for _, name in ipairs(names) do
+    local wt = wts[name] or {}
+    agents[#agents + 1] = { name = name, open = open[name] == true, branch = wt.branch, sha = wt.sha }
+    worktree[name] = true
+  end
+  local target = cfg.merge_target == "origin" and ("origin/" .. cfg.base) or cfg.base
+  local facts = { merged = {}, deployed = {}, open = open, worktree = worktree, rex = rex_state,
+                  deploy_tracked = cfg.deploy_ref ~= nil or cfg.deploy_tag_pattern ~= nil, seen = seen }
+  for _, item in ipairs(items) do
+    if not item.branch and item.agent then
+      item.branch = (wts[item.agent] and wts[item.agent].branch) or ("agent/" .. item.agent)
+    end
+    local landed = item.merged_sha
+    if item.branch then
+      local s = seen[item.key] or {}
+      seen[item.key] = s
+      local sha, moved = branch_tip(cfg, item.branch)
+      if sha then
+        if s.sha ~= sha or s.branch ~= item.branch then s.sha, s.branch, s.moved = sha, item.branch, nil end
+        if moved and not s.moved then s.moved = true end
+      end
+      if not landed and s.sha and s.moved and s.branch == item.branch and is_ancestor(cfg, s.sha, target) then
+        landed = s.sha
+        facts.merged[item.key] = s.sha
+      end
+    end
+    if landed and facts.deploy_tracked and deployed(cfg, landed) then facts.deployed[item.key] = true end
+  end
+  return facts, agents
+end
+
+-- Whether local refs look stale: FETCH_HEAD over a day old, in a repo that reads origin or a deploy rule.
+local function stale_refs(cfg)
+  if cfg.merge_target ~= "origin" and not cfg.deploy_ref and not cfg.deploy_tag_pattern then return false end
+  local t = util.mtime(util.git_dir(cfg.root) .. "/FETCH_HEAD")
+  return t ~= nil and os.time() - t > 86400
+end
+
+-- The model both the list and --json print from: load, auto-link, facts, derive, inferred rows.
 function M.view(cfg, opts)
   opts = opts or {}
   local now = os.time()
   local q, exists = M.load(cfg)
-  local items = model.auto_link(q.items, {})
-  local derived = model.derive(items, no_facts(), now)
-  return { now = now, exists = exists, items = derived, epics = model.epics(derived), suggestions = {},
-           providers = {}, stale_refs = false, source = nil }
+  local seen, seen_text = M.seen(cfg)
+  local names = require("agent_session.inspect").agent_names(cfg)
+  local roster = {}
+  for i, name in ipairs(names) do roster[i] = { name = name } end
+  local items = model.auto_link(q.items, roster)
+  local facts, agents = M.facts(cfg, items, opts, seen)
+  local taken = {}
+  for _, item in ipairs(items) do
+    if item.agent then taken[item.agent] = true end
+    for _, m in ipairs(item.matches or {}) do taken[m] = true end
+  end
+  local loose, contains = {}, {}
+  for _, a in ipairs(agents) do
+    if not taken[a.name] then loose[#loose + 1] = a end
+  end
+  local by_branch = {}
+  for _, a in ipairs(loose) do
+    if a.branch then by_branch[a.branch] = a.name end
+  end
+  for _, a in ipairs(loose) do
+    contains[a.name] = {}
+    if a.sha then
+      local refs = git_out(cfg, { "for-each-ref", "--contains", a.sha, "--format=%(refname:short)", "refs/heads/" })
+      for ref in (refs or ""):gmatch("[^\n]+") do
+        local other = by_branch[ref]
+        if other and other ~= a.name then
+          for _, b in ipairs(loose) do
+            if b.name == other and b.sha ~= a.sha then contains[a.name][other] = true end
+          end
+        end
+      end
+    end
+  end
+  for _, row in ipairs(model.infer(loose, contains)) do items[#items + 1] = row end
+  local derived, _ = model.derive(items, facts, now)
+  M.save_seen(cfg, seen, seen_text)
+  return { now = now, exists = exists, items = derived, agents = agents, epics = model.epics(derived),
+           suggestions = {}, providers = {}, stale_refs = stale_refs(cfg), source = nil }
 end
 
 local function bool(v) return v and true or false end
@@ -260,6 +456,7 @@ local function print_list(v)
     out[#out + 1] = 'queue is empty; add work with: agent-session queue add "<title>"'
   end
   for _, note in ipairs(model.notes(v.items)) do out[#out + 1] = note end
+  if v.stale_refs then out[#out + 1] = "refs may be stale (last fetch over a day ago); run: git fetch" end
   if #out > 0 then io.stdout:write(table.concat(out, "\n"), "\n") end
 end
 

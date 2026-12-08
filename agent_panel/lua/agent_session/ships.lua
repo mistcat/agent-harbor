@@ -61,6 +61,8 @@ local function program_status(sid, block, attached)
   return root, records, raw
 end
 
+M.program_status = program_status  -- the queue's plain list reads each linked open agent's state
+
 local function ship(name, role, path, sid, attached)
   local block, status, records = nil, nil, {}
   if sid then
