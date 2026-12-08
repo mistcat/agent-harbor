@@ -17,6 +17,7 @@ YOUR_TURN_CAP = 6  # the most rows of items Your turn takes, its overflow line i
 YOUR_TURN_MIN = 2  # the items it must show to be shown at all (with its title)
 ASK_MARK = "▸"
 EMPTY = "nothing waits on you"
+STALE = "stale"  # the last read of todo.json failed after a good one: the list shown may be out of date
 NOT_READ = "todo list not read"  # the panel has no read of todo.json yet (no agent-session, or no good __ships)
 MORE_HINT = " · agent-session todo"
 RULE_STYLE = "grey50"
@@ -101,13 +102,15 @@ def _row(item: Item, width: int) -> Text:
     return t
 
 
-def render_your_turn(items: list[Item], width: int, rows: int, read: bool = True) -> Text:
+def render_your_turn(items: list[Item], width: int, rows: int, read: bool = True, stale: bool = False) -> Text:
     """Your turn in `rows` rows (its title included) and `width` cells. When the items don't fit, the oldest show
     and the last row says how many more, and where to see them all (only when that command lists every hidden item).
-    `read` False: the controller's list was never read, so the box can't say nothing waits."""
+    `read` False: the controller's list was never read, so the box can't say nothing waits. `stale`: the last read
+    of it failed after a good one, so the title says what is shown may be out of date."""
     width = max(width, 8)
     out = Text(no_wrap=True)
-    out.append_text(title("Your turn", width, "" if read or not items else NOT_READ))
+    note = STALE if read and stale else "" if read or not items else NOT_READ
+    out.append_text(title("Your turn", width, note))
     room = max(rows - 1, 1)
     if not items:
         out.append("\n")

@@ -246,6 +246,8 @@ class RexStatus:
         self._busy: set[Path] = set()
         self._beats: dict[Path, dict | None] = {}  # each root's last heartbeat read (None: no usable file)
         self._todos: dict[Path, tuple[dict, ...]] = {}  # each root's last good todo list
+        self._todo_sigs: dict[Path, tuple[int, int] | None] = {}  # and the file's (size, mtime) when it was read
+        self._todo_stale: dict[Path, bool] = {}  # the last todo read failed after a good one
         self._lock = threading.Lock()
 
     def fetch(self, root: Path) -> dict | None:
@@ -278,27 +280,44 @@ class RexStatus:
         except Exception:
             return None
 
-    def _todo(self, root: Path, result: dict | None) -> tuple[dict, ...] | None:
-        """The todo list in the state directory this read names (else the last good read's); None on any error."""
+    def _todo(self, root: Path, result: dict | None) -> tuple[tuple[dict, ...] | None, tuple[int, int] | None]:
+        """The todo list in the state directory this read names (else the last good read's), and the file's (size,
+        mtime) it was read at; (None, None) on any error. A file with the same size and mtime as the last good read
+        is not parsed again."""
         try:
             path = todo_path(self._named(root, result, "state"))
-            return read_todo(path) if path is not None else None
+            if path is None:
+                return None, None
+            try:
+                st = os.stat(path)
+                sig = (st.st_size, st.st_mtime_ns)
+            except FileNotFoundError:
+                sig = None
+            with self._lock:
+                if sig is not None and self._todo_sigs.get(root) == sig and root in self._todos:
+                    return self._todos[root], sig
+            return read_todo(path), sig
         except Exception:
-            return None
+            return None, None
 
     def _refresh(self, root: Path, every: float, heartbeat: bool = False, todo: bool = False) -> None:
-        result = beat = items = None
+        result = beat = items = sig = None
+        todo_read = False
         try:
             result = self.fetch(root)
             beat = self._beat(root, result) if heartbeat else None
-            items = self._todo(root, result) if todo else None
+            if todo:
+                items, sig = self._todo(root, result)
+                todo_read = True
         finally:  # whatever happened, the root is free for its next refresh
             with self._lock:
                 now = self.clock()
                 if heartbeat:  # a read that wasn't asked for the beat (an --also-repo one) keeps the stored one
                     self._beats[root] = beat
                 if items is not None:  # a read not asked for the list, or one that failed, keeps the last good one
-                    self._todos[root] = items
+                    self._todos[root], self._todo_sigs[root], self._todo_stale[root] = items, sig, False
+                elif todo_read:  # failed: what is kept is stale, if there was a good read before
+                    self._todo_stale[root] = root in self._todos
                 if result is not None:  # a failed read keeps the last good one
                     self._results[root], self._read_at[root] = result, now
                 self._due[root] = now + (every if result is not None else BACKOFF_S)
@@ -355,3 +374,8 @@ class RexStatus:
         None before one has been read."""
         with self._lock:
             return self._todos.get(root)
+
+    def todo_stale(self, root: Path) -> bool:
+        """Whether the last todo read for `root` failed after a good one, so `todo(root)` may be out of date."""
+        with self._lock:
+            return self._todo_stale.get(root, False)

@@ -325,4 +325,5 @@ class Fleet:
         return replace(snap, agents=agents, controller=self.controller, landed=landed, rex_age=age,
                        rex_expected=expected, rex_fresh_s=state_fresh_s(every) if age is not None else None,
                        inbox_watching=watching,
-                       todo=self.rex.todo(self._main) if self.controller and self.rex is not None else None)
+                       todo=self.rex.todo(self._main) if self.controller and self.rex is not None else None,
+                       todo_stale=self.controller and self.rex is not None and self.rex.todo_stale(self._main))

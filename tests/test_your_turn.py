@@ -321,3 +321,18 @@ def test_the_edges_in_the_app_with_and_without_items():
             assert empty["band"] and full["band"] == (left >= 3), left
         if left >= H + 3:  # room for everything
             assert empty["band"] and full["band"] and empty["harbor"] and full["harbor"], left
+
+
+def test_a_stale_list_says_so_in_the_title():
+    items = your_turn_items(snap(todo=[ask(1, "x", 5)]), NOW)
+    title = render_your_turn(items, 50, 2, stale=True).plain.split("\n")[0]
+    assert title.startswith("─ Your turn · stale ")
+    assert render_your_turn([], 50, 2, stale=True).plain.split("\n")[0].startswith("─ Your turn · stale ")
+    assert render_your_turn(items, 50, 2).plain.split("\n")[0].startswith("─ Your turn ──")
+
+
+def test_the_app_marks_a_stale_list():
+    s = Snapshot("abcdef12", [ag("main", None, 0, "main")], 0, None, controller=True,
+                 todo=(ask(1, "x", 5),), todo_stale=True)
+    out = run_app(s, (80, 24))
+    assert out["turn"].split("\n")[0].startswith("─ Your turn · stale ")

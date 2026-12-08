@@ -63,3 +63,12 @@ def test_the_watcher_carries_the_last_entry_onto_the_root(tmp_path):
     write_jsonl(tmp_path / "s1.jsonl", [assistant("m1", "claude-opus-5-5", {"output_tokens": 1}, ts="2026-12-07T18:28:00Z")])
     snap = Watcher(tmp_path).poll(NOW)
     assert snap.agents[0].last_entry_at == "2026-12-07T18:28:00Z"
+
+
+def test_with_a_short_label_it_still_goes_before_the_effort_and_bar():
+    a = ship()
+    full = row(a, 80)
+    without = full.replace(" · idle 12m", "")
+    # At its own width the label "a1" leaves less than MIN_LABEL of room, so something must go: the idle time first.
+    cut = row(a, len(full))
+    assert cut == without and "medium" in cut and "▯" in cut

@@ -163,3 +163,75 @@ def test_a_controller_with_no_agent_worktrees_still_gets_its_list(tmp_path):
     rex = RexStatus(runner=FakeRunner(ships_with_state(root, {}, state)), exe=EXE, background=False)
     snap = Fleet(root, cfg, rex=rex).poll(now=time.time())
     assert snap.controller and [i["line"] for i in snap.todo] == ["answer: x"]
+
+
+# ---- final round ----
+
+def test_a_failed_read_after_a_good_one_is_marked_stale(tmp_path):
+    state = tmp_path / "state"
+    p = write_todo(state, "x")
+    clock = [100.0]
+    rex = RexStatus(runner=FakeRunner(ships_with_state(tmp_path, {}, state)), exe=EXE, background=False,
+                    clock=lambda: clock[0])
+    rex.read(tmp_path, todo=True)
+    assert rex.todo_stale(tmp_path) is False
+    p.write_bytes(b'{"items": [{"id": "t1", "line": "\xff"}]}')  # not UTF-8: can't be read
+    clock[0] += 10
+    rex.read(tmp_path, todo=True)
+    assert rex.todo_stale(tmp_path) is True and [i["line"] for i in rex.todo(tmp_path)] == ["x"]
+    write_todo(state, "x", "y")
+    clock[0] += 10
+    rex.read(tmp_path, todo=True)
+    assert rex.todo_stale(tmp_path) is False
+    p.unlink()  # a missing file is a good read: an empty list
+    clock[0] += 10
+    rex.read(tmp_path, todo=True)
+    assert rex.todo_stale(tmp_path) is False and rex.todo(tmp_path) == ()
+
+
+def test_a_list_never_read_is_not_stale(tmp_path):
+    rex = RexStatus(runner=FakeRunner(ships_with_state(tmp_path, {}, tmp_path / "s")), exe=EXE, background=False)
+    (tmp_path / "s").mkdir()
+    (tmp_path / "s" / "todo.json").write_text("{bad")
+    rex.read(tmp_path, todo=True)
+    assert rex.todo(tmp_path) is None and rex.todo_stale(tmp_path) is False
+
+
+def test_an_unchanged_file_is_not_parsed_again(tmp_path, monkeypatch):
+    import agent_panel.rexstatus as rs
+    state = tmp_path / "state"
+    p = write_todo(state, "x")
+    reads = []
+    real = rs.read_todo
+    monkeypatch.setattr(rs, "read_todo", lambda path: reads.append(path) or real(path))
+    clock = [100.0]
+    rex = RexStatus(runner=FakeRunner(ships_with_state(tmp_path, {}, state)), exe=EXE, background=False,
+                    clock=lambda: clock[0])
+    for _ in range(3):
+        rex.read(tmp_path, todo=True)
+        clock[0] += 10
+    assert len(reads) == 1 and [i["line"] for i in rex.todo(tmp_path)] == ["x"]
+    write_todo(state, "x", "longer list")  # a new size
+    rex.read(tmp_path, todo=True)
+    assert len(reads) == 2 and len(rex.todo(tmp_path)) == 2
+    st = p.stat()
+    os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns + 5_000_000_000))  # same size, a new mtime
+    clock[0] += 10
+    rex.read(tmp_path, todo=True)
+    assert len(reads) == 3
+
+
+def test_the_snapshot_carries_stale(tmp_path):
+    from agent_panel.fleet import Fleet
+    root, _ = repo_with_worktrees(tmp_path, names=())
+    cfg = tmp_path / "cfg"
+    flotilla(cfg, root, "s-solo")
+    state = tmp_path / "state"
+    p = write_todo(state, "x")
+    rex = RexStatus(runner=FakeRunner(ships_with_state(root, {}, state)), exe=EXE, background=False)
+    fleet = Fleet(root, cfg, rex=rex)
+    assert fleet.poll(now=time.time()).todo_stale is False
+    p.write_text("{bad")
+    rex._due[root] = 0  # refresh now
+    snap = fleet.poll(now=time.time())
+    assert snap.todo_stale is True and [i["line"] for i in snap.todo] == ["x"]

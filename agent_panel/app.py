@@ -234,16 +234,16 @@ class AgentPanelApp(App):
             band = band_rows(height, tree_h, your_turn_rows(len(items)), your_turn_min_rows(len(items)),
                              empty=not items)
             if band:
-                self.paint_band(items, band, snap.todo is not None)
+                self.paint_band(items, band, snap.todo is not None, snap.todo_stale)
         self.query_one("#band").display = band > 0
         self._show(tree, rendered)
         self.paint_harbor(agents, tree_h, band)
 
-    def paint_band(self, items, rows: int, read: bool) -> None:
+    def paint_band(self, items, rows: int, read: bool, stale: bool = False) -> None:
         """The band in `rows` rows. Its log half stays hidden in this build, so Your turn takes the full width (the
         side-by-side and stacking rule arrives with the log)."""
         self.query_one("#band").styles.height = rows
-        self._show(self.query_one("#yourturn", Static), render_your_turn(items, self.size.width, rows, read))
+        self._show(self.query_one("#yourturn", Static), render_your_turn(items, self.size.width, rows, read, stale))
 
     def paint_harbor(self, agents: list[Agent], tree_h: int, band: int = 0) -> None:
         """The harbor in the rows below the header, the table (`tree_h` rows on screen) and the band."""

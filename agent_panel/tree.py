@@ -129,7 +129,7 @@ def _row(a: Agent, last: bool, width: int, frame: int, now: float | None = None)
 
     # Truncate order: an idle ship's idle time first (it shows only beside the whole label), then the label, then
     # effort, then the burn bar, then a blocked ship's kind.
-    if idle_text and len(label) > width - fixed():
+    if idle_text and width - fixed() < max(len(label), MIN_LABEL):  # anything would go: the idle time goes first
         idle_text = ""
     room = width - fixed()
     if room < MIN_LABEL:
