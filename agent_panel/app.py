@@ -15,7 +15,8 @@ from agent_panel.upnext import (available, budget, coal_cue, render_up_next, roo
                                 unstarted, up_next_lines)
 
 from agent_panel.effects import FLASH_FRAMES, Shot, advance, fire
-from agent_panel.harbor import KEEP_DONE_S, Boat, flagship_boat, layout, render_harbor, retire, step
+from agent_panel.harbor import render_harbor
+from agent_panel.sailing import KEEP_DONE_S, Boat, flagship_boat, layout, retire, step
 from agent_panel.model import Agent
 from agent_panel.fleet import Fleet
 from agent_panel.session import Snapshot, Watcher

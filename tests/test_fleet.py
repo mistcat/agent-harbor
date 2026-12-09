@@ -8,7 +8,8 @@ import pytest
 
 from agent_panel.app import AgentPanelApp
 from agent_panel.fleet import Fleet, git_worktrees
-from agent_panel.harbor import layout, render_harbor
+from agent_panel.harbor import render_harbor
+from agent_panel.sailing import layout
 from agent_panel.session import Watcher, slug_dir
 from agent_panel.tree import render_tree
 from tests.helpers import advisor_call, agent_call

@@ -5,8 +5,8 @@ Coordinates: x in cells, y in cells *above the waterline* (0 = water).
 from dataclasses import dataclass
 
 from agent_panel.boats import sprite_key, sprite_width
-from agent_panel.harbor import Boat
 from agent_panel.lanes import lane_h
+from agent_panel.sailing import Boat
 
 GRAVITY = 0.1
 SPLASH_FRAMES = 4

@@ -1,18 +1,16 @@
 """Pure harbor layout and rendering: agents -> boats -> Rich Text."""
-from dataclasses import dataclass
-
 from rich.cells import cell_len
 from rich.text import Text
 
 from agent_panel.boats import EMBLEM, SAIL, SPRITES, STERN_W, mirror, sprite_key, sprite_width, tier
 from agent_panel.colors import model_color
-from agent_panel.lanes import (LABEL_MIN_W, LABEL_STYLE, PILE_STEP, SLOT_W, _bob, _lanes, dock_size, dock_x, hull_row,
-                               labelled, lane_width)
+from agent_panel.effects import gunport, overlay
+from agent_panel.lanes import LABEL_MIN_W, LABEL_STYLE, PILE_STEP, _bob, dock_size, dock_x, hull_row, labelled
 from agent_panel.labels import (  # noqa: F401  re-exported: the naming code moved to labels.py
     CREW_LABEL, FLAGSHIP_LABEL, LABEL_MAX, ROLES, SHIP_LABEL, TICKET, _ship_word, _words, boat_label, role, ship_labels)
 from agent_panel.model import Agent
+from agent_panel.sailing import Boat, active_ids, docked, flagship_boat
 
-SPEED = 6.0  # cells per second for a running boat
 WAKE = "~-."  # nearest to farthest behind the hull
 CAPTAIN_COLOR = "yellow"  # the skull; not used by any model family
 HAT_STYLE = "bold bright_white"
@@ -21,7 +19,6 @@ SKULL = "☠" if cell_len("☠") == 1 else "x"
 CALL_OUT = "Fire!"
 FLAG = "⚑" if cell_len("⚑") == 1 else "!"  # a blocked ship flies it, with its kind, where an idle one shows zzz
 FLAG_STYLE = "bold red"  # a signal flag; yellow is the skull's alone
-KEEP_DONE_S = 180  # a done subagent leaves the tree and the harbor this long after it finished
 # The coal pile on the quay (fleet queue Phase B): its size follows the queue's unstarted items, in three steps.
 COAL_W = 7
 # Four greys, darkest first, mixed cell by cell so the pile reads as lumps: darker at the foot and the edges, a few
@@ -47,63 +44,6 @@ _CAPTAIN = {
 }
 
 
-@dataclass
-class Boat:
-    agent_id: str
-    x: float
-    lane: int
-    direction: int
-    tier: str
-    flagship: bool = False
-    label: str = ""  # the owning ship's name, shown under the hull when there are several ships
-    labelled: bool = False  # the harbor shows label rows (see `labelled`), so the hull sits a row higher
-
-
-def footprint(flagship: bool, boat_tier: str, label: str = "") -> int:
-    """Columns a boat takes: its sprite, or its label when that is wider."""
-    return max(sprite_width(sprite_key(flagship, boat_tier)), len(label))
-
-
-def _width(b: Boat) -> int:
-    return footprint(b.flagship, b.tier, b.label)
-
-
-def flagship_boat(boats: dict[str, Boat]) -> Boat | None:
-    return next((b for b in boats.values() if b.flagship), None)
-
-
-def active_ids(agents: list[Agent]) -> set[str]:
-    """Agents that sail: running ones, and any ancestor of a running one (a parent leads its flotilla)."""
-    by_id = {a.id: a for a in agents}
-    active: set[str] = set()
-    for a in agents:
-        if a.status == "running":
-            cur = a
-            while cur is not None and cur.id not in active:
-                active.add(cur.id)
-                cur = by_id.get(cur.parent_id) if cur.parent_id else None
-    return active
-
-
-def retire(agents: list[Agent], now: float, keep_s: float = KEEP_DONE_S) -> tuple[list[Agent], int]:
-    """Drop subagents that finished more than keep_s ago. Returns (kept agents, retired count).
-
-    Ships (the flagship and the fleet's worktree ships) never retire, nor does a running agent or any
-    ancestor of one; an agent with a kept descendant stays too, so no row loses its parent."""
-    active = active_ids(agents)
-    keep = {a.id for a in agents
-            if a.parent_id is None or a.id in active or a.finished_at is None or now - a.finished_at < keep_s}
-    by_id = {a.id: a for a in agents}
-    for a in agents:
-        if a.id in keep:
-            cur = by_id.get(a.parent_id) if a.parent_id else None
-            while cur is not None and cur.id not in keep:
-                keep.add(cur.id)
-                cur = by_id.get(cur.parent_id) if cur.parent_id else None
-    kept = [a for a in agents if a.id in keep]
-    return kept, len(agents) - len(kept)
-
-
 def captain_pose(agents: list[Agent], flash: bool) -> str:
     """"firing" during the cannon flash, "commanding" while any of the flagship's subagents runs, else "idle"."""
     if flash:
@@ -114,99 +54,6 @@ def captain_pose(agents: list[Agent], flash: bool) -> str:
 def _captain_lines(pose: str, direction: int) -> list[str]:
     lines = _CAPTAIN[pose]
     return lines if direction > 0 else mirror(lines)
-
-
-def docked(agents: list[Agent]) -> list[Agent]:
-    """Finished subagents that lead no running one: moored in the pile, oldest first, newest on top."""
-    active = active_ids(agents)
-    done = [a for a in agents if a.parent_id is not None and a.status == "done" and a.id not in active]
-    return sorted(done, key=lambda a: a.finished_at if a.finished_at is not None else float("inf"))
-
-
-def _apart(x: float, w: int, other: Boat) -> bool:
-    """Whether a boat of width w at x clears `other` (its sprite and its label) by a blank cell, also after
-    both positions are rounded to whole cells."""
-    return x + w + 1 < other.x or other.x + _width(other) + 1 < x
-
-
-def _clear(x: float, w: int, lane: int, boats, skip: Boat | None = None) -> bool:
-    return all(b is skip or b.lane != lane or _apart(x, w, b) for b in boats)
-
-
-def _blocked(b: Boat, x: float, w: int, boats) -> bool:
-    """Whether moving b to x would run it into another boat in its lane. Boats that already overlap
-    (after a resize or a tier upgrade) may still move apart."""
-    heading = x - b.x
-    return any(o is not b and o.lane == b.lane and not _apart(x, w, o) and (_apart(b.x, w, o) or (o.x - b.x) * heading > 0)
-               for o in boats)
-
-
-def layout(agents: list[Agent], width: int, height: int, prev: dict[str, Boat]) -> tuple[dict[str, Boat], int]:
-    """Place one boat per sailing agent, keeping earlier positions. Finished subagents dock instead (see
-    `docked`). Lane 0 is the flagship's (and the dock's) unless it is the only lane. No two boats in a lane
-    ever overlap: an agent with no room left joins the overflow count. Returns (boats, overflow count)."""
-    lab = labelled(agents, width, height)
-    names = ship_labels(agents) if lab else {}
-    lanes, _ = _lanes(width, height, lab)
-    moored = {a.id for a in docked(agents)}
-    active = active_ids(agents)
-    # The flagship first (the cannon fires from it), then running agents and their leaders, so idle boats
-    # can't crowd a running one out. The sort is stable: parents stay before their children.
-    def rank(a: Agent) -> int:
-        return 0 if a.flagship else 1 if a.id in active else 2
-
-    sailors = sorted((a for a in agents if a.id not in moored), key=rank)
-
-    def allowed(a: Agent) -> list[int]:
-        return list(range(lanes)) if a.flagship or lanes == 1 else list(range(1, lanes))
-
-    def kept(a: Agent) -> Boat | None:
-        """The agent's boat from the last frame, if that position is still legal on its own."""
-        old = prev.get(a.id)
-        t = tier(a.burn)
-        label = boat_label(a, names)
-        w = footprint(a.flagship, t, label)
-        if old and old.lane in allowed(a) and 0 <= old.x and lane_width(old.lane, width) - w >= 0:
-            # A boat that grew (a tier upgrade, a longer label) at the right end moves left just enough.
-            x = min(old.x, float(lane_width(old.lane, width) - w))
-            return Boat(a.id, x, old.lane, old.direction, t, a.flagship, label, lab)
-        return None
-
-    # Tier by tier, each tier keeps its old positions and then places its newcomers before the next tier
-    # is seated, so a boat from an earlier frame can't hold water a higher tier needs. A newcomer prefers a
-    # slot that leaves lower tiers' old positions free and takes one only when there is no other room.
-    tiers = [[a for a in sailors if rank(a) == r] for r in range(3)]
-    olds = {a.id: b for a in sailors if (b := kept(a))}
-    boats: dict[str, Boat] = {}
-    siblings: dict[str, int] = {}
-    for n, group in enumerate(tiers):
-        for a in group:
-            b = olds.get(a.id)
-            if b and _clear(b.x, _width(b), b.lane, boats.values()):
-                boats[a.id] = b
-        later = [olds[a.id] for g in tiers[n + 1:] for a in g if a.id in olds]
-        for a in group:
-            if a.id in boats:
-                continue
-            t = tier(a.burn)
-            order = allowed(a)  # lowest lane first
-            parent = boats.get(a.parent_id) if a.parent_id else None
-            if parent:  # siblings fan out over the lanes above their parent, so they never share a lane while one is free
-                above = lanes - 1 - parent.lane
-                pref = parent.lane + 1 + siblings.get(a.parent_id, 0) % above if above else parent.lane
-                siblings[a.parent_id] = siblings.get(a.parent_id, 0) + 1
-                order = [pref] + [l for l in order if l != pref] if pref in order else order
-            label = boat_label(a, names)
-            w = footprint(a.flagship, t, label)
-            spot = None
-            for others in ([*boats.values(), *later], list(boats.values())):
-                spot = next(((lane, float(s * SLOT_W)) for lane in order for s in range(lane_width(lane, width) // SLOT_W + 1)
-                             if s * SLOT_W + w <= lane_width(lane, width) and _clear(s * SLOT_W, w, lane, others)), None)
-                if spot is not None:
-                    break
-            if spot is not None:
-                boats[a.id] = Boat(a.id, spot[1], spot[0], 1, t, a.flagship, label, lab)
-    return boats, len(sailors) - len(boats)
 
 
 def coal_pile(n: int) -> list[str]:
@@ -292,8 +139,6 @@ def render_harbor(agents: list[Agent], boats: dict[str, Boat], width: int, heigh
     more = f"+{over} more"[:width] if over > 0 else ""
     _draw_dock(grid, docked(agents), width - len(more) - 1 if more else width, lab)
     if shots or flash:
-        from agent_panel.effects import gunport, overlay  # effects imports Boat from here
-
         main = flagship_boat(boats)
         overlay(grid, list(shots), gunport(main) if flash and main else None)
     for i, ch in enumerate(more):
@@ -377,53 +222,3 @@ def _seat_captain(grid, b: Boat, x0: int, hull_y: int, w: int, height: int, say:
         for i, ch in enumerate(say):
             grid[y][cx + i] = (ch, "bold red" if say == CALL_OUT else FLAG_STYLE if say.startswith(FLAG) else "grey50")
     return True
-
-
-def step(boats: dict[str, Boat], agents: list[Agent], dt: float, width: int) -> None:
-    """Move sailing boats; running children follow their parent. Idle boats stay put.
-
-    No move ever makes two boats in a lane overlap. A lead boat (a ship, a boat whose parent is anchored,
-    or a child sharing its parent's lane) turns around when it meets another boat or the end of its open
-    water; a follower that is blocked holds its place. Followers rank by how far astern they are, so after
-    the leader turns they never have to sail through each other."""
-    active = active_ids(agents)
-    by_parent: dict[str, list[Boat]] = {}
-    for a in agents:  # parents come before their children
-        b = boats.get(a.id)
-        if b is None or a.id not in active:
-            continue
-        parent = boats.get(a.parent_id) if a.parent_id else None
-        if not parent or a.parent_id not in active or parent.lane == b.lane:
-            _sail(b, dt, lane_width(b.lane, width), boats.values())
-        else:
-            by_parent.setdefault(a.parent_id, []).append(b)
-    for pid, kids in by_parent.items():
-        parent = boats[pid]
-        lead = max(_width(parent) - SLOT_W, 0)  # a long flagship
-        for k, b in enumerate(sorted(kids, key=lambda b: -b.x * parent.direction), start=1):
-            w = _width(b)
-            b.direction = parent.direction
-            target = parent.x - parent.direction * SLOT_W * k + (lead if parent.direction < 0 else 0)
-            room = lane_width(b.lane, width) - w
-            if not 0 <= target <= room:  # out of range (leader at an edge): hold, don't pile up
-                continue
-            x = min(max(b.x + (target - b.x) * min(1.0, 4 * dt), 0.0), float(max(room, 0)))
-            if not _blocked(b, x, w, boats.values()):
-                b.x = x
-
-
-def _sail(b: Boat, dt: float, room: int, others) -> None:
-    w = _width(b)
-    x = b.x + b.direction * SPEED * dt
-    if x > room - w:
-        x, turn = float(max(room - w, 0)), True
-    elif x < 0:
-        x, turn = 0.0, True
-    else:
-        turn = False
-    if _blocked(b, x, w, others):  # another boat ahead: turn around, as at an edge
-        b.direction = -b.direction
-        return
-    b.x = x
-    if turn:
-        b.direction = -1 if x > 0 else 1

@@ -4,7 +4,8 @@ from pathlib import Path
 
 from agent_panel.app import AgentPanelApp
 from agent_panel.boats import SPRITES, TIER_GALLEON, TIER_SLOOP, tier
-from agent_panel.harbor import Boat, footprint, layout, render_harbor, step
+from agent_panel.harbor import render_harbor
+from agent_panel.sailing import Boat, footprint, layout, step
 from agent_panel.session import Watcher
 from tests.helpers import agent_call
 from tests.test_session import add_sub, make_session
@@ -123,7 +124,7 @@ def test_first_boats_sit_on_the_waterline_lane():
 
 # ---- Task 6: motion, wake, anchored zzz, frame rate ----
 from agent_panel.app import fps_for
-from agent_panel.harbor import step
+from agent_panel.sailing import step
 
 
 def sailing(n_done=0):
@@ -464,7 +465,7 @@ def test_flagship_and_captain_drawn_over_a_crossing_ship():
 
 
 def test_retire_drops_old_done_keeps_fresh_done():
-    from agent_panel.harbor import retire
+    from agent_panel.sailing import retire
     fleet = [ag("main", None, 0, status="idle"),
              ag("old", "main", 1, status="done", finished_at=1000.0),
              ag("fresh", "main", 1, status="done", finished_at=1000.0 + 200)]
@@ -473,7 +474,7 @@ def test_retire_drops_old_done_keeps_fresh_done():
 
 
 def test_retire_keeps_ships_and_ancestors_of_running_agents():
-    from agent_panel.harbor import retire
+    from agent_panel.sailing import retire
     fleet = [ag("main", None, 0, status="idle"),
              ag("lead", "main", 1, status="done", finished_at=0.0),
              ag("kid", "lead", 2, status="running"),
@@ -484,7 +485,7 @@ def test_retire_keeps_ships_and_ancestors_of_running_agents():
 
 
 def test_retire_keeps_the_parent_of_a_fresh_done_child():
-    from agent_panel.harbor import retire
+    from agent_panel.sailing import retire
     fleet = [ag("main", None, 0, status="idle"),
              ag("lead", "main", 1, status="done", finished_at=0.0),
              ag("kid", "lead", 2, status="done", finished_at=990.0)]
@@ -493,7 +494,7 @@ def test_retire_keeps_the_parent_of_a_fresh_done_child():
 
 
 def test_retire_keeps_done_agents_without_a_finish_time():
-    from agent_panel.harbor import retire
+    from agent_panel.sailing import retire
     fleet = [ag("main", None, 0), ag("a1", "main", 1, status="done")]
     assert retire(fleet, now=10**9) == (fleet, 0)
 
@@ -559,7 +560,7 @@ import random
 import pytest
 
 from agent_panel.boats import sprite_key, sprite_width
-from agent_panel.harbor import docked
+from agent_panel.sailing import docked
 from agent_panel.lanes import LANE_H, _bob, dock_size, dock_x
 
 
@@ -582,7 +583,7 @@ def crowd(n_subs, ships=3, seed=1):
 def rect(b, height, frame):
     """(x0, y0, x1, y1) of the cells a boat covers in a rendered frame: its sprite, and its label row under
     the hull when the harbor shows label rows."""
-    from agent_panel.harbor import footprint
+    from agent_panel.sailing import footprint
     from agent_panel.lanes import hull_row
     sprite = SPRITES[sprite_key(b.flagship, b.tier)]
     lab = b.labelled

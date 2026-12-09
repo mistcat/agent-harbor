@@ -4,7 +4,8 @@ from pathlib import Path
 
 from agent_panel.app import AgentPanelApp
 from agent_panel.effects import Shot, advance, fire
-from agent_panel.harbor import Boat, layout, render_harbor
+from agent_panel.harbor import render_harbor
+from agent_panel.sailing import Boat, layout
 from agent_panel.model import Agent
 from agent_panel.session import Snapshot, Watcher
 from tests.helpers import advisor_call, assistant

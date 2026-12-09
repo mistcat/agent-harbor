@@ -3,7 +3,8 @@ from pathlib import Path
 
 import pytest
 
-from agent_panel.harbor import layout, render_harbor, step
+from agent_panel.harbor import render_harbor
+from agent_panel.sailing import layout, step
 from agent_panel.labels import CLASH_LABEL_MAX, LABEL_MAX, TICKET, ship_labels
 from tests.test_harbor import hits, rect, ships
 
@@ -122,13 +123,13 @@ def test_wide_labels_never_overlap_even_when_a_sibling_joins(width):
 
 def test_rendering_does_not_work_the_ship_labels_out_again(monkeypatch):
     # layout() names the ships once a frame; the dock names its subagents by role and needs no ship labels.
-    import agent_panel.harbor as harbor
     import agent_panel.lanes as lanes
+    import agent_panel.sailing as sailing
     from tests.test_tree import ag
     ags = ships("harbor-prune") + [ag(f"d{i}", "main", 1, "Review the diff", status="done") for i in range(2)]
     boats, _ = layout(ags, 100, 17, {})
     calls = []
-    monkeypatch.setattr(harbor, "ship_labels", lambda agents: calls.append(1) or {})
+    monkeypatch.setattr(sailing, "ship_labels", lambda agents: calls.append(1) or {})
     lines = render_harbor(ags, boats, 100, 17, 0).plain.split("\n")
     assert not calls
     assert lines[-2][lanes.dock_x(100):].split("║")[0].strip() == "review"

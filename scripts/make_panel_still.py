@@ -16,7 +16,8 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 from rich.text import Text  # noqa: E402
 
-from agent_panel.harbor import layout, render_harbor, step  # noqa: E402
+from agent_panel.harbor import render_harbor  # noqa: E402
+from agent_panel.sailing import layout, step  # noqa: E402
 from agent_panel.model import Agent  # noqa: E402
 from agent_panel.tree import render_tree  # noqa: E402
 from make_harbor_gifs import CELL_H, CELL_W, FPS, MARGIN, THEME, _fonts, cells, style_rgb  # noqa: E402

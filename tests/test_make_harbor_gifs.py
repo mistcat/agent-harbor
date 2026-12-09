@@ -10,8 +10,9 @@ from rich.color import Color
 from rich.terminal_theme import SVG_EXPORT_THEME
 
 from agent_panel.boats import SAIL
-from agent_panel.harbor import WAKE, docked
+from agent_panel.harbor import WAKE
 from agent_panel.lanes import LABEL_MIN_W, LABEL_STYLE, dock_size, dock_x, hull_row
+from agent_panel.sailing import docked
 
 _PATH = Path(__file__).resolve().parent.parent / "scripts" / "make_harbor_gifs.py"
 _spec = importlib.util.spec_from_file_location("make_harbor_gifs", _PATH)

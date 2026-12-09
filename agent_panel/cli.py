@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 
 from agent_panel.fleet import Fleet
-from agent_panel.harbor import KEEP_DONE_S
+from agent_panel.sailing import KEEP_DONE_S
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
