@@ -226,7 +226,7 @@ def _ship_part(it: dict, view: UpNextView, by_tree: dict[str, Agent], names: dic
         return Text(f"· after {first}" if first else "· waiting", style="dim")
     if len(it.get("matches") or ()) >= 2:
         return Text("2 ships", style="dim")
-    return Text("no ship", style="dim")
+    return Text("")  # no ship: no mark (Nate's decision, 2026-12-08)
 
 
 def _item(it: dict, rank: int, room: int, view: UpNextView, by_tree, names, frame: int, tags: bool) -> Text:
@@ -235,17 +235,19 @@ def _item(it: dict, rank: int, room: int, view: UpNextView, by_tree, names, fram
     tail = _ship_part(it, view, by_tree, names, frame)
     name = cut(" ".join(str(it.get("title") or "").split()), TITLE_MAX)
     extra = _tags(it) if tags else ""
-    if extra and cell_len(head + name + " " + extra) + 1 + tail.cell_len > room:
+    gap = 1 if tail.cell_len else 0  # the space before the ship part, when there is one
+    if extra and cell_len(head + name + " " + extra) + gap + tail.cell_len > room:
         extra = ""  # tags show only when the whole line still fits
-    used = cell_len(head) + (cell_len(extra) + 1 if extra else 0) + 1 + tail.cell_len
+    used = cell_len(head) + (cell_len(extra) + 1 if extra else 0) + gap + tail.cell_len
     if cell_len(name) > room - used:
         name = cut(name, max(room - used, 1))
     t = Text(head, style="bold")
     t.append(name)
     if extra:
         t.append(" " + extra, style="dim")
-    t.append(" ")
-    t.append_text(tail)
+    if gap:
+        t.append(" ")
+        t.append_text(tail)
     if t.cell_len > room:
         t.truncate(max(room, 1), overflow="ellipsis")
     return t

@@ -210,7 +210,7 @@ def test_up_next_sits_above_the_band_on_a_controller():
     out = run_panel(controller_snap(view(items=(item("a-1", "A"),))), (100, 40))
     assert out["upnext"] and out["band"] and out["upnext_y"] + out["upnext_h"] == out["band_y"]
     rows = out["text"].split("\n")
-    assert rows[0].startswith("─ Up next") and rows[1] == "1 a-1: A no ship" and out["upnext_h"] == 2
+    assert rows[0].startswith("─ Up next") and rows[1] == "1 a-1: A" and out["upnext_h"] == 2
     assert out["harbor_h"] == 40 - 1 - out["tree_h"] - out["band_h"] - out["upnext_h"]
 
 

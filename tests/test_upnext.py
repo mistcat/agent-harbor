@@ -41,8 +41,8 @@ def test_two_per_line_at_100_columns_and_more_past_the_cap():
     out = lines_of(v, [], 100, 3)
     slot = (100 - 3) // 2
     assert slot == 48
-    first = "1 feat-1: " + "A title long enough to need c…" + " no ship"
-    assert out[1] == first + " " * (slot - len(first)) + "   " + "2 feat-2: A title long enough to need c… no ship"
+    first = "1 feat-1: " + "A title long enough to need c…"
+    assert out[1] == first + " " * (slot - len(first)) + "   " + "2 feat-2: A title long enough to need c…"
     assert out[3].endswith("   +2 more") and out[3].startswith("5 feat-5: ")
     assert all(len(line) <= 100 for line in out)
 
@@ -51,7 +51,15 @@ def test_no_ship_two_ships_and_merged_items():
     v = view(items=(item("a-1", "A"), item("b-2", "B", matches=["b-2-x", "b-2-y"]),
                     item("c-3", "C", agent="c-3", state="merged", merged=True)))
     out = lines_of(v, [], 80, 2, names={})[1:]
-    assert out == ["1 a-1: A no ship", "2 b-2: B 2 ships"]  # a merged item has left Up next
+    assert out == ["1 a-1: A", "2 b-2: B 2 ships"]  # a merged item has left Up next
+
+
+def test_an_item_with_no_ship_shows_no_ship_mark_and_its_title_takes_the_room():
+    v = view(items=(item("a-1", "x" * 30),))
+    assert lines_of(v, [], 20, 1, names={})[1] == "1 a-1: " + "x" * 12 + "…"  # 20 cells, no trailing space
+    rts = [ship("a-1", "running")]
+    linked = view(items=(item("a-1", "A", agent="a-1", state="working"),))
+    assert lines_of(linked, rts, 80, 1)[1] == "1 a-1: A ◐ a-1"  # a linked ship keeps its mark
 
 
 def test_finished_deployed_done_hidden_and_inferred_items_leave_up_next():
@@ -70,13 +78,13 @@ def test_off_list_line_with_states_and_stale_worktrees():
     out = lines_of(v, rts, 80, 2)
     assert out[2] == "off-list: label-clash ◐ · follower-heartbeat · · deps-gems review & delete"
     assert lines_of(v, rts, 40, 2)[2].endswith("…") and len(lines_of(v, rts, 40, 2)[2]) == 40
-    assert lines_of(v, rts, 80, 1)[1:] == ["1 a-1: A no ship"]
+    assert lines_of(v, rts, 80, 1)[1:] == ["1 a-1: A"]
 
 
 def test_one_item_slot_shows_the_item_not_the_more_line():
     v = view(items=tuple(item(f"feat-{n}", "T") for n in range(1, 4)))
-    assert lines_of(v, [ship("x", "idle")], 80, 2)[1:] == ["1 feat-1: T no ship", "off-list: x ·"]
-    assert lines_of(v, [], 80, 2, names={})[1:] == ["1 feat-1: T no ship", "+2 more"]
+    assert lines_of(v, [ship("x", "idle")], 80, 2)[1:] == ["1 feat-1: T", "off-list: x ·"]
+    assert lines_of(v, [], 80, 2, names={})[1:] == ["1 feat-1: T", "+2 more"]
 
 
 def test_stale_is_more_than_five_days_and_needs_an_activity_time():
@@ -132,12 +140,12 @@ def test_the_nudge_takes_the_last_item_line_above_the_off_list_line():
     rts = [ship("x", "running")]
     msg = 'Up next has 1 item left while 2 agents are idle · agent-session queue add "<title>"'
     assert up_next_lines(v, rts, 90, 2) == 4  # the why line has room under the cap of 8
-    assert lines_of(v, rts, 90, 4, idle=2)[1:] == ["1 a-1: A no ship", msg, WHY, "off-list: x ◐"]
-    assert lines_of(v, rts, 90, 3, idle=2)[1:] == ["1 a-1: A no ship", msg, "off-list: x ◐"]
+    assert lines_of(v, rts, 90, 4, idle=2)[1:] == ["1 a-1: A", msg, WHY, "off-list: x ◐"]
+    assert lines_of(v, rts, 90, 3, idle=2)[1:] == ["1 a-1: A", msg, "off-list: x ◐"]
     assert lines_of(v, rts, 90, 2, idle=2)[1:] == [msg, "off-list: x ◐"]  # the nudge wins the last item line
-    assert lines_of(v, [], 90, 3, idle=2, names={})[1:] == ["1 a-1: A no ship", msg, WHY]
+    assert lines_of(v, [], 90, 3, idle=2, names={})[1:] == ["1 a-1: A", msg, WHY]
     assert WHY == "why: idle agents always know what's next, and merge order stays visible"
-    assert lines_of(v, rts, 90, 1, idle=2)[1:] == ["1 a-1: A no ship"]  # one line: the items keep it
+    assert lines_of(v, rts, 90, 1, idle=2)[1:] == ["1 a-1: A"]  # one line: the items keep it
     assert lines_of(view(), rts, 90, 1, idle=2)[1].startswith("Up next is empty while 2 agents are idle")
 
 
@@ -185,8 +193,8 @@ def test_an_unread_queue_falls_back_to_every_ship_off_list():
 def test_tags_follow_the_title_on_a_line_of_its_own_when_they_fit():
     meta = {"project": {"Kind": "bug"}, "pr": {"number": 12, "state": "open", "review": "approved", "checks": "passing"}}
     v = view(items=(item("a-1", "A", epic="csv", meta=meta),))
-    assert lines_of(v, [], 80, 1, names={})[1] == "1 a-1: A [csv] [bug] PR #12 checks passing, approved no ship"
-    assert lines_of(v, [], 30, 1, names={})[1] == "1 a-1: A no ship"  # they don't fit: left out
+    assert lines_of(v, [], 80, 1, names={})[1] == "1 a-1: A [csv] [bug] PR #12 checks passing, approved"
+    assert lines_of(v, [], 30, 1, names={})[1] == "1 a-1: A"  # they don't fit: left out
     two = view(items=(item("a-1", "A", epic="csv"), item("b-2", "B")))
     assert "[csv]" not in lines_of(two, [], 100, 1, names={})[1]  # two to a line: no tags
 
