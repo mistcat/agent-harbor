@@ -17,7 +17,8 @@ from pathlib import Path
 
 from agent_panel.model import Agent
 from agent_panel.queuedata import UNREAD, UpNextView
-from agent_panel.rexstatus import AGENT_REFRESH_S, REFRESH_S, RexStatus, claude_record, state_fresh_s
+from agent_panel.rexrecord import claude_record
+from agent_panel.rexstatus import AGENT_REFRESH_S, REFRESH_S, RexStatus, state_fresh_s
 from agent_panel.statefiles import inbox_watching
 from agent_panel.session import MAIN_RUNNING_S, Pin, Snapshot, Watcher, _epoch, read_pin, resolve_project
 

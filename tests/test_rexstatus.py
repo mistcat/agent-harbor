@@ -609,7 +609,7 @@ def test_error_gets_its_own_mark(tmp_path):
 
 
 def test_claude_record():
-    from agent_panel.rexstatus import CLAUDE_APPS, CLAUDE_OWNER, claude_record
+    from agent_panel.rexrecord import CLAUDE_APPS, CLAUDE_OWNER, claude_record
     assert CLAUDE_APPS == ("claude-code",) and CLAUDE_OWNER == "claude"
     assert claude_record({"status": claude("working")})["state"] == "working"
     assert claude_record({"status": {"state": "done"}}) == {"state": "done"}  # a server that sends neither key
@@ -692,7 +692,7 @@ def test_an_agents_panel_keeps_rex_state_through_one_missed_refresh(tmp_path):
 def test_the_app_decides_and_the_owner_is_the_fallback():
     """effective_app (else app) decides. The owner (the foreground process when the report arrived) is only asked when
     neither app key is there: other installs run Claude Code as `node`, or behind a LAUNCH_WRAPPER process."""
-    from agent_panel.rexstatus import claude_record
+    from agent_panel.rexrecord import claude_record
     node = {"pid": 7, "name": "node"}
     assert claude_record({"status": claude("done", owner=node)})  # claude-code, run by node
     assert claude_record({"status": claude("done", effective_app="cargo", owner={"pid": 7, "name": "claude"})}) is None

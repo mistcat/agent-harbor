@@ -151,7 +151,7 @@ local function text(v)
   return nil
 end
 
--- Whether a root record speaks for Claude, by agent-panel's rule (rexstatus.claude_record): an effective_app (else
+-- Whether a root record speaks for Claude, by agent-panel's rule (rexrecord.claude_record): an effective_app (else
 -- app) of claude-code; with neither, an owner named claude, or no owner name at all ("" is a name, and not claude).
 function M.is_claude(rec)
   -- As `effective_app or app` in Python: an empty effective_app gives way to app, and an app key that is there,

@@ -22,7 +22,6 @@ last, after the Rex, beat and todo results are stored, so they are never held ba
 QUEUE_REFRESH_S, bounded at QUEUE_TIMEOUT_S, without autostart. The root stays busy until it ends, so a slow call
 delays the next Rex refresh by up to that bound (the user's decision 7). A failed read keeps the last good view
 until it is STALE_S old."""
-import json
 import os
 import subprocess
 import threading
@@ -32,6 +31,7 @@ from pathlib import Path
 
 from agent_panel.launcher import find_agent_session, run_bounded
 from agent_panel.queuedata import UpNextView, parse_queue
+from agent_panel.rexrecord import _parse
 from agent_panel.statefiles import heartbeat_path, pid_alive, read_heartbeat, read_todo, todo_path
 
 TIMEOUT_S = 2.0  # one __ships call may take this long
@@ -42,27 +42,9 @@ BACKOFF_S = 10.0  # after a failed read (no Rex server, say), wait this long bef
 # out, while a Rex that has really gone stops flagging ships blocked within a minute.
 STALE_S = 60.0
 REX_LATE_S = 15.0  # a last good read older than this shows as stale in the panel's header
-CLAUDE_STATES = ("idle", "working", "done", "blocked", "error")
-CLAUDE_APPS = ("claude-code",)  # a record's effective_app (else app) when it is Claude's
-# A record's owner is the terminal's foreground process when the report arrived. It decides only when a record has
-# neither app key: the live check (2026-12-07, Rex 1.0.2-preview.1) saw a native install's records owned by a process
-# named "claude", but other installs run Claude Code as `node`, or behind a LAUNCH_WRAPPER process.
-CLAUDE_OWNER = "claude"
 QUEUE_TIMEOUT_S = 5.0  # one `queue --json` call may take this long
 QUEUE_REFRESH_S = 10.0  # how often a controller's panel re-reads the queue
 QUEUE_MAX_BYTES = 1 << 20  # a `queue --json` answer past this is a failed read
-
-
-def _parse(stdout: str) -> dict | None:
-    """The whole `__ships` object, or None unless it holds a list of ships, each a dict."""
-    try:
-        data = json.loads(stdout)
-    except ValueError:
-        return None
-    ships = data.get("ships") if isinstance(data, dict) else None
-    if not isinstance(ships, list) or not all(isinstance(s, dict) for s in ships):
-        return None
-    return data
 
 
 def state_fresh_s(every: float) -> float:
@@ -70,23 +52,6 @@ def state_fresh_s(every: float) -> float:
     for a panel that reads every `every` seconds: one refresh, plus one failed or slow call (its timeout and the
     back-off after it) and the next call's timeout. 16 s on a controller's panel, 24 s on an agent's."""
     return every + BACKOFF_S + 2 * TIMEOUT_S
-
-
-def claude_record(ship: dict) -> dict | None:
-    """The ship's root status record when it speaks for Claude: a known state, and an effective_app (else app) in
-    CLAUDE_APPS, whatever its owner. Only a record with neither app key falls back to its owner, which must be named
-    CLAUDE_OWNER or be absent (a server that sends none of these). Else None, so a record another program left in the
-    block can't drive the ship. Child records (a subagent's, a Monitor's) never count: only the root record is the
-    ship's state."""
-    st = ship.get("status") if isinstance(ship, dict) else None
-    if not isinstance(st, dict) or st.get("state") not in CLAUDE_STATES:
-        return None
-    app = st.get("effective_app") or st.get("app")
-    if app is not None:
-        return st if app in CLAUDE_APPS else None
-    owner = st.get("owner")
-    name = owner.get("name") if isinstance(owner, dict) else None
-    return st if name is None or os.path.basename(str(name)) == CLAUDE_OWNER else None
 
 
 class RexStatus:
