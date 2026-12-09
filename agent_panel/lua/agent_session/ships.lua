@@ -100,7 +100,8 @@ local function tabs(sid, view)
   local t = tab_block(view, "Tests")
   local tp = t and terminal_call("process", sid, t)
   if tp then
-    local fg, child = type(tp.foreground) == "table" and tp.foreground.pid, type(tp.child) == "table" and tp.child.pid
+    local function pid(p) return type(p) == "table" and type(p.pid) == "number" and p.pid or nil end
+    local fg, child = pid(tp.foreground), pid(tp.child)  -- both must be known for a command to be running
     tests = util.json_object({ { "running", fg ~= nil and child ~= nil and fg ~= child }, { "exit", exit_code(tp) } })
   end
   local sv = tab_block(view, "Server")

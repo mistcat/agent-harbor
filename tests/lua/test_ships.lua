@@ -292,6 +292,15 @@ function TestShips:test_wide_adds_tabs()
     .. '"tabs":null,"values":[]')
 end
 
+function TestShips:test_a_half_process_reply_is_not_running()
+  -- A reply with a child and no foreground (or the other way round) can't say a command runs: running is false.
+  local half = { attach_all = "ok", windows = { ["sid-a1"] = { { "Tests", "blk-t1" } }, ["sid-a3"] = { { "Tests", "blk-t3" } } },
+                 process = { ["blk-t1"] = { child = { pid = 10 } }, ["blk-t3"] = { foreground = { pid = 11 } } } }
+  local out = self:run_ships(half, WIDE_ARGV)
+  lu.assertNil(out:find('"running":true', 1, true))
+  lu.assertStrContains(out, '"tests":{"running":false,"exit":null}')
+end
+
 function TestShips:test_wide_calls_fail_soft()
   local failing = { attach_all = "ok", windows = WIDE.windows, process = {}, ports = {},
                     records = { ["sid-a1"] = { { state = "blocked", kind = "question", msg = "q", updated_at = "u" } } } }
