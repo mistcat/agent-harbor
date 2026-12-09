@@ -22,7 +22,7 @@ def lines_of(v, rts, width, n, idle=0, names=None):
 
 
 def test_constants():
-    assert (MAX_LINES, TITLE_MAX, TWO_UP_W, STALE_AFTER_S) == (3, 30, 100, 5 * 86400)
+    assert (MAX_LINES, TITLE_MAX, TWO_UP_W, STALE_AFTER_S) == (8, 30, 100, 5 * 86400)
 
 
 def test_items_one_per_line_below_100_columns():
@@ -131,7 +131,8 @@ def test_the_nudge_takes_the_last_item_line_above_the_off_list_line():
     v = view(items=(item("a-1", "A"),))
     rts = [ship("x", "running")]
     msg = 'Up next has 1 item left while 2 agents are idle · agent-session queue add "<title>"'
-    assert up_next_lines(v, rts, 90, 2) == 3
+    assert up_next_lines(v, rts, 90, 2) == 4  # the why line has room under the cap of 8
+    assert lines_of(v, rts, 90, 4, idle=2)[1:] == ["1 a-1: A no ship", msg, WHY, "off-list: x ◐"]
     assert lines_of(v, rts, 90, 3, idle=2)[1:] == ["1 a-1: A no ship", msg, "off-list: x ◐"]
     assert lines_of(v, rts, 90, 2, idle=2)[1:] == [msg, "off-list: x ◐"]  # the nudge wins the last item line
     assert lines_of(v, [], 90, 3, idle=2, names={})[1:] == ["1 a-1: A no ship", msg, WHY]
@@ -158,7 +159,20 @@ def test_up_next_lines():
     assert up_next_lines(view(items=tuple(item(f"i{n}", "T") for n in range(4))), [], 100, 0) == 2
     assert up_next_lines(view(items=(item("a", "A"),)), [ship("x", "idle")], 80, 0) == 2
     assert up_next_lines(view(), [], 80, 0) == 1
-    assert up_next_lines(view(items=tuple(item(f"i{n}", "T") for n in range(9))), [ship("x", "idle")], 80, 1) == 3
+    assert up_next_lines(view(items=tuple(item(f"i{n}", "T") for n in range(9))), [ship("x", "idle")], 80, 1) == 8
+    assert up_next_lines(view(items=tuple(item(f"i{n}", "T") for n in range(7))), [], 80, 0) == 7
+    assert up_next_lines(view(items=tuple(item(f"i{n}", "T") for n in range(30))), [], 100, 0) == 8
+
+
+def test_more_shows_only_past_what_fits_in_8_lines():
+    eight = view(items=tuple(item(f"i{n}", "T") for n in range(1, 9)))
+    out = lines_of(eight, [], 80, 8, names={})[1:]
+    assert len(out) == 8 and out[-1].startswith("8 i8: T") and not any("more" in line for line in out)
+    nine = view(items=tuple(item(f"i{n}", "T") for n in range(1, 10)))
+    out = lines_of(nine, [], 80, 8, names={})[1:]
+    assert out[6].startswith("7 i7: T") and out[7] == "+2 more"
+    wide = view(items=tuple(item(f"i{n}", "T") for n in range(1, 17)))
+    assert not any("more" in line for line in lines_of(wide, [], 100, 8, names={}))  # 16 items, two to a line
 
 
 def test_an_unread_queue_falls_back_to_every_ship_off_list():
@@ -181,7 +195,7 @@ def test_rows_never_pass_the_width():
     rts = [ship(f"agent-number-{n}", "idle") for n in range(6)]
     v = view(source=ROADMAP, items=tuple(item(f"feat-{n}", "x" * 50, agent=f"agent-number-{n}") for n in range(8)))
     for width in range(12, 130):
-        for n in (1, 2, 3):
+        for n in range(1, MAX_LINES + 1):
             for line in render_up_next(v, rts, width, n, NOW, ship_labels(rts), idle=3).plain.split("\n"):
                 assert len(line) <= width, (width, n, line)
 
@@ -211,6 +225,19 @@ def test_budget_after_the_logs_minimum():
     assert budget(h + 8, 1, 5, 3, False, 4, 3, True, 4) == (5, 5, 4, 3)
 
 
+def test_up_nexts_extra_lines_come_last():
+    # Up next at its cap wants its title and 8 lines. Its first line comes after the log's minimum; its extra lines
+    # only once Your turn and the log have reached their wants.
+    h = 1 + 1 + MIN_HARBOR_ROWS
+    full = MAX_LINES + 1
+    assert budget(h + 8, 1, 5, 3, False, 4, 3, False, full) == (6, 3, 3, 2)
+    assert budget(h + 10, 1, 5, 3, False, 4, 3, False, full) == (8, 5, 3, 2)  # Your turn's extras first
+    assert budget(h + 11, 1, 5, 3, False, 4, 3, False, full) == (9, 5, 4, 2)  # then the log's
+    assert budget(h + 12, 1, 5, 3, False, 4, 3, False, full) == (9, 5, 4, 3)  # then Up next's
+    assert budget(h + 40, 1, 5, 3, False, 4, 3, False, full) == (9, 5, 4, full)
+    assert budget(h + 9, 1, 5, 3, False, 4, 3, True, full) == (5, 5, 4, 4)  # side by side
+
+
 def sweep():
     """Every pane height and table height, item and event count, layout and Up next want."""
     for height in range(0, 42):
@@ -231,7 +258,7 @@ def test_with_no_up_next_the_budget_is_the_bands():
 def test_up_next_never_costs_the_harbor_your_turn_or_the_log():
     for args, (band0, turn0, log0) in sweep():
         height, tree_h, _, turn_min, _, _, log_min, side = args
-        for un_want in (2, 3, 4):
+        for un_want in (2, 3, 4, MAX_LINES + 1):
             band, turn, log, un = budget(*args, un_want)
             harbor = lambda rows: height - 1 - tree_h - rows >= MIN_HARBOR_ROWS
             assert harbor(band + un) == harbor(band0), (args, un_want)  # the harbor shows exactly as before

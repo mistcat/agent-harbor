@@ -14,7 +14,7 @@ from agent_panel.model import Agent
 from agent_panel.queuedata import UpNextView
 from agent_panel.tree import BLOCKED_FLAG, BLOCKED_STYLE, cut, fmt_age, idle_for, mark
 
-MAX_LINES = 3  # Up next's most lines, its title row not counted
+MAX_LINES = 8  # Up next's most lines, its title row not counted
 TITLE_MAX = 30  # an item's title is cut to this many characters
 TWO_UP_W = 100  # from this width, two items share a line
 STALE_AFTER_S = 5 * 86400  # an off-list worktree idle longer than this is stale: review & delete
