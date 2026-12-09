@@ -201,20 +201,60 @@ config](docs/project-config.md)).
 
 ## Feeding Up next
 
-The controller's panel shows **Up next**: the repo's queue, its top open items in order, each with the ship on it.
-Ships linked to no item show on an `off-list` line below. Agents link by name: `feat-23-csv-export` works on
-`feat-23`. The order can live in one of three places. `agent-session queue setup` asks which and records it in
-`.agent-session/config`:
+The controller's panel shows **Up next** above Your turn: the repo's queue, its top open items in order, each with
+the ship working on it. Ships linked to no item show on an `off-list` line below. It shows up to 8 lines when the
+pane has room, and shrinks to 1 before it takes rows from anything else. A small coal pile on the harbor's quay
+grows with the unstarted items. When agents sit idle and the queue runs low, Up next says so and how to feed it.
 
-- **A GitHub Project:** `QUEUE_SOURCE=gh-project acme/7 List=Focus` reads the cards whose `List` is `Focus`, in
-  board order. It needs `gh auth refresh -s project`.
-- **A roadmap file:** `QUEUE_SOURCE=roadmap-file ROADMAP.md` reads the first table under the `Roadmap` heading. Its
-  row order is the priority. Start from [examples/ROADMAP.md](examples/ROADMAP.md).
-- **Neither:** the queue keeps its own order, set with `agent-session queue add "<title>"` and `queue order`.
+### 1. Pick where the order lives
 
-When agents sit idle and Up next runs low, it says so and how to feed it. A small coal pile on the harbor's quay
-grows with the unstarted items. See [agent-session.md](docs/agent-session.md#up-next-and-the-queue) for the
-commands.
+- **A roadmap file** in the repo: a Markdown table whose row order is the priority. Start from
+  [examples/ROADMAP.md](examples/ROADMAP.md): `ID`, `Title`, `Status`, `Done in`, `Epic`, `After` and `Description`
+  columns. The ID is a ticket-style id such as `feat-23` or `def-41`. `After` names an id the row waits for.
+- **A GitHub Project:** the cards in board order, optionally only those whose single-select field has a value (such
+  as `List=Focus`). Drag cards to change the order. It needs `gh auth refresh -s project`.
+- **Neither:** the queue keeps its own list, with `agent-session queue add "<title>"` and `queue order <id> <N>`.
+
+### 2. Run setup in the repo
+
+In a terminal, `agent-session queue setup` asks its questions. From a Claude prompt (`! ...`) there is no terminal to
+ask in, so give the answers as flags:
+
+```sh
+# a table under the "Next" heading of ROADMAP.md
+agent-session queue setup --manual --merge-check git --source 'roadmap-file ROADMAP.md "Next"'
+
+# a GitHub Project's Focus cards, with PR checks
+agent-session queue setup --manual --merge-check gh --source "gh-project acme/7 List=Focus"
+```
+
+- `--source`: where the order lives. A roadmap file reads the first table under the heading you name (`Roadmap`
+  when you name none).
+- `--merge-check`: when an item counts as merged.
+  - `git`: its branch is in the base branch locally. Makes no GitHub calls.
+  - `gh`: also asks GitHub about each linked branch's pull request, so squash merges count, and items carry PR tags
+    such as `PR #42 checks passing, approved`.
+  - `manual`: you mark the rest with `agent-session queue done <id>`.
+- Deploys: `--deploy-ref <branch>` or `--deploy-tag <glob>` when the repo deploys from a branch or tag, or
+  `--manual` to mark deploys by hand (or never).
+
+Setup records the answers in `.agent-session/config`; commit that file so every controller in the repo uses the same
+queue. Run setup again any time to change them; links carry over. Then restart the panel (close its tab, then
+`agent-session panel`) and Up next fills in within about 10 seconds.
+
+### 3. Work the queue
+
+- **Name agents after items.** An agent started as `feat-23` or `feat-23-csv-export` links to `feat-23` by itself and
+  shows on that line. `agent-session queue link <id> <agent>` links one by hand.
+- **Watch an item move:** `next`, then `working` with its ship, `waiting` while its `After` item is open, then
+  `merged` once its branch lands (`agent-session done` marks it too).
+- **Finish it at the source.** With a roadmap file, set the row's Status to start with `done` (for example
+  `done 2026-12-08`) and put the commit or PR in `Done in`; the queue says so when a merged row still needs it. With
+  a GitHub Project, move the card out of the filter. With the local list, `agent-session queue done <id>`.
+- **Reorder** by moving rows or cards; the panel follows on its next read.
+- `agent-session queue` prints the whole list in the terminal, and `agent-session queue --json` the same as data.
+
+See [agent-session.md](docs/agent-session.md#up-next-and-the-queue) for every queue command.
 
 ## More
 
