@@ -377,3 +377,16 @@ def test_cues_are_warnings_in_yellow():
     out = fit_header(P, snap(True), 100, ("coal: empty",))
     assert out.plain.endswith(" · inbox ● watching · coal: empty")
     assert any(out.plain[s.start:s.end] == "coal: empty" and "yellow" in str(s.style) for s in out.spans)
+
+
+def test_the_healthy_dot_goes_before_a_warning_is_cut():
+    """Final review, finding 3: when the warnings fit alone, the healthy dot drops and no warning is cut."""
+    assert fit_header(P, rex_snap(True), 13).plain == "rex stale 40s"
+    for width in (9, 10, 11, 12):
+        assert fit_header(P, snap(True), width, ("coal: low",)).plain == "coal: low", width
+    for width in (30, 31, 32, 33):
+        assert fit_header(P, snap(True), width, ("coal: empty", "acme/7 stale 12m")).plain == (
+            "coal: empty · acme/7 stale 12m"), width
+    for width in (25, 26):
+        assert fit_header(P, rex_snap(True), width, ("coal: low",)).plain == "rex stale 40s · coal: low", width
+    assert fit_header(P, rex_snap(True), 8).plain == "rex sta…"  # the warnings alone don't fit: cut at the right

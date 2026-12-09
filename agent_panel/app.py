@@ -124,6 +124,10 @@ def fit_header(parts: HeaderParts, snap: Snapshot, width: int, cues: tuple[str, 
         return _line([], marks_short)
     if last.cell_len <= width:
         return last
+    if healthy and (rex.plain or tail.plain):  # the healthy dot is decoration: it goes before a warning is cut
+        last = _line([], rex + tail)
+        if last.cell_len <= width:
+            return last
     if not healthy and snap.inbox_watching is False:  # the warnings alone don't fit: `inbox ○`, then `○`
         for mark in (short, Text(SEP) + short[len(short) - 1:]):
             last = _line([], rex + mark + tail)
