@@ -135,8 +135,9 @@ local function rex_with(open, opts)
       if opts.attach_all ~= "ok" and not calls.attached[params.session_id] then
         return nil, "stream is not attached to session (status=409 code=conflict)"
       end
-      return { windows = { { label = "Agent", layers = { { blocks = { { block_id = "blk-" .. params.session_id,
-                                                                         label = "Claude" } } } } } } }
+      local blocks = (opts.blocks or {})[params.session_id]
+                     or { { block_id = "blk-" .. params.session_id, label = "Claude" } }
+      return { windows = { { label = "Agent", layers = { { blocks = blocks } } } } }
     end
     error("unexpected rex.call " .. tostring(method))
   end
@@ -218,6 +219,30 @@ function TestShips:test_a_read_refused_after_attach_all_attaches_and_retries()
   local out, calls = self:run_ships({ attach_all = "ok", refuse_until_attached = true, records = recs })
   lu.assertEquals(out, fallback)
   lu.assertEquals(calls.attach, 3)
+end
+
+function TestShips:test_the_saved_block_id_beats_the_label()
+  -- a1's git dir holds the block `new` saved: the user has since renamed it and added a pane labelled Claude.
+  H.write(self.dir .. "/a1-git-dir/agent-session-claude-block", "blk-saved\n")
+  local blocks = { ["sid-a1"] = { { block_id = "blk-pane", label = "Claude" }, { block_id = "blk-saved", label = "x" } } }
+  local out = self:run_ships({ attach_all = "ok", blocks = blocks })
+  lu.assertStrContains(out, '"session_id":"sid-a1","open":true,"claude_block":"blk-saved"')
+  H.write(self.dir .. "/a1-git-dir/agent-session-claude-block", "blk-gone\n")
+  out = self:run_ships({ attach_all = "ok", blocks = blocks })
+  lu.assertStrContains(out, '"session_id":"sid-a1","open":true,"claude_block":"blk-pane"')
+end
+
+function TestShips:test_blocked_reads_the_saved_block_too()
+  H.write(self.dir .. "/a1-git-dir/agent-session-claude-block", "blk-saved\n")
+  local blocks = { ["sid-a1"] = { { block_id = "blk-pane", label = "Claude" }, { block_id = "blk-saved", label = "x" } } }
+  local seen = {}
+  local calls, restore = rex_with(OPEN, { attach_all = "ok", blocks = blocks })
+  local real = rex.block.call
+  rex.block.call = function(t, method, params) seen[#seen + 1] = params.block_id return real(t, method, params) end
+  local ok, err = pcall(ships.blocked, self.cfg)
+  restore()
+  lu.assertTrue(ok, err)
+  lu.assertEquals(seen, { "blk-saved", "blk-sid-a3" })
 end
 
 function TestShips:test_is_claude_follows_the_panels_rule()

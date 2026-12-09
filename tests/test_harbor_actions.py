@@ -278,3 +278,29 @@ def test_scan_keeps_an_existing_attachment(server):
 def test_action_leaves_no_client_attached(server):
     out = attach_check(server, "action")
     assert out["b_clients"] == [out["me"]]
+
+
+def test_action_uses_the_shared_rule():
+    """The palette's lookup is agent-session's claudeblock.lua, loaded from the checkout (no copy of the rule)."""
+    text = ACTIONS.read_text()
+    assert "function M.claude_block_in" not in text
+    assert "claudeblock.lua" in text
+    for name in ("AGENT_WINDOW", "CLAUDE_LABEL", "PANEL_LABEL"):  # the rule's labels live in claudeblock.lua only
+        assert name not in text
+
+
+def test_a_lone_copy_says_where_the_rule_is(server, tmp_path):
+    """Copied out of the checkout, it fails at load with a message that says why."""
+    lone = tmp_path / "harbor-actions.lua"
+    lone.write_text(ACTIONS.read_text())
+    r = server.rex("do", "-e", f"local ok, err = pcall(dofile, {json.dumps(str(lone))}) return tostring(err)")
+    assert r.returncode == 0, r.stderr
+    assert "harbor-actions.lua: can't find claudeblock.lua (keep this file inside the agent-harbor checkout)" in r.stdout
+
+
+def test_the_action_finds_a_renamed_legacy_layout_by_the_label_rule(server):
+    """No saved ID from the palette (decided): a session whose Agent window has no block labelled Claude uses the
+    first block that isn't the panel."""
+    sid = make_session(server, "legacy", [("Agent", [(None, [report("blocked", "question", "Go?")]), ("Agents", [])])])
+    res = wait_items(server, 1)
+    assert [i["id"] for i in res["items"]] == [sid]

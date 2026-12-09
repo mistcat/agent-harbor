@@ -93,6 +93,7 @@ local function open_session(cfg, made, name, wt, branch, prompt, claude, values,
   local ok, aerr = rexids.attach(sid)
   if not ok then util.die("couldn't attach to Rex session " .. sid .. ": " .. tostring(aerr)) end
   rexids.save(wt, sid)
+  rexids.remember_block(wt, sid)  -- Claude's block ID, so a renamed block is still found
   if cfg.tests_tab == "1" then
     local shell = util.getenv("SHELL")
     if not shell then util.die("SHELL is not set") end

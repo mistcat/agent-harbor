@@ -546,7 +546,8 @@ local function rex_facts(cfg, names, opts)
     local ships = require("agent_session.ships")
     local attached = rex.call("session.attach_all", { event_scope = "session" }) ~= nil
     for name, sid in pairs(sids) do
-      local block = rexids.agent_block(sid, nil, { attached = attached })
+      local block = rexids.agent_block(sid, nil, { attached = attached,
+                                                  saved = rexids.saved_block(cfg.worktrees .. "/" .. name) })
       if block then
         local _, _, raw = ships.program_status(sid, block, attached)
         if raw and ships.is_claude(raw) then state[name] = REX_STATES[raw.state] end

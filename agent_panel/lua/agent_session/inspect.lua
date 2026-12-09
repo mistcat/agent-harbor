@@ -106,8 +106,8 @@ end
 
 -- Claude's screen (rexids.agent_block) as `rex capture --trim --unwrap` prints it: soft-wrapped lines joined,
 -- no trailing blanks, ending in a newline.
-local function agent_screen(sid)
-  local block, err = rexids.agent_block(sid)
+local function agent_screen(sid, wt)
+  local block, err = rexids.agent_block(sid, nil, { saved = rexids.saved_block(wt) })
   if err then util.die("can't read Rex session " .. sid .. ": " .. err) end
   if not block then util.die("no Agent tab in Rex session " .. sid) end
   local function fail(err) util.die("can't read the Agent tab of Rex session " .. sid .. ": " .. tostring(err)) end
@@ -145,7 +145,7 @@ function M.peek(args, cfg, usage)
   end
   -- tail itself keeps the last lines, so `lines` means exactly what it did (and a bad count is
   -- tail's own complaint).
-  local r = util.sh({ "tail", "-n", lines }, { stdin = agent_screen(sid) })
+  local r = util.sh({ "tail", "-n", lines }, { stdin = agent_screen(sid, cfg.worktrees .. "/" .. name) })
   io.stdout:write(r.stdout)
   if not r.ok then return util.status(r) end
   return 0

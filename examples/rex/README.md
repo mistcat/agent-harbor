@@ -17,6 +17,11 @@ dofile(os.getenv("HOME") .. "/Code/claude_tools/agent-harbor/examples/rex/harbor
 
 Then run `rex config reload`. `rex actions` should now list `harbor_jump_blocked`.
 
+Keep the file inside the agent-harbor checkout, and point `dofile` at it there. It loads
+`agent_panel/lua/agent_session/claudeblock.lua` from the same checkout, so the palette finds
+Claude's block by the same rule as `agent-session`. A copy on its own fails at load with
+`harbor-actions.lua: can't find claudeblock.lua (keep this file inside the agent-harbor checkout)`.
+
 To give it a key, bind it in the same file after the `dofile` line. Pick a key you don't use
 already:
 
@@ -38,7 +43,9 @@ answer wins. Whichever app answers, the switch goes to the app that ran the acti
 
 It looks at every session on the server, not only one repo's. In each session, Claude's block
 is the one labelled `Claude` in the window labelled `Agent`. In sessions made before that
-label existed, it is the first block in that window not labelled `Agents` (the panel). A
+label existed, it is the first block in that window not labelled `Agents` (the panel).
+`agent-session` also checks the block ID it saved for each checkout first, but the palette
+scans every session and knows no checkout, so it uses the labels only. A
 session counts as blocked when that block's root program status (OSC 7501) has the state
 `blocked`. Sessions without an `Agent` window are never listed.
 

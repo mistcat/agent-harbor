@@ -232,18 +232,26 @@ worktree and deleted the merged branch. Not exercised: the app switch (`show_in_
 
 ## Which block is Claude (one rule for every reader)
 
-`rexids.agent_block(sid)` / `rexids.claude_block_in(view)`, used by `peek`, `panel` and `__ships`. Phase-3
-readers (the bash inbox follower, the Python panel) must use this rule, or better, read `claude_block` from
-`agent-session __ships --json` rather than re-implement it:
+`agent_session/claudeblock.lua` (`claudeblock.find(view, saved_id, strict)`), pure and with no `require`. `rexids`
+(`claude_block_in`, `agent_block` with `opts.saved`) delegates to it, and `examples/rex/harbor-actions.lua` loads it
+with `dofile` from its own checkout. Phase-3 readers (the bash inbox follower, the Python panel) read `claude_block`
+from `agent-session __ships --json` rather than re-implement it:
 
 1. In `session.view`, the window whose label is exactly `Agent`.
-2. In it, the block labelled `Claude` (`new`, `controller` and `rexclaude --solo` set that label at creation).
-3. Else, for sessions made before the label: the first block in that window, layers in order and blocks in
-   order, whose label isn't `Agents` (the panel).
-4. Never the window's `focused_block_id`: once the user clicks into the panel, focus is the panel, which reports
+2. The block ID `new` or `controller` saved in the checkout's own git dir (`agent-session-claude-block`, one line,
+   written right after the session opens or Claude is resumed into it), when a block with that ID is in that window.
+   It survives the user renaming the block. A saved ID outside the window (a Claude in the Tests tab) never counts.
+   `solo` saves none. The palette action passes none: it scans every session and knows no checkout.
+3. Else the block labelled `Claude` (`new`, `controller` and `rexclaude --solo` set that label at creation).
+4. Else, unless strict, for sessions made before the label: the first block in that window, layers in order and
+   blocks in order, whose label isn't `Agents` (the panel).
+5. Never the window's `focused_block_id`: once the user clicks into the panel, focus is the panel, which reports
    no program status. Verified on the private server: after `session.focus_block` on the panel, focus-based
    `peek` printed the panel's screen.
 
+Every lookup passes the saved ID: `__ships`, `ships.blocked` (todo), the queue's state read, `peek`, `panel` and the
+controller's liveness check. `debug.getinfo(1, "S").source` names the file under an `init.lua` `dofile` too (checked
+2026-12-08 on a private server, Rex 1.0.2-preview.2), which is how the action finds its checkout.
 
 ## `agent-session __ships --json`: the boundary phase 3 consumes
 

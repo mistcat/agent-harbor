@@ -66,7 +66,7 @@ M.program_status = program_status  -- the queue's plain list reads each linked o
 local function ship(name, role, path, sid, attached)
   local block, status, records = nil, nil, {}
   if sid then
-    block = rexids.agent_block(sid, nil, { attached = attached })
+    block = rexids.agent_block(sid, nil, { attached = attached, saved = rexids.saved_block(path) })
     if block then status, records = program_status(sid, block, attached) end
   end
   return util.json_object({
@@ -100,7 +100,8 @@ function M.blocked(cfg)
   local out = {}
   for _, name in ipairs(inspect.agent_names(cfg)) do
     local sid = rexids.agent_sid(cfg, name, open)
-    local block = sid and rexids.agent_block(sid, nil, { attached = attached })
+    local block = sid and rexids.agent_block(sid, nil, { attached = attached,
+                                                         saved = rexids.saved_block(cfg.worktrees .. "/" .. name) })
     if block then
       local _, _, raw = program_status(sid, block, attached)
       if raw and raw.state == "blocked" and M.is_claude(raw) then

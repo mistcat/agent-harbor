@@ -137,7 +137,7 @@ function M.controller(args, cfg, usage)
   local existing = rexids.controller_sid(cfg, list)
   local view
   if existing then
-    local block, err, v = rexids.agent_block(existing, true)
+    local block, err, v = rexids.agent_block(existing, true, { saved = rexids.saved_block(cfg.root) })
     if err then util.die("can't read Rex session '" .. cfg.controller .. "': " .. err) end
     if not block then
       local label
@@ -224,6 +224,8 @@ function M.controller(args, cfg, usage)
     util.warn("warning: couldn't save the Rex session ID in " .. cfg.root .. "'s git dir: "
               .. (gerr or "no git dir found"))
   end
+  -- Claude's block ID beside it, so a renamed block is still found (best effort, as above).
+  rexids.remember_block(cfg.root, sid)
   if not view then
     local w, werr = rex.call("session.new_window", {
       session_id = sid, window_label = "Shell", focus = false,
@@ -261,7 +263,7 @@ function M.panel(args, cfg)
   if name ~= "" then sid = rexids.agent_sid(cfg, name) else sid = rexids.controller_sid(cfg) end
   if not sid then util.die("no Rex session named '" .. label .. "' is open") end
   -- A failed attach or read says so; "no Agent tab" only when the session really has none.
-  local block, err = rexids.agent_block(sid)
+  local block, err = rexids.agent_block(sid, nil, { saved = rexids.saved_block(dir) })
   if err then util.die("can't read Rex session '" .. label .. "': " .. err) end
   if not block then util.die("no Agent tab in Rex session '" .. label .. "'") end
   local ok, serr = panel.split(sid, block, panel_bin, dir, cfg.panel_args)

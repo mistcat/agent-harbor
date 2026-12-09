@@ -11,33 +11,22 @@
 local M = {}
 
 local TERMINAL = "com.superlogical.terminal"
-M.AGENT_WINDOW = "Agent"
-M.CLAUDE_LABEL = "Claude"
-M.PANEL_LABEL = "Agents"
 M.NONE_ID = "harbor:none"
 M.SUBTITLE_BYTES = 120
 
--- Claude's block in a session.view: the block labelled "Claude" in the window labelled exactly
--- "Agent"; else, for sessions made before that label, the first block there (layers in order,
--- blocks in order) not labelled "Agents" (the panel). Never the focused block. The same rule as
--- agent-session's rexids.claude_block_in. Returns the block ID or nil.
-function M.claude_block_in(view)
-  for _, w in ipairs(type(view) == "table" and view.windows or {}) do
-    if w.label == M.AGENT_WINDOW then
-      local fallback
-      for _, layer in ipairs(w.layers or {}) do
-        for _, b in ipairs(layer.blocks or {}) do
-          if b.block_id then
-            if b.label == M.CLAUDE_LABEL then return b.block_id end
-            if fallback == nil and b.label ~= M.PANEL_LABEL then fallback = b.block_id end
-          end
-        end
-      end
-      return fallback
-    end
-  end
-  return nil
+-- Claude's block in a session.view, by agent-session's own rule (agent_panel/lua/agent_session/claudeblock.lua),
+-- loaded from this checkout: the block labelled "Claude" in the window labelled exactly "Agent"; else, for sessions
+-- made before that label, the first block there not labelled "Agents" (the panel). Never the focused block. The
+-- palette scans every session and knows no worktree, so it passes no saved block ID.
+local here = (debug.getinfo(1, "S").source or ""):gsub("^@", ""):match("^(.*)/[^/]*$") or "."
+local rule = here .. "/../../agent_panel/lua/agent_session/claudeblock.lua"
+local found, claudeblock = pcall(dofile, rule)
+if not found or type(claudeblock) ~= "table" or type(claudeblock.find) ~= "function" then
+  error("harbor-actions.lua: can't find claudeblock.lua (keep this file inside the agent-harbor checkout)", 0)
 end
+
+-- The block ID or nil.
+M.claude_block_in = function(view) return claudeblock.find(view, nil, false) end
 
 -- The root program_status record (the one with no id) of a block, or nil.
 local function root_status(sid, block)

@@ -3,6 +3,7 @@
 -- its label; only a worktree (or controller) with no saved ID falls back to the label, and only
 -- under a PREFIX. A bare label (PREFIX=) is global, so it may be another repo's: never a fallback.
 local util = require("agent_session.util")
+local claudeblock = require("agent_session.claudeblock")
 
 local M = {}
 
@@ -164,32 +165,16 @@ function M.agent_sid(cfg, name, list)
   return nil
 end
 
--- Which block in a session is Claude's, from its session.view: the block labelled "Claude" in the
--- window labelled exactly "Agent"; in a session made before that label, the first block in that
--- window (layers in order, blocks in order) not labelled "Agents" (the panel). Never the focused
--- block: the user may have clicked into the panel. Returns the block ID, or nil.
--- strict: only the block labelled "Claude" counts, no legacy fallback. The controller's liveness
--- check uses it, since a pane the user split into the window is not a live Claude.
-M.AGENT_WINDOW = "Agent"
-M.CLAUDE_LABEL = "Claude"
+-- Which block in a session is Claude's, from its session.view: claudeblock.find's rule (the saved block ID when it
+-- is in the window labelled "Agent", else the block labelled "Claude" there, else, unless strict, the first block
+-- there not labelled "Agents"). Never the focused block. Returns the block ID, or nil.
+-- strict: no legacy fallback. The controller's liveness check uses it, since a pane the user split into the window
+-- is not a live Claude. saved: the block ID `new` or `controller` saved (M.saved_block), or nil.
+M.AGENT_WINDOW = claudeblock.AGENT_WINDOW
+M.CLAUDE_LABEL = claudeblock.CLAUDE_LABEL
 
-function M.claude_block_in(view, strict)
-  for _, w in ipairs(type(view) == "table" and view.windows or {}) do
-    if w.label == M.AGENT_WINDOW then
-      local fallback
-      for _, layer in ipairs(w.layers or {}) do
-        for _, b in ipairs(layer.blocks or {}) do
-          if b.block_id then
-            if b.label == M.CLAUDE_LABEL then return b.block_id end
-            -- "Agents" is panel.LABEL (not required here: panel requires this module).
-            if not strict and fallback == nil and b.label ~= "Agents" then fallback = b.block_id end
-          end
-        end
-      end
-      return fallback
-    end
-  end
-  return nil
+function M.claude_block_in(view, strict, saved)
+  return claudeblock.find(view, saved, strict)
 end
 
 -- Claude's block in open session id (see claude_block_in). Returns the block ID; or nil and nil
@@ -198,7 +183,7 @@ end
 -- reads the view, nothing else. strict: as claude_block_in's.
 -- opts.attached: the caller already ran session.attach_all, so the view is read without attaching
 -- first; only if that read fails does it attach and read once more (as harbor-actions.lua treats
--- a conflict). Without opts it attaches first, as before.
+-- a conflict). Without opts it attaches first, as before. opts.saved: the saved block ID (M.saved_block).
 function M.agent_block(id, strict, opts)
   local view, verr
   if opts and opts.attached then view = rex.call("session.view", { session_id = id }) end
@@ -208,7 +193,39 @@ function M.agent_block(id, strict, opts)
     view, verr = rex.call("session.view", { session_id = id })
   end
   if not view then return nil, tostring(verr) end
-  return M.claude_block_in(view, strict), nil, view
+  return M.claude_block_in(view, strict, opts and opts.saved), nil, view
+end
+
+-- Claude's block ID, saved by `new` and `controller` in the checkout's own git dir
+-- (agent-session-claude-block, one line), so a renamed block is still found. Never .env: worktrees copy it.
+-- Returns true; or nil and nil when there is no git dir; or nil and the write error. gd: as git_dir_file's.
+function M.save_block(checkout, block_id, gd)
+  local f = git_dir_file(checkout, "agent-session-claude-block", gd)
+  if not f then return nil, nil end
+  local ok, err = util.write_atomic(f, block_id .. "\n")
+  if not ok then return nil, tostring(err) end
+  return true
+end
+
+-- The saved Claude block ID for a checkout, or nil. gd: as git_dir_file's.
+function M.saved_block(checkout, gd)
+  local f = git_dir_file(checkout, "agent-session-claude-block", gd)
+  local text = f and util.read(f)
+  local id = text and text:match("^([^\n]*)")
+  if id == nil or id == "" then return nil end
+  return id
+end
+
+-- After `new` or `controller` opened (or resumed into) a session: read Claude's block, which carries its label
+-- now, so the rule is exact, and save its ID. Best effort: a failed read or write only warns.
+function M.remember_block(checkout, sid)
+  local block, err = M.agent_block(sid, true)
+  local ok, serr
+  if block then ok, serr = M.save_block(checkout, block) end
+  if not ok then
+    util.warn("warning: couldn't save the Claude block ID in " .. checkout .. "'s git dir: "
+              .. tostring(serr or err or (block and "no git dir found") or "no Claude block found"))
+  end
 end
 
 -- Bring a session up in the first connected Rex app, if there is one, the way the CLI does it:

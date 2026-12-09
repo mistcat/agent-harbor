@@ -189,7 +189,8 @@ local function rex_records(cfg, names)
     local attached = rex.call("session.attach_all", { event_scope = "session" }) ~= nil
     for _, name in ipairs(names) do
       local sid = rexids.agent_sid(cfg, name, open)
-      local block = sid and rexids.agent_block(sid, nil, { attached = attached })
+      local block = sid and rexids.agent_block(sid, nil, { attached = attached,
+                                                           saved = rexids.saved_block(cfg.worktrees .. "/" .. name) })
       if block then
         local _, _, raw = ships.program_status(sid, block, attached)
         if raw and ships.is_claude(raw) then out[name] = raw end

@@ -168,16 +168,13 @@ function TestRexIds:test_claude_block_fallback_for_older_sessions()
   lu.assertNil(rexids.claude_block_in({}))
 end
 
--- examples/rex/harbor-actions.lua carries its own copy of the rule (a user's config can't require
--- agent_panel's modules): both must answer alike. rex.action is hidden so loading it registers nothing.
+-- examples/rex/harbor-actions.lua loads the same rule (claudeblock.lua) with dofile, since a user's config can't
+-- require agent_panel's modules: both must answer alike. rex.action is hidden so loading it registers nothing.
 function TestRexIds:test_harbor_actions_claude_block_rule_matches_rexids()
   local saved = rex.action
   rex.action = nil
   local harbor = dofile(here .. "/../../examples/rex/harbor-actions.lua")
   rex.action = saved
-  lu.assertEquals(harbor.PANEL_LABEL, "Agents")
-  lu.assertEquals(harbor.AGENT_WINDOW, rexids.AGENT_WINDOW)
-  lu.assertEquals(harbor.CLAUDE_LABEL, rexids.CLAUDE_LABEL)
   local two_layers = { windows = {
     { label = "Agent", layers = {
       { blocks = { { block_id = "p1", label = "Agents" } } },
