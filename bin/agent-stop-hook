@@ -12,6 +12,8 @@
 # file), for `agent-session inbox` to read. A message over MAX_LINES (2000) lines or MAX_BYTES
 # (1 MiB) keeps what fits (whole lines, or the first line's start cut at a character when it alone
 # is too long) and ends with a line saying how much was cut.
+# It also saves this Claude's session id and transcript path in its checkout's git dir (agent-session-claude),
+# for agent-panel, and the controller's Claude saves its session id for `controller` to resume (see below).
 # Fires on every turn end, so a report means "look at this agent", not necessarily "it
 # finished". Because it no-ops everywhere else, it can be wired once in user-level settings.
 #
@@ -23,13 +25,8 @@ name="${AGENT_SESSION_NAME:-}" inbox="${AGENT_SESSION_INBOX:-}"
 MAX_LINES=2000
 MAX_BYTES=1048576
 
-# The controller's Claude (AGENT_SESSION_ROLE=controller, set by `agent-session controller`)
-# instead writes the hook input's session_id to AGENT_SESSION_CONTROLLER_ID_FILE, so `controller`
-# can resume the current conversation, including after a /clear. An agent identity (both env vars
-# set) wins. A Claude started from inside the controller's (a `claude -p` from its shell inherits
-# the role) is skipped: it has another claude process above it, while the controller's Claude runs
-# straight under Rex.
-claude_ancestors() { # how many claude processes sit above this hook (bounded walk up the tree)
+# How many claude processes sit above this hook: the controller and the pin skip a Claude under another one.
+claude_ancestors() { # a bounded walk up the process tree
   local pid="$PPID" n=0 i comm
   for ((i = 0; i < 40; i++)); do
     [[ "$pid" =~ ^[0-9]+$ && "$pid" -gt 1 ]] || break
@@ -39,19 +36,6 @@ claude_ancestors() { # how many claude processes sit above this hook (bounded wa
   done
   echo "$n"
 }
-if [[ (-z "$name" || -z "$inbox") && "${AGENT_SESSION_ROLE:-}" == controller ]]; then
-  [[ -n "${AGENT_SESSION_CONTROLLER_ID_FILE:-}" ]] || exit 0
-  {
-    (( $(claude_ancestors) < 2 )) || exit 0
-    id="$(jq -r '.session_id // empty')"
-    [[ "$id" =~ ^[a-zA-Z0-9][a-zA-Z0-9-]*$ ]] || exit 0
-    mkdir -p "$(dirname "$AGENT_SESSION_CONTROLLER_ID_FILE")" || exit 0
-    tmp="$AGENT_SESSION_CONTROLLER_ID_FILE.$$.tmp"
-    echo "$id" >"$tmp" && mv "$tmp" "$AGENT_SESSION_CONTROLLER_ID_FILE" || rm -f "$tmp"
-  } 2>/dev/null
-  exit 0
-fi
-
 # The first line of a file, or nothing.
 first_line() { local line=""; [[ -f "$1" ]] && IFS= read -r line <"$1"; printf '%s' "$line"; }
 # Identity from the project dir, as `new` saved it (never from config: `new` resolved the inbox).
@@ -77,8 +61,56 @@ from_worktree() {
   [[ "$inbox" == /* ]] || return 1
   name="$base"
 }
-if [[ -z "$name" || -z "$inbox" ]]; then
+role=agent
+if [[ (-z "$name" || -z "$inbox") && "${AGENT_SESSION_ROLE:-}" == controller ]]; then
+  role=controller
+elif [[ -z "$name" || -z "$inbox" ]]; then
   from_worktree 2>/dev/null || exit 0
+fi
+
+# This Claude has an identity: read the hook input once, for the pin, the controller's id and the report.
+input="$(cat)"
+ancestors="$(claude_ancestors 2>/dev/null)"
+
+# The pin: <git dir of CLAUDE_PROJECT_DIR>/agent-session-claude, two lines, session_id=<id> and
+# transcript_path=<absolute path>, so agent-panel follows this Claude's own transcript rather than guessing the
+# newest one. Written at every turn end (it follows a /clear at the next one), before any exit below: also when there
+# is no message and when the project's own copy reports. Skipped for a Claude under another Claude (a `claude -p`
+# from the agent's shell shares its worktree, identity and REX_BLOCK), and for a Claude in another block than the
+# one `new` or `controller` saved (agent-session-claude-block), such as a second Claude in the Tests tab.
+pin() {
+  local dir="${CLAUDE_PROJECT_DIR%/}" sid tp gd saved f tmp
+  [[ -n "$dir" && "$ancestors" =~ ^[0-9]+$ ]] && (( ancestors < 2 )) || return 0
+  sid="$(jq -r '.session_id // empty' <<<"$input")"
+  tp="$(jq -r '.transcript_path // empty' <<<"$input")"
+  [[ "$sid" =~ ^[a-zA-Z0-9][a-zA-Z0-9-]*$ ]] || return 0
+  [[ "$tp" == /*.jsonl && "$tp" != *$'\n'* ]] || return 0
+  gd="$(git -C "$dir" rev-parse --absolute-git-dir)" && [[ -d "$gd" ]] || return 0
+  if [[ -n "${REX_BLOCK:-}" ]]; then
+    saved="$(first_line "$gd/agent-session-claude-block")"
+    [[ -z "$saved" || "$saved" == "$REX_BLOCK" ]] || return 0
+  fi
+  f="$gd/agent-session-claude" tmp="$gd/agent-session-claude.$$.tmp"
+  printf 'session_id=%s\ntranscript_path=%s\n' "$sid" "$tp" >"$tmp" && mv "$tmp" "$f" || rm -f "$tmp"
+}
+pin 2>/dev/null
+
+# The controller's Claude (AGENT_SESSION_ROLE=controller, set by `agent-session controller`) instead writes the
+# hook input's session_id to AGENT_SESSION_CONTROLLER_ID_FILE, so `controller` can resume the current conversation,
+# including after a /clear. An agent identity (both env vars set) wins. A Claude started from inside the
+# controller's (a `claude -p` from its shell inherits the role) is skipped: it has another claude process above it,
+# while the controller's Claude runs straight under Rex.
+if [[ "$role" == controller ]]; then
+  [[ -n "${AGENT_SESSION_CONTROLLER_ID_FILE:-}" ]] || exit 0
+  {
+    [[ "$ancestors" =~ ^[0-9]+$ ]] && (( ancestors < 2 )) || exit 0
+    id="$(jq -r '.session_id // empty' <<<"$input")"
+    [[ "$id" =~ ^[a-zA-Z0-9][a-zA-Z0-9-]*$ ]] || exit 0
+    mkdir -p "$(dirname "$AGENT_SESSION_CONTROLLER_ID_FILE")" || exit 0
+    tmp="$AGENT_SESSION_CONTROLLER_ID_FILE.$$.tmp"
+    echo "$id" >"$tmp" && mv "$tmp" "$AGENT_SESSION_CONTROLLER_ID_FILE" || rm -f "$tmp"
+  } 2>/dev/null
+  exit 0
 fi
 # A project that wires its own copy (e.g. bin/agent-stop-hook from before this repo existed)
 # already reports; firing here too would double every report. Having the file isn't enough:
@@ -105,7 +137,6 @@ wired_elsewhere() {
 if [[ -n "${CLAUDE_PROJECT_DIR:-}" ]] && wired_elsewhere 2>/dev/null; then exit 0; fi
 
 {
-  input="$(cat)"
   message="$(jq -r '.last_assistant_message // empty' <<<"$input")"
   # The hook input can lack the message (it did for whole sessions); fall back to the last
   # assistant text in the transcript (a stop that ended on a tool call repeats it). With neither

@@ -74,7 +74,7 @@ Rex split panes do not inherit `CLAUDE_CONFIG_DIR`. When it is unset, agent-pane
 | `--no-captain` | no pirate captain on the main ship |
 | `--keep-done SECONDS` | how long a finished subagent stays on screen (default 180) |
 
-Without `--session` it follows the newest session in the project and only switches away from one that has been quiet for 60 seconds. A pinned session never switches; while its transcript doesn't exist the panel says so and names the session, instead of waiting. `--session` and `--config-dir` apply to the flagship; each other ship follows its worktree's newest session, in the config dir found the same way (the flag, then `CLAUDE_CONFIG_DIR`, then the newest of `~/.claude*`).
+Without `--session` it follows the transcript the checkout's own Claude last ended a turn in. `agent-stop-hook` saves that path at every turn end, in the checkout's git dir (`agent-session-claude`), so the panel doesn't have to guess among profiles. When another transcript in that folder was written after the pin (after a `/clear`, until the next turn ends) and the pinned one has been quiet for 60 seconds, the newer one wins. Before any pin, it follows the newest session in the project and only switches away from one that has been quiet for 60 seconds. With `--config-dir`, a pin to a transcript in another profile is ignored. A pinned session never switches; while its transcript doesn't exist the panel says so and names the session, instead of waiting. `--session` and `--config-dir` apply to the flagship; each other ship follows its worktree's newest session, in the config dir found the same way (the flag, then `CLAUDE_CONFIG_DIR`, then the newest of `~/.claude*`).
 
 ## Reading the display
 

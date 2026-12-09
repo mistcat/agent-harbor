@@ -1,5 +1,6 @@
 import asyncio
 import subprocess
+import time
 from dataclasses import replace
 from pathlib import Path
 
@@ -383,3 +384,56 @@ def test_an_also_repo_ships_root_says_it_is_another_repos(tmp_path):
     snap = Fleet(a_root, cfg, also_repos=[b_root]).poll()
     roots = {a.label: a.other_repo for a in snap.agents if a.parent_id is None}
     assert roots == {"main": False, "alpha": False, "harbor:alpha": True, "harbor:prune": True}
+
+
+# ---- the Stop hook's pin: each ship follows the transcript its own Claude writes ----
+
+def test_git_dir_of_a_linked_worktree_and_the_main_checkout(tmp_path):
+    from agent_panel.fleet import git_dir_of
+    root, (alpha, _) = repo_with_worktrees(tmp_path)
+    assert git_dir_of(root) == (root / ".git").resolve()
+    want = subprocess.run(["git", "rev-parse", "--absolute-git-dir"], cwd=alpha, capture_output=True, text=True)
+    assert git_dir_of(alpha) == Path(want.stdout.strip()).resolve()
+    assert git_dir_of(tmp_path / "nowhere") is None
+    (tmp_path / "odd").mkdir()
+    (tmp_path / "odd" / ".git").write_text("not a gitdir line\n")
+    assert git_dir_of(tmp_path / "odd") is None
+
+
+def test_fleet_gives_each_ship_its_pin(tmp_path, monkeypatch):
+    """The guess would take each checkout's newest transcript (here in ~/.claude); the pins name older ones in
+    another profile, and the flagship and alpha follow those. beta has no pin: the guess."""
+    from agent_panel.fleet import git_dir_of
+    from tests.test_session import write_pin
+    home = tmp_path / "home"
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    root, (alpha, beta) = repo_with_worktrees(tmp_path)
+    root, alpha, beta = root.resolve(), alpha.resolve(), beta.resolve()
+    now = time.time()
+    for p in (root, alpha, beta):
+        make_session(slug_dir(p, home / ".claude"), "guess-" + p.name, mtime=now - 100)
+    pins = {p: make_session(slug_dir(p, home / ".claude-work"), "pin-" + p.name, mtime=now - 500) for p in (root, alpha)}
+    for p, t in pins.items():
+        write_pin(git_dir_of(p), t, at=now - 500)
+    fleet = Fleet(root)
+    snap = fleet.poll(now)
+    assert snap.session_id == "pin-repo"
+    assert fleet.ships[alpha].current == pins[alpha]
+    assert fleet.ships[beta].current.stem == "guess-beta"
+
+
+def test_an_explicit_config_dir_takes_only_pins_inside_it(tmp_path):
+    from agent_panel.fleet import git_dir_of
+    from tests.test_session import write_pin
+    root, (alpha,) = repo_with_worktrees(tmp_path, names=("alpha",))
+    root, alpha = root.resolve(), alpha.resolve()
+    now = time.time()
+    cfg, other = tmp_path / "cfg", tmp_path / "other"
+    make_session(slug_dir(root, cfg), "guess", mtime=now - 100)
+    make_session(slug_dir(alpha, cfg), "guess-a", mtime=now - 100)
+    write_pin(git_dir_of(root), make_session(slug_dir(root, other), "elsewhere", mtime=now - 500), at=now - 500)
+    write_pin(git_dir_of(alpha), make_session(slug_dir(alpha, cfg), "pin-a", mtime=now - 500), at=now - 50)
+    fleet = Fleet(root, cfg)
+    assert fleet.poll(now).session_id == "guess"
+    assert fleet.ships[alpha].current.stem == "pin-a"

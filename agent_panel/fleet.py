@@ -19,7 +19,7 @@ from agent_panel.model import Agent
 from agent_panel.queuedata import UNREAD, UpNextView
 from agent_panel.rexstatus import (AGENT_REFRESH_S, REFRESH_S, RexStatus, claude_record, inbox_watching,
                                    state_fresh_s)
-from agent_panel.session import MAIN_RUNNING_S, Snapshot, Watcher, _epoch, resolve_project
+from agent_panel.session import MAIN_RUNNING_S, Pin, Snapshot, Watcher, _epoch, read_pin, resolve_project
 
 RESCAN_S = 5.0  # how often `git worktree list` is re-run
 
@@ -79,6 +79,25 @@ def git_landed(root: Path, branch: str | None, sha: str | None) -> bool:
     else:
         return False
     return branch != base.removeprefix("origin/") and _git_ok(root, "merge-base", "--is-ancestor", ref, base)
+
+
+def git_dir_of(checkout: Path) -> Path | None:
+    """A checkout's own git dir, from its `.git` alone (no subprocess, so cheap on every poll): the directory itself
+    in a main checkout, or the `gitdir: <path>` a linked worktree's `.git` file names (relative to the checkout).
+    None when there is neither."""
+    dot = Path(checkout) / ".git"
+    try:
+        if dot.is_dir():
+            return dot.resolve()
+        with open(dot, "rb") as f:
+            line = f.read(4096).decode("utf-8", "replace").splitlines()[0] if dot.is_file() else ""
+    except (OSError, IndexError):
+        return None
+    if not line.startswith("gitdir: "):
+        return None
+    gd = Path(line[len("gitdir: "):].strip())
+    gd = (Path(checkout) / gd) if not gd.is_absolute() else gd
+    return gd.resolve() if gd.is_dir() else None
 
 
 def _rename(snap: Snapshot, key: str, path: Path, controller: bool, other_repo: bool = False) -> list:
@@ -171,7 +190,8 @@ class Fleet:
         self.cwd = cwd.resolve()
         self.also_repos = list(also_repos)
         self.config_dir = config_dir
-        self.flagship = Watcher(lambda: resolve_project(self.cwd, config_dir, session=pinned), pinned=pinned)
+        self.flagship = Watcher(lambda: resolve_project(self.cwd, config_dir, session=pinned), pinned=pinned,
+                                pin=lambda: self._pin(self._own or self.cwd))
         self._list = list_worktrees
         self.ships: dict[Path, Watcher] = {}
         self.keys: dict[Path, str] = {}  # ship label and id prefix, kept for as long as the worktree is listed
@@ -189,6 +209,16 @@ class Fleet:
         self._listed: list[Path] = []  # agent paths __ships lists that git doesn't (they are ships too)
         self._also_mains: list[Path] = []  # each --also-repo's main checkout, from the last rescan
         self._repo_of: dict[Path, Path] = {}  # an --also-repo ship's path -> its repo's main checkout
+
+    def _pin(self, checkout: Path) -> Pin | None:
+        """The Stop hook's pin for a checkout (session.read_pin). With --config-dir, only a pin to a transcript in that
+        profile counts: the user chose the profile."""
+        pin = read_pin(git_dir_of(checkout))
+        if pin is not None and self.config_dir is not None:
+            projects = (Path(self.config_dir) / "projects").resolve()
+            if not pin.transcript.resolve().is_relative_to(projects):
+                return None
+        return pin
 
     @property
     def controller(self) -> bool:
@@ -244,7 +274,8 @@ class Fleet:
                 self.keys[p] = key
                 taken.add(key)
         self._projs = {p: resolve_project(p, self.config_dir) for p in paths}
-        self.ships = {p: self.ships.get(p) or Watcher(lambda p=p: self._projs[p]) for p in paths}
+        self.ships = {p: self.ships.get(p) or Watcher(lambda p=p: self._projs[p], pin=lambda p=p: self._pin(p))
+                      for p in paths}
         self._watch_landings(before, heads)
 
     def _strays(self, read: dict | None) -> list[Path]:

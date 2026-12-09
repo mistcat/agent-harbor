@@ -7,6 +7,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from typing import NamedTuple
 
 from agent_panel.model import Agent
 from agent_panel.queuedata import UpNextView
@@ -79,6 +80,38 @@ def pick_session(proj: Path, current: Path | None, now: float, quiet_s: float = 
     return current
 
 
+PIN_FILE = "agent-session-claude"  # in a checkout's git dir, written by agent-stop-hook at each turn end
+PIN_MAX_BYTES = 8192
+PIN_QUIET_S = 60  # as pick_session's quiet_s: a pinned transcript this quiet yields to one written after the pin
+
+
+class Pin(NamedTuple):
+    """The transcript a checkout's Claude last ended a turn in (from the Stop hook), and when the pin was written."""
+    transcript: Path
+    written_at: float
+
+
+def read_pin(git_dir: Path | None) -> Pin | None:
+    """The pin in a checkout's git dir, or None: no file, or not both lines (`session_id=<id>`, `transcript_path=<an
+    absolute .jsonl path>`). Read-only; the hook writes it with a rename, so it is never half written."""
+    if git_dir is None:
+        return None
+    f = Path(git_dir) / PIN_FILE
+    try:
+        with open(f, "rb") as fh:
+            raw = fh.read(PIN_MAX_BYTES + 1)
+        at = os.stat(f).st_mtime
+    except OSError:
+        return None
+    if len(raw) > PIN_MAX_BYTES:
+        return None
+    fields = dict(line.split("=", 1) for line in raw.decode("utf-8", "replace").splitlines() if "=" in line)
+    sid, path = fields.get("session_id", ""), fields.get("transcript_path", "")
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]*", sid) or not path.startswith("/") or not path.endswith(".jsonl"):
+        return None
+    return Pin(Path(path), at)
+
+
 def _break_cycles(kids: dict[str, list], ids: list[str], key) -> None:
     """Subagents whose parents claim each other in a loop never hang from main, so the tree would drop them.
     Move one agent of each loop under main, unlinked; the rest of the loop and its children hang from it."""
@@ -131,10 +164,12 @@ class Snapshot:
 
 
 class Watcher:
-    def __init__(self, proj: "Path | Callable[[], Path]", pinned: str | None = None):
+    def __init__(self, proj: "Path | Callable[[], Path]", pinned: str | None = None,
+                 pin: "Callable[[], Pin | None] | None" = None):
         # A callable is re-evaluated each poll, so a project dir that appears later is found.
         self._proj = proj
-        self.pinned = pinned
+        self.pinned = pinned  # --session: always that transcript
+        self._pin = pin  # the Stop hook's pin for this checkout (read_pin), asked each poll
         self.current: Path | None = None
         self._tails: dict[Path, Tail] = {}
         self._stats: dict[Path, FileStats] = {}
@@ -156,9 +191,18 @@ class Watcher:
     def poll(self, now: float | None = None) -> Snapshot | None:
         now = time.time() if now is None else now
         self.proj = self._proj() if callable(self._proj) else self._proj
+        pin = None
+        if not self.pinned and self._pin is not None:
+            try:
+                pin = self._pin()
+                pin = pin if pin is not None and pin.transcript.is_file() else None
+            except Exception:  # a pin that can't be read is no pin: the guess decides
+                pin = None
         if self.pinned:
             picked = self.proj / f"{self.pinned}.jsonl"
             picked = picked if picked.exists() else None
+        elif pin is not None:
+            picked = self._follow_pin(pin, now)
         else:
             picked = pick_session(self.proj, self.current, now)
         if picked is None:
@@ -239,6 +283,16 @@ class Watcher:
             agents[0].status, agents[0].watching = "running", False
         return Snapshot(main.stem, agents, shots, short_model(main_stats.advisor_model) if main_stats.advisor_model else None,
                         main_stats.turn_ended)
+
+    def _follow_pin(self, pin: Pin, now: float) -> Path:
+        """The pinned transcript, and its folder becomes the project dir. Only when another transcript there was
+        written after the pin file (a /clear: the hook moves the pin at the next turn end) and the pinned one has been
+        quiet PIN_QUIET_S does pick_session decide, as it would without a pin."""
+        self.proj = pin.transcript.parent
+        newer = any(f != pin.transcript and _mtime(f) > pin.written_at for f in self.proj.glob("*.jsonl"))
+        if newer and now - _mtime(pin.transcript) >= PIN_QUIET_S:
+            return pick_session(self.proj, self.current, now, PIN_QUIET_S) or pin.transcript
+        return pin.transcript
 
     @staticmethod
     def _agent(aid, parent, depth, label, agent_type, stats: FileStats, status, meta_model, linked) -> Agent:

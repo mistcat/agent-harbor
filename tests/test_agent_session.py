@@ -782,3 +782,93 @@ def test_hook_controller_role_skips_a_claude_under_claude(world, tmp_path):
     r = run([str(fake), "-c", f'"{fake}" -c "{inner}"; true'], None, e, input='{"session_id":"abc-123"}')
     assert r.returncode == 0, r.stderr
     assert not f.exists()
+
+
+# --- the transcript pin (agent-session-claude in the checkout's git dir) -------------------------
+
+PIN_INPUT = {"session_id": "abc-123", "transcript_path": "/cfg/projects/p/abc-123.jsonl"}
+PIN_TEXT = "session_id=abc-123\ntranscript_path=/cfg/projects/p/abc-123.jsonl\n"
+
+
+def pin_file(checkout):
+    return Path(git_in(checkout, "rev-parse", "--absolute-git-dir")) / "agent-session-claude"
+
+
+def test_hook_pins_the_agents_transcript(world, tmp_path):
+    wt, box = managed_worktree(tmp_path)
+    r = hook(world.env, json.dumps({**PIN_INPUT, "last_assistant_message": "done"}), CLAUDE_PROJECT_DIR=str(wt))
+    assert r.returncode == 0
+    assert pin_file(wt).read_text() == PIN_TEXT
+    assert len(list(box.iterdir())) == 1  # the report is written as before
+    assert not list(pin_file(wt).parent.glob("agent-session-claude.*"))  # no temp file left
+
+
+def test_hook_pins_with_an_env_identity_too(world, tmp_path):
+    wt, _ = managed_worktree(tmp_path)
+    r = hook(world.env, json.dumps(PIN_INPUT), CLAUDE_PROJECT_DIR=str(wt), AGENT_SESSION_NAME="a1",
+             AGENT_SESSION_INBOX=str(tmp_path / "envbox"))
+    assert r.returncode == 0
+    assert pin_file(wt).read_text() == PIN_TEXT
+
+
+def test_hook_pins_even_without_a_message_or_when_standing_down(world, tmp_path):
+    wt, box = managed_worktree(tmp_path)
+    r = hook(world.env, json.dumps(PIN_INPUT), CLAUDE_PROJECT_DIR=str(wt))
+    assert r.returncode == 0 and not box.exists()  # no message, no report
+    assert pin_file(wt).read_text() == PIN_TEXT
+    pin_file(wt).unlink()
+    project_with_hook(wt, '"$CLAUDE_PROJECT_DIR"/bin/agent-stop-hook', "settings.json")
+    r = hook(world.env, json.dumps({**PIN_INPUT, "last_assistant_message": "x"}), CLAUDE_PROJECT_DIR=str(wt))
+    assert r.returncode == 0 and not box.exists()  # stood down: the project's own copy reports
+    assert pin_file(wt).read_text() == PIN_TEXT
+
+
+def test_hook_pins_the_controllers_transcript_in_the_main_git_dir(world, tmp_path):
+    wt, _ = managed_worktree(tmp_path)
+    main = tmp_path / "proj"
+    f = tmp_path / "state" / "controller-claude-id"
+    r = hook(world.env, json.dumps(PIN_INPUT), CLAUDE_PROJECT_DIR=str(main), AGENT_SESSION_ROLE="controller",
+             AGENT_SESSION_CONTROLLER_ID_FILE=str(f))
+    assert r.returncode == 0
+    assert f.read_text() == "abc-123\n"  # as before
+    assert pin_file(main).read_text() == PIN_TEXT
+    assert not pin_file(wt).exists()
+
+
+def test_hook_from_another_block_does_not_move_the_pin(world, tmp_path):
+    """A second Claude in the worktree's Tests tab has its own REX_BLOCK: it must not take the ship's pin."""
+    wt, _ = managed_worktree(tmp_path)
+    gitdir = pin_file(wt).parent
+    (gitdir / "agent-session-claude-block").write_text("block:claude\n")
+    pin_file(wt).write_text("session_id=old\ntranscript_path=/cfg/projects/p/old.jsonl\n")
+    r = hook(world.env, json.dumps(PIN_INPUT), CLAUDE_PROJECT_DIR=str(wt), REX_BLOCK="block:other")
+    assert r.returncode == 0
+    assert pin_file(wt).read_text() == "session_id=old\ntranscript_path=/cfg/projects/p/old.jsonl\n"
+    r = hook(world.env, json.dumps(PIN_INPUT), CLAUDE_PROJECT_DIR=str(wt), REX_BLOCK="block:claude")
+    assert pin_file(wt).read_text() == PIN_TEXT
+
+
+@pytest.mark.parametrize("bad", [{"transcript_path": "rel/abc.jsonl"}, {"transcript_path": "/x/abc.txt"},
+                                 {"transcript_path": "/x/a\nb.jsonl"}, {"transcript_path": ""},
+                                 {"session_id": "../x"}, {"session_id": ""}, {"session_id": "a b"}])
+def test_hook_rejects_a_relative_or_odd_transcript_path(world, tmp_path, bad):
+    wt, _ = managed_worktree(tmp_path)
+    r = hook(world.env, json.dumps({**PIN_INPUT, **bad}), CLAUDE_PROJECT_DIR=str(wt))
+    assert r.returncode == 0
+    assert not pin_file(wt).exists()
+
+
+def test_hook_pins_nothing_for_a_claude_under_claude(world, tmp_path):
+    """A `claude -p` run from inside an agent's Claude shares its worktree, identity and REX_BLOCK: only the
+    claude-ancestors guard tells them apart."""
+    wt, _ = managed_worktree(tmp_path)
+    nest = tmp_path / "nest"
+    nest.mkdir()
+    fake = nest / "claude"
+    fake.symlink_to("/bin/bash")
+    e = {k: v for k, v in world.env.items() if not k.startswith("AGENT_SESSION_")}
+    e["CLAUDE_PROJECT_DIR"] = str(wt)
+    inner = f"'{HOOK}'; true"
+    r = run([str(fake), "-c", f'"{fake}" -c "{inner}"; true'], None, e, input=json.dumps(PIN_INPUT))
+    assert r.returncode == 0, r.stderr
+    assert not pin_file(wt).exists()

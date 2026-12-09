@@ -86,7 +86,11 @@ agent's)` and tears down the rest.
 ## Reporting back: the Stop hook
 
 Agents report back through a Claude Code Stop hook. `agent-stop-hook` does nothing unless `agent-session`
-started the Claude, so wire it once in your user-level Claude settings:
+started the Claude, so wire it once in your user-level Claude settings. At each turn end it also writes two lines,
+`session_id=<id>` and `transcript_path=<path>`, to `agent-session-claude` in the checkout's git dir (an agent's or
+the controller's), so agent-panel follows that Claude's own transcript. It skips that file for a Claude started
+under another Claude, and for a Claude in another block than the one `new` or `controller` saved
+(`agent-session-claude-block`), such as a second Claude in the Tests tab:
 
 ```json
 {

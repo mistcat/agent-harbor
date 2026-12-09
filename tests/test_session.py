@@ -438,3 +438,86 @@ def test_the_root_carries_the_line_its_turn_ended_with(tmp_path):
     write_jsonl(tmp_path / "sess1.jsonl", [e])
     root = Watcher(tmp_path).poll().agents[0]
     assert root.last_message == "Merged the fix."
+
+
+# ---- the Stop hook's pin (<git dir>/agent-session-claude) ----
+
+from agent_panel.session import Pin, read_pin
+
+
+def write_pin(git_dir: Path, transcript: Path, at: float | None = None) -> Path:
+    f = git_dir / "agent-session-claude"
+    f.write_text(f"session_id={transcript.stem}\ntranscript_path={transcript}\n")
+    if at is not None:
+        os.utime(f, (at, at))
+    return f
+
+
+def test_read_pin(tmp_path):
+    gd = tmp_path / "gd"
+    gd.mkdir()
+    assert read_pin(gd) is None and read_pin(None) is None
+    t = tmp_path / "cfg" / "projects" / "p" / "abc.jsonl"
+    f = write_pin(gd, t, at=1000)
+    assert read_pin(gd) == Pin(t, 1000.0)
+    for bad in ("session_id=abc\n", f"transcript_path={t}\n", "session_id=abc\ntranscript_path=rel/abc.jsonl\n",
+                "session_id=abc\ntranscript_path=/x/abc.txt\n"):
+        f.write_text(bad)
+        assert read_pin(gd) is None, bad
+
+
+def test_pinned_transcript_beats_a_newer_one_in_another_profile(tmp_path):
+    """The guess takes the newest transcript among the profiles; the pin names the one this ship's Claude writes."""
+    pinned = make_session(tmp_path / ".claude-work" / "projects" / "p", "mine", mtime=1000)
+    make_session(tmp_path / ".claude" / "projects" / "p", "other", mtime=2000)
+    gd = tmp_path / "gd"
+    gd.mkdir()
+    write_pin(gd, pinned, at=1000)
+    w = Watcher(tmp_path / ".claude" / "projects" / "p", pin=lambda: read_pin(gd))
+    snap = w.poll(now=2001)
+    assert snap.session_id == "mine"
+    assert w.proj == pinned.parent
+
+
+def test_pin_yields_to_a_newer_transcript_after_the_quiet_time(tmp_path):
+    """After /clear Claude writes a new transcript, and the pin only moves at the next turn end: a transcript written
+    after the pin file wins once the pinned one has been quiet 60 s, as pick_session would decide."""
+    proj = tmp_path / "proj"
+    pinned = make_session(proj, "old", mtime=1000)
+    gd = tmp_path / "gd"
+    gd.mkdir()
+    write_pin(gd, pinned, at=1000)
+    make_session(proj, "new", mtime=1050)
+    assert Watcher(proj, pin=lambda: read_pin(gd)).poll(now=1030).session_id == "old"   # pinned quiet 30 s
+    assert Watcher(proj, pin=lambda: read_pin(gd)).poll(now=1061).session_id == "new"   # quiet 61 s
+
+
+def test_pin_holds_against_an_older_newer_file(tmp_path):
+    """A transcript written before the pin file (an older conversation touched again) never beats it."""
+    proj = tmp_path / "proj"
+    pinned = make_session(proj, "mine", mtime=1000)
+    make_session(proj, "other", mtime=1500)
+    gd = tmp_path / "gd"
+    gd.mkdir()
+    write_pin(gd, pinned, at=2000)
+    assert Watcher(proj, pin=lambda: read_pin(gd)).poll(now=5000).session_id == "mine"
+
+
+def test_missing_pinned_file_falls_back_to_the_guess(tmp_path):
+    proj = tmp_path / "proj"
+    make_session(proj, "guess", mtime=1000)
+    gd = tmp_path / "gd"
+    gd.mkdir()
+    write_pin(gd, proj / "gone.jsonl", at=1000)
+    assert Watcher(proj, pin=lambda: read_pin(gd)).poll(now=1001).session_id == "guess"
+    assert Watcher(proj, pin=lambda: 1 / 0).poll(now=1001).session_id == "guess"  # a failing pin is no pin
+
+
+def test_session_flag_beats_the_pin(tmp_path):
+    proj = tmp_path / "proj"
+    make_session(proj, "chosen", mtime=1000)
+    other = make_session(proj, "pinned", mtime=1000)
+    gd = tmp_path / "gd"
+    gd.mkdir()
+    write_pin(gd, other, at=1000)
+    assert Watcher(proj, pinned="chosen", pin=lambda: read_pin(gd)).poll(now=1001).session_id == "chosen"
