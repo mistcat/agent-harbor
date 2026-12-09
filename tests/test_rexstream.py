@@ -580,7 +580,7 @@ def live_fleet(world, rex_bin):
     def runner(argv, **kw):
         if argv[1:2] == ["__ships"]:
             calls["n"] += 1
-        from agent_panel.rexstatus import run_bounded
+        from agent_panel.launcher import run_bounded
         return run_bounded(argv, **kw)
     live = RexLive(RexStatus(runner=runner, exe=str(SESSION), env=world.env, background=False), rex=rex_bin)
     return Fleet(world.repo, cfg, rex=live), live, calls

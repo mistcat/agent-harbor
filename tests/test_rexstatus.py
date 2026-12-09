@@ -159,7 +159,7 @@ def test_agent_panel_sees_its_own_flagship_blocked(tmp_path):
 
 
 def test_run_bounded_stops_the_whole_group_on_timeout(tmp_path):
-    from agent_panel.rexstatus import run_bounded
+    from agent_panel.launcher import run_bounded
     marker = tmp_path / "child-survived"
     # The child (as `rex do` under the launcher) must stop with its parent: it would write the marker after 1.5 s.
     script = f"(sleep 1.5; touch {marker}) & wait"
@@ -173,18 +173,18 @@ def test_run_bounded_stops_the_whole_group_on_timeout(tmp_path):
 
 
 def test_agent_session_is_found_beside_the_panel_when_not_on_path(tmp_path, monkeypatch):
-    from agent_panel import rexstatus
+    from agent_panel import launcher as launcher_mod
     bin_dir = tmp_path / "venv" / "bin"
     bin_dir.mkdir(parents=True)
     (bin_dir / "agent-panel").write_text("")
     launcher = bin_dir / "agent-session"
     launcher.write_text("#!/bin/sh\n")
     launcher.chmod(0o755)
-    monkeypatch.setattr(rexstatus.shutil, "which", lambda name: None)
-    monkeypatch.setattr(rexstatus.sys, "argv", [str(bin_dir / "agent-panel")])
+    monkeypatch.setattr(launcher_mod.shutil, "which", lambda name: None)
+    monkeypatch.setattr(launcher_mod.sys, "argv", [str(bin_dir / "agent-panel")])
     assert RexStatus().exe == str(launcher)
-    monkeypatch.setattr(rexstatus.sys, "argv", [str(tmp_path / "elsewhere" / "agent-panel")])
-    monkeypatch.setattr(rexstatus.sys, "executable", str(tmp_path / "nowhere" / "python"))
+    monkeypatch.setattr(launcher_mod.sys, "argv", [str(tmp_path / "elsewhere" / "agent-panel")])
+    monkeypatch.setattr(launcher_mod.sys, "executable", str(tmp_path / "nowhere" / "python"))
     assert RexStatus().exe is None
 
 
@@ -873,18 +873,18 @@ def test_a_failed_wide_read_without_usage_is_one_call(tmp_path):
 
 def test_the_launcher_beside_the_panel_beats_the_one_on_path(tmp_path, monkeypatch):
     """A panel and a launcher from two installs disagree about __ships: the panel's own install comes first."""
-    from agent_panel import rexstatus
+    from agent_panel import launcher as launcher_mod
     bin_dir = tmp_path / "venv" / "bin"
     bin_dir.mkdir(parents=True)
     (bin_dir / "agent-panel").write_text("")
     launcher = bin_dir / "agent-session"
     launcher.write_text("#!/bin/sh\n")
     launcher.chmod(0o755)
-    monkeypatch.setattr(rexstatus.shutil, "which", lambda name: "/elsewhere/bin/agent-session")
-    monkeypatch.setattr(rexstatus.sys, "argv", [str(bin_dir / "agent-panel")])
+    monkeypatch.setattr(launcher_mod.shutil, "which", lambda name: "/elsewhere/bin/agent-session")
+    monkeypatch.setattr(launcher_mod.sys, "argv", [str(bin_dir / "agent-panel")])
     assert RexStatus().exe == str(launcher)
-    monkeypatch.setattr(rexstatus.sys, "argv", [str(tmp_path / "other" / "agent-panel")])
-    monkeypatch.setattr(rexstatus.sys, "executable", str(tmp_path / "nowhere" / "python"))
+    monkeypatch.setattr(launcher_mod.sys, "argv", [str(tmp_path / "other" / "agent-panel")])
+    monkeypatch.setattr(launcher_mod.sys, "executable", str(tmp_path / "nowhere" / "python"))
     assert RexStatus().exe == "/elsewhere/bin/agent-session"
 
 
