@@ -472,3 +472,25 @@ def test_a_block_without_a_time_is_logged_once_per_episode():
     startup = ShipsLog()
     feed(startup, snap(ship("a2", "blocked", msg="at start")))
     assert [e.line for e in startup.newest()] == ["a2 blocked: at start"]
+
+
+def test_checkin_lines_drop_simple_markdown():
+    """Claude's messages are Markdown; the log is one plain line (the live check saw `Your answer: **Red**`)."""
+    from agent_panel.shipslog import plain
+    assert plain("Your answer: **Red**") == "Your answer: Red"
+    assert plain("__Done__, see *notes* and _this_") == "Done, see notes and this"
+    assert plain("Ran `pytest -q`: all green") == "Ran pytest -q: all green"
+    assert plain("## Summary") == "Summary"
+    assert plain("- first point") == "first point"
+    assert plain("1. Built it") == "Built it"
+    assert plain("> quoted") == "quoted"
+    assert plain("See [the PR](https://example.com/pr/1) now") == "See the PR now"
+    # Not Markdown: snake_case, a lone star, arithmetic and globs stay as they are.
+    assert plain("renamed my_var_name in a*b and *.py") == "renamed my_var_name in a*b and *.py"
+    assert plain("2 * 3 = 6") == "2 * 3 = 6"
+
+
+def test_a_checkin_line_is_plain(tmp_path):
+    from agent_panel.shipslog import _checkin
+    assert _checkin("a1", "Your answer: **Red**") == "a1 checked in: Your answer: Red"
+    assert _checkin("a1", "**") == "a1 checked in"  # nothing left: the bare form

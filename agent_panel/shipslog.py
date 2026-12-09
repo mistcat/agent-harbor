@@ -11,6 +11,7 @@ ShipsLog is fed snapshots (like sound.FleetCalls) and keeps the last LOG_KEEP ev
 It follows the sounds' baseline rule: what the panel finds when it starts (the first snapshot, and the first one
 with a Rex read) is not news. Ships blocked at that point are listed, timed from when they blocked, but not as new
 events. Events from before the panel started are not reconstructed."""
+import re
 from collections import deque
 from dataclasses import dataclass, field
 
@@ -159,7 +160,29 @@ class ShipsLog:
             self._ships.pop(key, None)
 
 
+_LEAD = re.compile(r"^\s*(?:#{1,6}\s+|>\s*|[-*+]\s+|\d+[.)]\s+)")  # a heading, quote or list marker
+_LINK = re.compile(r"\[([^\]]+)\]\([^)\s]*\)")
+_CODE = re.compile(r"`([^`]+)`")
+_STRONG = re.compile(r"(\*\*|__)(?=\S)(.+?)(?<=\S)\1")
+# A single * or _ only around a word, never inside one (snake_case, a*b, *.py) or with spaces inside (2 * 3).
+_EM = re.compile(r"(?<![\w*])([*_])(?=[^\s*_])([^*_\n]*?[^\s*_])\1(?![\w*])")
+
+
+def plain(text: str) -> str:
+    """One line of Markdown as plain text, for the log: links, inline code, bold and italics keep their words, and a
+    leading heading, quote or list marker goes. Anything that isn't clearly Markdown is left as it is."""
+    text = _LEAD.sub("", text, count=1)
+    text = _LINK.sub(r"\1", text)
+    text = _CODE.sub(r"\1", text)
+    text = _STRONG.sub(r"\2", text)
+    text = _EM.sub(r"\2", text)
+    return " ".join(text.split())
+
+
 def _checkin(key: str, message: str | None) -> str:
+    message = plain(message) if message else None
+    if message is not None and not message.strip("*_`# "):  # only markup: nothing to say
+        message = None
     return f"{key} checked in: {message}" if message else f"{key} checked in"
 
 

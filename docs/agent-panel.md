@@ -182,7 +182,7 @@ pier, and it isn't drawn below 50 columns.
 
 | Event | Line |
 | --- | --- |
-| A ship's turn ended | `14:44 ✓ feat-23 checked in: <first line of its last message>` |
+| A ship's turn ended | `14:44 ✓ feat-23 checked in: <first line of its last message, as plain text>` |
 | A ship turned blocked | `14:46 ⚑ def-41 blocked: <question>`, red while that same question waits |
 | An agent's merged worktree went away | `14:31 ⚓ feat-19 merged` |
 | A worktree appeared | `14:02 ⛵ feat-27 launched` |
