@@ -115,7 +115,14 @@ You rarely type the `agent-session` commands yourself. The controller runs them,
 **Watch**
 - A table of every agent and subagent: model, effort, token burn and status.
 - A harbor where each agent is a boat. Boat size follows token burn, finished subagents moor at a pier, and the
-  captain fires a cannon when the controller calls its advisor.
+  captain fires a cannon when the controller calls its advisor. Reading it at a glance:
+  - **Sailing with a wake:** working. **Anchored and snoozing:** idle. **A red flag:** blocked on a question or a
+    permission prompt.
+  - **The pier** at the right end of the bottom lane: finished subagents moor there, stacked like a deck of cards
+    with the newest on top, and `+N` counts the ones under the pile.
+  - **The coal pile** on the quay (controller's panel, with a queue): the fuel left for the fleet. It grows in three
+    sizes with the queue's unstarted items (1 or 2, 3 to 5, 6 or more). When it runs low, Up next says how to feed
+    it.
 - The whole fleet beside the controller: every worktree agent sails as its own ship, labelled with its ticket id
   (`feat-23`, `def-127`) or its name's first word. When two ships' names start alike, each label adds words until
   it is unique (`deps-gems`, `deps-playwr`), so each boat reads like its Rex session. `--also-repo` adds another
