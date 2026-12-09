@@ -248,7 +248,7 @@ def test_up_nexts_extra_lines_come_last():
 
 def sweep():
     """Every pane height and table height, item and event count, layout and Up next want."""
-    for height in range(0, 42):
+    for height in range(0, 52):
         for tree_h in (0, 1, 2, 5, 12):
             for n in (0, 1, 2, 4, 9):
                 for events in (0, 1, 2, 5, 50):
@@ -266,7 +266,7 @@ def test_with_no_up_next_the_budget_is_the_bands():
 def test_up_next_never_costs_the_harbor_your_turn_or_the_log():
     for args, (band0, turn0, log0) in sweep():
         height, tree_h, _, turn_min, _, _, log_min, side = args
-        for un_want in (2, 3, 4, MAX_LINES + 1):
+        for un_want in range(2, MAX_LINES + 2):
             band, turn, log, un = budget(*args, un_want)
             harbor = lambda rows: height - 1 - tree_h - rows >= MIN_HARBOR_ROWS
             assert harbor(band + un) == harbor(band0), (args, un_want)  # the harbor shows exactly as before
@@ -275,6 +275,8 @@ def test_up_next_never_costs_the_harbor_your_turn_or_the_log():
             assert un == 0 or 2 <= un <= un_want, (args, un_want)
             assert band0 == 0 or band + un <= band_rows(height, tree_h, max(height, 0), turn_min, args[4])
             assert un == 0 or band0 > 0  # never without the band
+            # Up next's extra lines come last: only once Your turn and the log have their wants.
+            assert un <= 2 or (turn == args[2] and log in (0, args[5])), (args, un_want)
 
 
 # ---- the header's cues (Task 16): shown only while Up next is hidden ----
