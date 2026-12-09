@@ -20,7 +20,7 @@ class Boat:
     tier: str
     flagship: bool = False
     label: str = ""  # the owning ship's name, shown under the hull when there are several ships
-    labelled: bool = False  # the harbor shows label rows (see `labelled`), so the hull sits a row higher
+    labelled: bool = False  # the harbor shows label rows (see `lanes.labelled`), so the hull sits a row higher
 
 
 def footprint(flagship: bool, boat_tier: str, label: str = "") -> int:
