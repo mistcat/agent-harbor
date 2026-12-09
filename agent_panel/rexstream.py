@@ -147,6 +147,10 @@ class RexLive:
         self._backoff = 0
         self._retry_at = -math.inf
         self._roots: dict[Path, _Root] = {}
+        # Claude exits the stream saw, by session: (the block that exited, its code). Claude's block closes when its
+        # program exits, so the snapshots after it show no block and no code: the code is put back on them until the
+        # session has a Claude block again.
+        self._exits: dict[str, tuple[str, int | None]] = {}
 
     # ---- the surface Fleet uses ----
 
@@ -292,11 +296,23 @@ class RexLive:
                 _apply_to(view, line)
             except Exception:
                 continue
+        self._mark_exits(view)
         r.view, r.status_serial = view, serial
         r.buffer.clear()
         r.serial += 1
         r.landed_at = now
         r.fresh_at = now - (age or 0.0)
+
+    def _mark_exits(self, view: dict) -> None:
+        """Put each remembered Claude exit back on its ship when a snapshot shows the session open with no Claude
+        block; forget it once the session has a Claude block again (a resumed Claude) or no longer has a ship."""
+        for sid, (block, code) in list(self._exits.items()):
+            ship = _ship(view, sid)
+            if ship is None or ship.get("claude_block") is not None:
+                if ship is not None or not any(_ship(r.view, sid) for r in self._roots.values() if r.view):
+                    del self._exits[sid]
+                continue
+            ship["exit_code"] = code
 
     def _serve(self, r: _Root, now: float) -> dict | None:
         if r.view is None or r.fresh_at is None or now - r.fresh_at > STALE_S:
@@ -314,6 +330,13 @@ class RexLive:
             return
         if kind not in ("status", "status_removed", "exit", "session", "changed"):
             return  # a heartbeat, or a line type this panel doesn't know
+        if kind == "exit" and isinstance(line.get("sid"), str) and isinstance(line.get("block"), str):
+            for r in self._roots.values():
+                ship = _ship(r.view, line["sid"], line["block"]) if r.view is not None else None
+                if ship is not None:  # Claude's own block: its exit is remembered for the snapshots after it
+                    code = line.get("code")
+                    self._exits[line["sid"]] = (line["block"], code if isinstance(code, int)
+                                                and not isinstance(code, bool) else None)
         for r in self._roots.values():
             if kind in REPLAYED:
                 r.buffer.append(line)  # a full buffer drops its oldest line: the newest state always replays

@@ -811,3 +811,30 @@ def test_a_line_from_another_block_of_a_known_session_asks_for_a_snapshot(tmp_pa
     live.read(root)
     assert ships_calls(run) == 2
     assert alpha_of(live.read(root))["claude_block"] == "blk-alpha"  # applied to nothing: the snapshot decides
+
+
+def test_the_exit_code_survives_the_snapshots_after_the_exit(tmp_path):
+    """Claude's block has no exit option: once Claude exits, Rex reports child_exited with its code, then the block
+    goes. The snapshots after that show no block and carry no code (only the stream saw it): the code must stay on
+    the row ("Claude exited (0)") until a new Claude block appears."""
+    root, cfg, run, clock, live = make(tmp_path, {"alpha": ship_status("working", at(1))})
+    fleet = Fleet(root, cfg, rex=live)
+    fleet.poll()
+    stream = FakeStream.made[0]
+    stream.push({"t": "hello", "v": 1})
+    fleet.poll()
+    stream.push({"t": "exit", "sid": "sid-alpha", "block": "blk-alpha", "code": 0})
+    data = json.loads(run.out)
+    alpha_of(data)["claude_block"], alpha_of(data)["status"] = None, None  # what Rex says once the block is gone
+    run.out = json.dumps(data)
+    for _ in range(int(RESYNC_S / RESNAP_MIN_S) + 5):  # the exit's own resnapshot, then a resync past a minute
+        clock.tick(RESNAP_MIN_S)
+        stream.push({"t": "hb"})
+        a = next(a for a in fleet.poll().agents if a.label == "alpha")
+        assert (a.claude_gone, a.exit_code) == (True, 0), live.serial(root)
+    alpha_of(data)["claude_block"] = "blk-resumed"  # `controller` resumed Claude into a new block
+    run.out = json.dumps(data)
+    stream.push({"t": "session", "sid": "sid-alpha", "what": "label"})
+    clock.tick(RESNAP_MIN_S)
+    a = next(a for a in fleet.poll().agents if a.label == "alpha")
+    assert (a.claude_gone, a.exit_code) == (False, None)
