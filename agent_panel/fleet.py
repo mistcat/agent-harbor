@@ -345,10 +345,13 @@ class Fleet:
         if self.rex is None or listed is None:
             self._gone.pop(path, None)
             return False
+        serial = self.rex.serial(self._repo_of.get(path, self._main))
         code = listed.get("exit_code")
         if listed.get("open") is True and listed.get("claude_block") is None and isinstance(code, int):
-            return True  # a stream saw Claude's program exit: no need to wait for a second read
-        serial = self.rex.serial(self._repo_of.get(path, self._main))
+            # A stream saw Claude's program exit: no need to wait for a second read. Counted as two, so the reads
+            # after it (no block, and no exit code: only the stream saw it) keep it on.
+            self._gone[path] = (serial, 2)
+            return True
         last, count = self._gone.get(path, (-1, 0))
         if serial != last:
             read = "tabs" not in listed or isinstance(listed.get("tabs"), dict)

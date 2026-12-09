@@ -731,3 +731,24 @@ def test_an_agents_panel_is_never_busier_than_its_poll(tmp_path):
         FakeStream.made[0].push({"t": "changed", "sid": "sid-alpha", "block": "blk-tests"})
         live.read(root, AGENT_REFRESH_S)
     assert ships_calls(run) <= 1 + 30 / AGENT_REFRESH_S
+
+
+def test_claude_exited_stays_through_the_next_snapshots(tmp_path):
+    """After an exit line, the next __ships snapshot shows the session open with no Claude block but no exit code
+    (only the stream saw it): Claude exited must not flicker off until two more reads."""
+    root, cfg, run, clock, live = make(tmp_path, {"alpha": ship_status("working", at(1))})
+    fleet = Fleet(root, cfg, rex=live)
+    fleet.poll()
+    stream = FakeStream.made[0]
+    stream.push({"t": "hello", "v": 1})
+    fleet.poll()
+    stream.push({"t": "exit", "sid": "sid-alpha", "block": "blk-alpha", "code": 3})
+    assert next(a for a in fleet.poll().agents if a.label == "alpha").claude_gone
+    data = json.loads(run.out)
+    alpha_of(data)["claude_block"], alpha_of(data)["status"] = None, None
+    run.out = json.dumps(data)
+    for _ in range(6):  # resnapshots: each shows no block and no exit code
+        clock.tick(RESNAP_MIN_S)
+        stream.push({"t": "session", "sid": "sid-alpha", "what": "label"})
+        a = next(a for a in fleet.poll().agents if a.label == "alpha")
+        assert a.claude_gone, live.serial(root)
