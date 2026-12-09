@@ -3,7 +3,8 @@
 ## Next
 
 The open work, in the order to do it. `agent-session queue` reads this table: the top rows are Up next in the
-panel. A row is finished when its Status starts with `done`. Reorder rows to change the priority.
+panel. A row is finished when its Status starts with `done`. Reorder rows to change the priority; new
+features and defects go into this table too.
 
 | ID | Title | Status | Done in | Epic | After | Description |
 |---|---|---|---|---|---|---|
@@ -15,13 +16,6 @@ panel. A row is finished when its Status starts with `done`. Reorder rows to cha
 | feat-6 | A lighthouse | | | sky | feat-5 | Lit with a turning beam while the inbox follower's heartbeat is fresh, dark when nothing watches. |
 | def-1 | Closed PRs are rechecked every 5 minutes for good | | | queue | | Known limit from the queue's PR lookups: a closed PR is never final, so each one is looked up every 300 s, and their number only grows. Cap it like merged PRs (hourly). |
 | def-2 | Ship's log loose ends | | | panel | | A check-in seen only through Rex `done` logs a line but rings no cannon; an `--also-repo` ship already blocked when its first Rex read lands is logged as a new event. |
-
-## Later
-
-Not yet in order. Move a row into the Next table when it's time.
-
-| ID | Title | Status | Done in | Epic | After | Description |
-|---|---|---|---|---|---|---|
 | feat-7 | Boat placement as one rule | | | harbor | | Try a boat's old place, then the nearest clear spot in its lane without passing a neighbour, then a fresh spot, for grown boats before newcomers. Two attempts on 2026-12-07 each brought regressions and were taken out. Today a wider label just makes a wider boat. |
 | def-3 | Label edge cases | | | harbor | | A worktree named exactly `deps-playwr` beside `deps-playwright` gets a number though its own name is unique; a one-word name longer than 11 characters reads `agent` and clashes with a real `agent` worktree. `harbor.py` still re-exports names that now live in `labels.py`. |
 | def-4 | Heartbeat loose ends | | | inbox | | The path rule lives in bash and in Python (a test pins them together); the file sits beside the inbox, so a configured inbox inside a repo gets a file next to it; a follower killed between writing its temp file and the `mv` leaves a temp file behind; an inbox override the panel doesn't share shows "not watching" for good. |
