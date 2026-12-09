@@ -208,7 +208,7 @@ def test_fps_for():
 
 
 # ---- Task 8: flotillas ----
-from agent_panel.harbor import SLOT_W
+from agent_panel.lanes import SLOT_W
 
 
 def fleet(child_status="running", parent_status="running"):
@@ -559,7 +559,8 @@ import random
 import pytest
 
 from agent_panel.boats import sprite_key, sprite_width
-from agent_panel.harbor import LANE_H, _bob, dock_size, dock_x, docked
+from agent_panel.harbor import docked
+from agent_panel.lanes import LANE_H, _bob, dock_size, dock_x
 
 
 def crowd(n_subs, ships=3, seed=1):
@@ -581,7 +582,8 @@ def crowd(n_subs, ships=3, seed=1):
 def rect(b, height, frame):
     """(x0, y0, x1, y1) of the cells a boat covers in a rendered frame: its sprite, and its label row under
     the hull when the harbor shows label rows."""
-    from agent_panel.harbor import footprint, hull_row
+    from agent_panel.harbor import footprint
+    from agent_panel.lanes import hull_row
     sprite = SPRITES[sprite_key(b.flagship, b.tier)]
     lab = b.labelled
     bob = _bob(b.agent_id, frame, sprite)
@@ -692,7 +694,8 @@ def test_the_docked_and_overflow_counts_never_overwrite_each_other():
 
 
 # ---- Ship labels ----
-from agent_panel.harbor import FLAGSHIP_LABEL, labelled, ship_labels
+from agent_panel.harbor import FLAGSHIP_LABEL, ship_labels
+from agent_panel.lanes import labelled
 from agent_panel.labels import CLASH_LABEL_MAX, TICKET
 
 
@@ -828,7 +831,7 @@ def test_a_label_is_never_empty(names):
 
 def test_hull_height_follows_the_harbors_label_rows_not_the_boats_label_text():
     from agent_panel.effects import gunport
-    from agent_panel.harbor import hull_row
+    from agent_panel.lanes import hull_row
     ags = ships("harbor-prune")
     boats, _ = layout(ags, 100, 17, {})
     main = boats["main"]
@@ -1019,7 +1022,7 @@ def test_the_pile_sits_on_the_quay_and_never_covers_a_boat():
 
 
 def test_no_pile_below_the_label_width():
-    from agent_panel.harbor import LABEL_MIN_W
+    from agent_panel.lanes import LABEL_MIN_W
     ags = agents(2)
     boats, _ = layout(ags, LABEL_MIN_W - 1, 10, {})
     assert render_harbor(ags, boats, LABEL_MIN_W - 1, 10, 0, coal=6) == render_harbor(ags, boats, LABEL_MIN_W - 1, 10, 0)

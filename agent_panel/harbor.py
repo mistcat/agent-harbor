@@ -6,18 +6,14 @@ from rich.text import Text
 
 from agent_panel.boats import EMBLEM, SAIL, SPRITES, STERN_W, mirror, sprite_key, sprite_width, tier
 from agent_panel.colors import model_color
+from agent_panel.lanes import (LABEL_MIN_W, LABEL_STYLE, PILE_STEP, SLOT_W, _bob, _lanes, dock_size, dock_x, hull_row,
+                               labelled, lane_width)
 from agent_panel.labels import (  # noqa: F401  re-exported: the naming code moved to labels.py
     CREW_LABEL, FLAGSHIP_LABEL, LABEL_MAX, ROLES, SHIP_LABEL, TICKET, _ship_word, _words, boat_label, role, ship_labels)
 from agent_panel.model import Agent
 
 SPEED = 6.0  # cells per second for a running boat
 WAKE = "~-."  # nearest to farthest behind the hull
-LANE_H = 7  # tallest sprite plus a row of clear water above it
-SLOT_W = 10  # widest sprite plus a gap
-PILE_STEP = 3  # docked boats fan out like a deck of cards, this many columns apart: a covered card shows \_/
-PILE_W = 7  # the widest subagent sprite: the first card of the pile
-LABEL_MIN_W = 50  # narrower harbors drop the labels first
-LABEL_STYLE = "dim"
 CAPTAIN_COLOR = "yellow"  # the skull; not used by any model family
 HAT_STYLE = "bold bright_white"
 CAPTAIN_W = STERN_W
@@ -118,48 +114,6 @@ def captain_pose(agents: list[Agent], flash: bool) -> str:
 def _captain_lines(pose: str, direction: int) -> list[str]:
     lines = _CAPTAIN[pose]
     return lines if direction > 0 else mirror(lines)
-
-
-def _lanes(width: int, height: int, labelled: bool = False) -> tuple[int, int]:
-    return max(0, (height - 1) // lane_h(labelled)), max(0, width // SLOT_W)
-
-
-def lane_h(labelled: bool) -> int:
-    """A lane's rows: with labels, one more for the label row under the hulls."""
-    return LANE_H + labelled
-
-
-def hull_row(height: int, lane: int, labelled: bool) -> int:
-    """The grid row of a lane's hulls (bob lifts a sprite above it); its label row is the one below."""
-    return (height - 2) - lane * lane_h(labelled) - labelled
-
-
-def labelled(agents: list[Agent], width: int, height: int) -> bool:
-    """Labels show with more than one ship, at LABEL_MIN_W columns and up, and only while the harbor still has
-    a lane with them and their extra row per lane doesn't cost it one of its first two lanes."""
-    lanes, _ = _lanes(width, height)
-    return (len({a.ship for a in agents}) > 1 and width >= LABEL_MIN_W
-            and _lanes(width, height, True)[0] >= max(1, min(lanes, 2)))
-
-
-def dock_size(width: int) -> tuple[int, int]:
-    """(cards shown in the pile, pier width). Below 40 columns there is no dock, only a count."""
-    if width >= 80:
-        return 5, 6
-    if width >= 40:
-        return 3, 4
-    return 0, 0
-
-
-def dock_x(width: int) -> int:
-    """Where the dock starts: the right end of lane 0's open water."""
-    cards, pier = dock_size(width)
-    return width - (PILE_W + PILE_STEP * (cards - 1) + 1 + pier) if cards else width
-
-
-def lane_width(lane: int, width: int) -> int:
-    """Open water in a lane: lane 0 ends at the dock."""
-    return dock_x(width) if lane == 0 else width
 
 
 def docked(agents: list[Agent]) -> list[Agent]:
@@ -351,11 +305,6 @@ def render_harbor(agents: list[Agent], boats: dict[str, Boat], width: int, heigh
         if y < height - 1:
             out.append("\n")
     return out
-
-
-def _bob(agent_id: str, frame: int, sprite: list[str]) -> int:
-    """Lift a boat one row on alternate beats, but only when that still leaves its lane a clear top row."""
-    return ((frame // 4) + sum(map(ord, agent_id))) % 2 if len(sprite) <= LANE_H - 2 else 0
 
 
 def _draw_dock(grid, moored: list[Agent], room: int, lab: bool = False) -> None:
