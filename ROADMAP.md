@@ -8,7 +8,7 @@ features and defects go into this table too.
 
 | ID | Title | Status | Done in | Epic | After | Description |
 |---|---|---|---|---|---|---|
-| feat-1 | Panel and Rex integration, Phases 2 to 4 | | | panel-rex | | See `ai-ops/specs/2026-12-06-panel-rex-integration-design.md` and `ai-ops/plans/2026-12-06-panel-rex-integration.md`. Phase 1 merged 2026-12-07. The later phases still cite README lines that moved to `docs/agent-panel.md`; re-check cites before briefing each phase. |
+| feat-1 | Panel and Rex integration, Phases 2 to 4 | done 2026-12-08 | 8ef6c2a | panel-rex | | See `ai-ops/specs/2026-12-06-panel-rex-integration-design.md` and `ai-ops/plans/2026-12-06-panel-rex-integration.md`. Phase 1 merged 2026-12-07. The later phases still cite README lines that moved to `docs/agent-panel.md`; re-check cites before briefing each phase. |
 | feat-15 | Split harbor.py and slim rexstatus.py before the sky work | | | panel | | Split `agent_panel/harbor.py` into boats, quay (pier and coal pile) and sky parts, drop the names it re-exports from `labels.py`, and slim `rexstatus.py`. A cleanup with no behaviour change, so the sky items each land in a small file. |
 | feat-2 | Weather that means something | | | sky | feat-15 | The first sky item (`ai-ops/specs/2026-12-07-panel-band-your-turn-design.md`): a storm over a blocked ship with a flash when it first blocks, fog when Rex status is stale, sun or moon by the clock. |
 | feat-3 | Gulls | | | sky | feat-2 | A gull flies from a ship to the flagship when it checks in. |
