@@ -173,9 +173,9 @@ title and one line, and shrinks to that before the band loses anything. While it
 cues instead, in yellow: `coal: empty` or `coal: low` when the nudge holds, and `acme/7 stale 12m` for a stale GitHub
 Project.
 
-**The coal pile.** On a controller's panel with a queue, a small dim pile of coal sits on the quay at the harbor's
-right edge. It has three sizes: 1 or 2 unstarted items, 3 to 5, and 6 or more. It never covers a boat or the pier,
-and it isn't drawn below 50 columns.
+**The coal pile.** On a controller's panel with a queue, a small heap of coal in four greys sits on the quay at the
+harbor's right edge. It has three sizes: 1 or 2 unstarted items, 3 to 5, and 6 or more. It never covers a boat or the
+pier, and it isn't drawn below 50 columns.
 
 **The ship's log.** The band's right half lists the last fleet events, newest first, each with its time:
 

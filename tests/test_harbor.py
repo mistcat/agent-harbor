@@ -1049,3 +1049,53 @@ class OneSnapshotHarbor:
 
     def poll(self, now=None):
         return self.snap
+
+
+# ---- the coal pile in shades of grey (feat-14): lumps, not one flat colour ----
+
+_OLD_COAL = {6: ["  ▄▆▄  ", " ▅███▅ ", "▆█████▆"], 3: [" ▄▆▄ ", "▅███▅"], 1: ["▄▆▄"]}  # the shapes before the shades
+
+
+def coal_cells(n, frame=0, width=60, height=10):
+    """The pile's cells for `n` items on a harbor with one idle ship: {(y, x): (char, style)}."""
+    ags = [ag("main", None, 0, "main", status="idle")]
+    boats, _ = layout(ags, width, height, {})
+    bare = render_harbor(ags, boats, width, height, frame).plain.split("\n")
+    piled = render_harbor(ags, boats, width, height, frame, coal=n)
+    lines = piled.plain.split("\n")
+    styles = {(i // (width + 1), i % (width + 1)): str(sp.style) for sp in piled.spans for i in range(sp.start, sp.end)}
+    return {(y, x): (lines[y][x], styles.get((y, x), "")) for y in range(height) for x in range(width)
+            if lines[y][x] != bare[y][x]}
+
+
+def test_each_pile_size_mixes_at_least_three_greys():
+    from agent_panel.harbor import COAL_SHADES
+    for n in (1, 3, 6):
+        styles = {style for _, style in coal_cells(n).values()}
+        assert len(styles) >= 3, (n, styles)
+        assert styles <= set(COAL_SHADES), (n, styles)
+
+
+def test_the_pile_s_pattern_is_fixed_from_frame_to_frame():
+    for n in (1, 3, 6):
+        assert coal_cells(n, frame=0) == coal_cells(n, frame=0) == coal_cells(n, frame=7) == coal_cells(n, frame=123)
+
+
+def test_the_pile_stays_inside_its_old_footprint():
+    width, height = 60, 10
+    for n, old in _OLD_COAL.items():
+        cells = coal_cells(n, width=width, height=height)
+        base = max(y for y, _ in cells)
+        allowed = {(base - i, width - 7 + dx) for i, row in enumerate(reversed(old))
+                   for dx, ch in enumerate(row.center(7)) if ch != " "}
+        assert cells and set(cells) <= allowed, (n, sorted(set(cells) - allowed))
+
+
+def test_coal_shades_line_up_with_the_pile_s_cells():
+    from agent_panel.harbor import _COAL, COAL_SHADES
+    for _, rows, shades in _COAL:
+        assert len(rows) == len(shades)
+        for row, shade in zip(rows, shades):
+            assert len(row) == len(shade)
+            for ch, s in zip(row, shade):
+                assert (ch == " ") == (s == " ") and (s == " " or 0 <= int(s) < len(COAL_SHADES)), (row, shade)

@@ -28,8 +28,19 @@ FLAG_STYLE = "bold red"  # a signal flag; yellow is the skull's alone
 KEEP_DONE_S = 180  # a done subagent leaves the tree and the harbor this long after it finished
 # The coal pile on the quay (fleet queue Phase B): its size follows the queue's unstarted items, in three steps.
 COAL_W = 7
-COAL_STYLE = "grey42"
-_COAL = ((6, ["  ▄▆▄  ", " ▅███▅ ", "▆█████▆"]), (3, [" ▄▆▄ ", "▅███▅"]), (1, ["▄▆▄"]))
+# Four greys, darkest first, mixed cell by cell so the pile reads as lumps: darker at the foot and the edges, a few
+# light glints near the top. Mid greys, so every shade shows on a dark terminal and on a light one.
+COAL_SHADES = ("grey27", "grey39", "grey50", "grey62")
+# Each size: (least items, rows, shades). A shade digit indexes COAL_SHADES for the glyph above it; fixed, so the
+# pile never flickers.
+_COAL = (
+    (6, ["  ▗▆▖  ", " ▄███▆ ", "▆█████▅"],
+        ["  132  ", " 02310 ", "0120110"]),
+    (3, [" ▗▆▖ ", "▅███▆"],
+        [" 132 ", "01210"]),
+    (1, ["▗▆▖"],
+        ["031"]),
+)
 # Captain facing right (stern on the left, flotilla astern); mirrored when sailing left.
 # Rows: tricorn crown, brim with skull, head (and arm), body.
 _HAT = [" ▄▄▄ ", "▀▀" + SKULL + "▀▀"]
@@ -247,9 +258,14 @@ def layout(agents: list[Agent], width: int, height: int, prev: dict[str, Boat]) 
 def coal_pile(n: int) -> list[str]:
     """The coal pile's rows for `n` unstarted queue items, bottom row last, each at most COAL_W wide: three sizes
     (1 to 2, 3 to 5, 6 or more); [] for none."""
-    for least, rows in _COAL:
+    return [row for row, _ in _coal_rows(n)]
+
+
+def _coal_rows(n: int) -> list[tuple[str, str]]:
+    """The pile's (row, shades) pairs for `n` items, bottom row last; [] for none."""
+    for least, rows, shades in _COAL:
         if n >= least:
-            return list(rows)
+            return list(zip(rows, shades))
     return []
 
 
@@ -257,19 +273,18 @@ def _draw_coal(grid, n: int, lab: bool) -> None:
     """The pile on the quay, right-aligned in the last COAL_W columns, standing on lane 0's hull row. Drawn before
     the boats and the pier, so any of them wins a shared cell."""
     height, width = len(grid), len(grid[0])
-    rows = coal_pile(n)
+    rows = _coal_rows(n)
     if not rows or width < LABEL_MIN_W:
         return
     base = hull_row(height, 0, lab) - 1  # on the planks
-    for i, row in enumerate(reversed(rows)):
+    for i, (row, shades) in enumerate(reversed(rows)):
         y = base - i
         if not 0 <= y < height - 1:
             continue
-        line = row.center(COAL_W)
-        for dx, ch in enumerate(line):
+        for dx, (ch, shade) in enumerate(zip(row.center(COAL_W), shades.center(COAL_W))):
             x = width - COAL_W + dx
             if ch != " " and 0 <= x < width and grid[y][x][0] == " ":
-                grid[y][x] = (ch, COAL_STYLE)
+                grid[y][x] = (ch, COAL_SHADES[int(shade)])
 
 
 def render_harbor(agents: list[Agent], boats: dict[str, Boat], width: int, height: int, frame: int,
