@@ -35,6 +35,7 @@ Not yet in order. Move a row into the Next table when it's time.
 | def-7 | Cleanups in the inbox follower and `new` | | | inbox | | The collapse setting costs an extra `rex do` round trip when it could ride on the existing `inbox` step; the `__ships` and `__app` calls each carry a copy of the same kill-the-child loop; the follower's job and ownership state is held in delimited strings; `new` waits up to about 2 s after its summary for the collapse. |
 | feat-13 | A default model and advisor for agents | | | launcher | | `AGENT_MODEL` and `AGENT_ADVISOR`, next to `CONTROLLER_MODEL`. Today only the controller gets a default; an agent gets Claude Code's own unless `--model` or `--advisor` is passed. |
 | def-8 | Reap finished sound players promptly | | | panel | | They linger as zombies until that sound plays again; harmless now that the launchers don't use pgrep. |
+| def-9 | `agent-session panel` opens a second panel | | | panel | | Run while a panel is already open, it opens another beside the Agent tab instead of focusing or replacing the open one. |
 
 ## Known minor issues
 
