@@ -479,17 +479,35 @@ def test_pinned_transcript_beats_a_newer_one_in_another_profile(tmp_path):
     assert w.proj == pinned.parent
 
 
-def test_pin_yields_to_a_newer_transcript_after_the_quiet_time(tmp_path):
-    """After /clear Claude writes a new transcript, and the pin only moves at the next turn end: a transcript written
-    after the pin file wins once the pinned one has been quiet 60 s, as pick_session would decide."""
+def test_the_pin_holds_against_a_newer_transcript_however_quiet(tmp_path):
+    """While the pinned transcript exists, it is the ship's: a newer transcript in the folder never takes over, however
+    long the pinned one has been quiet. After a /clear the Stop hook moves the pin at the next turn end."""
     proj = tmp_path / "proj"
     pinned = make_session(proj, "old", mtime=1000)
     gd = tmp_path / "gd"
     gd.mkdir()
     write_pin(gd, pinned, at=1000)
     make_session(proj, "new", mtime=1050)
-    assert Watcher(proj, pin=lambda: read_pin(gd)).poll(now=1030).session_id == "old"   # pinned quiet 30 s
-    assert Watcher(proj, pin=lambda: read_pin(gd)).poll(now=1061).session_id == "new"   # quiet 61 s
+    w = Watcher(proj, pin=lambda: read_pin(gd))
+    assert w.poll(now=1030).session_id == "old"
+    assert w.poll(now=5000).session_id == "old"
+    write_pin(gd, proj / "new.jsonl", at=5001)  # the main Claude's next turn end
+    assert w.poll(now=5002).session_id == "new"
+
+
+def test_a_second_claude_in_the_worktree_never_takes_the_row(tmp_path):
+    """A Claude in the Tests tab, or a `claude -p`, writes its own transcript in the same project folder, newer and
+    busier than the ship's. The pin keeps the ship's row on the ship's own Claude."""
+    proj = tmp_path / "proj"
+    mine = make_session(proj, "mine", mtime=1000)
+    gd = tmp_path / "gd"
+    gd.mkdir()
+    write_pin(gd, mine, at=1000)
+    w = Watcher(proj, pin=lambda: read_pin(gd))
+    assert w.poll(now=1001).session_id == "mine"
+    for t in (2000, 4000, 9000):
+        make_session(proj, "tests-tab-claude", mtime=t)
+        assert w.poll(now=t + 120).session_id == "mine"
 
 
 def test_pin_holds_against_an_older_newer_file(tmp_path):

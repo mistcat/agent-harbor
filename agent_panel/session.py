@@ -82,11 +82,11 @@ def pick_session(proj: Path, current: Path | None, now: float, quiet_s: float = 
 
 PIN_FILE = "agent-session-claude"  # in a checkout's git dir, written by agent-stop-hook at each turn end
 PIN_MAX_BYTES = 8192
-PIN_QUIET_S = 60  # as pick_session's quiet_s: a pinned transcript this quiet yields to one written after the pin
 
 
 class Pin(NamedTuple):
-    """The transcript a checkout's Claude last ended a turn in (from the Stop hook), and when the pin was written."""
+    """The transcript a checkout's Claude last ended a turn in (from the Stop hook), and when the pin was written
+    (the file's mtime; kept for diagnostics, no rule reads it since the pin always wins while its transcript exists)."""
     transcript: Path
     written_at: float
 
@@ -285,13 +285,11 @@ class Watcher:
                         main_stats.turn_ended)
 
     def _follow_pin(self, pin: Pin, now: float) -> Path:
-        """The pinned transcript, and its folder becomes the project dir. Only when another transcript there was
-        written after the pin file (a /clear: the hook moves the pin at the next turn end) and the pinned one has been
-        quiet PIN_QUIET_S does pick_session decide, as it would without a pin."""
+        """The pinned transcript, and its folder becomes the project dir. While it exists the pin wins, however new
+        another transcript in that folder is: a second Claude in the worktree (the Tests tab, a `claude -p`) must
+        never take the ship's row. After a /clear or a new session, the Stop hook moves the pin at the main Claude's
+        next turn end; until then the panel shows the old transcript."""
         self.proj = pin.transcript.parent
-        newer = any(f != pin.transcript and _mtime(f) > pin.written_at for f in self.proj.glob("*.jsonl"))
-        if newer and now - _mtime(pin.transcript) >= PIN_QUIET_S:
-            return pick_session(self.proj, self.current, now, PIN_QUIET_S) or pin.transcript
         return pin.transcript
 
     @staticmethod
