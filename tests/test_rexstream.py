@@ -752,3 +752,15 @@ def test_claude_exited_stays_through_the_next_snapshots(tmp_path):
         stream.push({"t": "session", "sid": "sid-alpha", "what": "label"})
         a = next(a for a in fleet.poll().agents if a.label == "alpha")
         assert a.claude_gone, live.serial(root)
+
+
+def test_no_rex_mark_while_waiting_for_hello(tmp_path):
+    """At panel start, inside Rex, the panel waits for the stream's hello before its first __ships read: that is not
+    Rex missing, so the header has no `no rex`. A read skipping __ships doesn't count as tried."""
+    from agent_panel.app import rex_mark
+    root, cfg, run, clock, live = make(tmp_path)
+    snap = Fleet(root, cfg, rex=live, in_rex=True).poll()
+    assert live.mode == "starting" and not live.tried(root)
+    assert rex_mark(snap) == ""
+    live.status.read(root, ships=False)
+    assert not live.status.tried(root)

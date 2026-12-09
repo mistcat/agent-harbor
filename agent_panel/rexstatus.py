@@ -406,7 +406,8 @@ class RexStatus:
                 self._due[root] = now + (BACKOFF_S if failed else every)
                 if root in self._wanted and not failed:  # asked for while this refresh ran: start the next one now
                     self._due[root] = now
-                self._tried.add(root)
+                if fetch:  # a refresh that skipped __ships (RexLive waiting for its stream) hasn't tried Rex
+                    self._tried.add(root)
 
     def read(self, root: Path, every: float = REFRESH_S, heartbeat: bool = False, todo: bool = False,
              queue: bool = False, ships: bool = True) -> dict | None:
