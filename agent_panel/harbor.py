@@ -11,8 +11,8 @@ from agent_panel.labels import (  # noqa: F401  re-exported: the naming code mov
 from agent_panel.model import Agent
 from agent_panel.quay import draw_coal, draw_dock
 from agent_panel.sailing import Boat, active_ids, docked, flagship_boat
+from agent_panel.sky import draw_wake, draw_water
 
-WAKE = "~-."  # nearest to farthest behind the hull
 CAPTAIN_COLOR = "yellow"  # the skull; not used by any model family
 HAT_STYLE = "bold bright_white"
 CAPTAIN_W = STERN_W
@@ -48,7 +48,7 @@ def render_harbor(agents: list[Agent], boats: dict[str, Boat], width: int, heigh
     (None or 0: no pile, as before the queue)."""
     width, height = max(width, 1), max(height, 1)
     grid = [[(" ", "")] * width for _ in range(height)]
-    grid[height - 1] = [("~", "dodger_blue3")] * width
+    draw_water(grid)
     by_id = {a.id: a for a in agents}
     active = active_ids(agents)
     lab = labelled(agents, width, height)
@@ -80,10 +80,7 @@ def render_harbor(agents: list[Agent], boats: dict[str, Boat], width: int, heigh
         seated = captain and b.flagship and _seat_captain(
             grid, b, x0, hull_y, len(sprite[0]), height, CALL_OUT if flash else signal, captain_pose(agents, flash))
         if a.id in active:
-            for i, ch in enumerate(WAKE):
-                x = x0 - 1 - i if b.direction == 1 else x0 + len(sprite[0]) + i
-                if 0 <= x < width and 0 <= hull_y < height - 1 and grid[hull_y][x][0] == " ":
-                    grid[hull_y][x] = (ch, "dodger_blue3" if i < 2 else "grey42")
+            draw_wake(grid, b, x0, hull_y, len(sprite[0]))
         if signal and not seated:  # zzz over an anchored boat's sail, or a blocked ship's flag from its bow
             zx = x0 if a.status == "blocked" else x0 + len(sprite[0]) // 2 + 1
             for i, ch in enumerate(signal):
