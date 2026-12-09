@@ -222,6 +222,31 @@ Line references in "Trigger assumptions" point at the removed bash `bin/agent-se
   that really has none.
 - The app switch (`show_in_app`) needs a connected Rex app; it is unit-tested with a stubbed exec only.
 
+## Changes every repo sees (panel and Rex, 2026-12-08)
+
+Plan `ai-ops/plans/2026-12-06-panel-rex-integration.md`, Phases 1 to 4.
+
+**New files in a checkout's own git dir** (an agent's worktree, or the main checkout for the controller):
+
+| File | Written by | Holds |
+| --- | --- | --- |
+| `agent-session-claude-block` | `new` and `controller` (also on resume), right after the session opens | Claude's block ID, one line. Every Claude-block lookup tries it first (`claudeblock.find`), so a renamed block is still found. `solo` writes none. |
+| `agent-session-claude` | `agent-stop-hook`, at every turn end | `session_id=<id>` and `transcript_path=<path>`: the panel follows that transcript while it exists. Skipped for a Claude under another Claude, and for a Claude in another block than the saved one. |
+
+Neither is ever written to `.env` (worktrees copy it). A failed write of the block file only warns.
+
+**`__ships --json`** (the inbox follower's and the panel's read): each ship has `name`, `role`, `path`, `session_id`,
+`open`, `claude_block`, `status` (the root record: `state`, `kind`, `msg`, `updated_at`, `app`, `effective_app`,
+`title`, `progress`, `owner`, absent values null) and `records` (every record, `id` first, root `id` null). Plain
+`--json` is pinned byte for byte by `tests/lua/test_ships.lua`.
+
+**`__ships --json --wide`** (the panel's call) adds, after `records`: `tabs` (`{"tests": {"running", "exit"} | null,
+"server": {"exit", "ports": [...]} | null}`, null for a closed ship) and `values` (`LS_VALUES` as `ls` shows them,
+`[{"label", "value"}]`). An older launcher rejects `--wide` with its usage, and the panel then asks without it.
+
+**The panel** runs the `agent-session` from its own install before the one on PATH, and one `rex do --all
+agent_panel/lua/watch.lua` child per panel (read-only, a listed client of every session while it runs).
+
 ## Fleet queue
 
 Built 2026-12-08 (plan `ai-ops/plans/2026-12-06-fleet-queue.md`, design `ai-ops/specs/2026-12-04-fleet-queue-design.md`).

@@ -79,9 +79,13 @@ in the tree.
 4. **c3's stream:** each panel starts `rex --autostart=false do --all watch.lua`, which prints one JSON line
    per status change, status removal, session created/destroyed, label change and child exit. The panel
    takes a `__ships` snapshot at start and after any stream restart, respawns with backoff, and falls back
-   to polling if the stream can't start. The follower keeps its own poll in this work (see Risks).
+   to polling if the stream can't start. The follower keeps its own poll in this work (see Risks). The stream
+   replaces only the `__ships` poll: the panel's other reads (the inbox heartbeat, `todo.json`, `queue --json`)
+   keep their own cadence (2026-12-08).
 5. **c4:** the Stop hook writes the agent's `session_id` and `transcript_path` to the worktree's git dir
-   (as it does for the controller), and the panel prefers that file over the newest-file guess.
+   (as it does for the controller), and the panel prefers that file over the newest-file guess. The pin always
+   wins while its transcript exists, so a second Claude in the worktree never takes the ship's row; after a
+   `/clear` it moves at the next turn end (2026-12-08).
 6. **c8:** `new` saves the Claude block ID beside the session ID; `rexids.lua` and the palette action share
    one lookup (saved ID, then label).
 7. **c6 owner check:** a status record counts only when its `owner` is Claude's, so a `done` left by an

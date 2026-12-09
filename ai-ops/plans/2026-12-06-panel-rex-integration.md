@@ -713,10 +713,13 @@ use focus (`tests/test_claude_block.py:59`); `solo` saves nothing (it has no wor
 - Produces `session.read_pin(git_dir: Path) -> Path | None` (the transcript path, when both lines
   parse) and `fleet.git_dir_of(checkout: Path) -> Path | None` (reads `.git`: a directory, or a
   `gitdir: <path>` file; no subprocess).
-- `Watcher(proj, pinned=None, pin: Callable[[], Path | None] | None = None)`. When `pin()` names an
-  existing file it is the session, and `self.proj` is its parent. Exception: another `.jsonl` in
-  that folder was written after the pin file, and the pinned transcript has been quiet for 60 s.
-  Then `pick_session` decides, as today. `--session` beats the pin.
+- `Watcher(proj, pinned=None, pin: Callable[[], Pin | None] | None = None)`, `Pin(transcript, written_at)`.
+  While the pinned transcript exists, it is the session, and `self.proj` is its parent: no other
+  transcript in the folder takes over, however new or busy, so a second Claude in the worktree (the
+  Tests tab, a `claude -p`) never takes the ship's row. After a `/clear` or a new session the pin moves
+  at that Claude's next turn end; until then the panel shows the old transcript. `pick_session` decides
+  only when there is no pin or its transcript is gone. `--session` beats the pin. (Amended 2026-12-08:
+  the first version let a newer transcript win after 60 s of quiet.)
 
 **Contract kept (the hook):** it never blocks and always exits 0; no message means no report
 (`:119`); a project that wires its own copy still gets one report (`:101`). The pin is written
@@ -966,8 +969,14 @@ saw the events (spec decision 2: otherwise c3 waits for the server update).
   plus `mode: Literal["stream", "poll"]` and `stop()`. `rex=""` means `shutil.which("rex")`;
   `None` means poll only.
 - Rules:
-  - On `hello`: take one `status.read` per root asked for (inline refresh, off the UI thread as
-    today), then serve that snapshot.
+  - While the stream is live, `RexLive` calls `RexStatus.read(root, every, heartbeat, todo, queue,
+    ships=False)`. It skips only the `__ships` call, so the inbox heartbeat, `todo.json` and
+    `queue --json` keep their own cadence. A snapshot is asked for with `RexStatus.request(root)`: at
+    the first read after hello, on a fleet change (at most every `max(RESNAP_MIN_S, every)`), and every
+    `RESYNC_S`. Each state line since a root's last snapshot is replayed onto the next one, and a status
+    line never replaces a record with a newer `updated_at`. On fallback, the stream's view is served,
+    aged from its last line, until a newer `__ships` read lands. (Amended 2026-12-08: the first version
+    took the snapshot on hello and re-read only through `status.read`.)
   - `status` for a ship's `claude_block` with a null `id` replaces that ship's `status`; another
     id updates `records`. `status_removed` holding the root clears it. `exit` on the Claude block
     sets the ship's `exit_code` key and clears `claude_block` and `status`. Lines for unknown sessions or blocks

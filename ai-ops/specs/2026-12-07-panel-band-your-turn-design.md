@@ -161,6 +161,9 @@ the detail and its recommendation; it marks it done as soon as he answers. Agent
 - **The band rule (Nate's decision, 2026-12-07):** Your turn wins over the harbor only when it has items. An empty
   Your turn hides and the harbor keeps its 8 rows. The ship's log never takes the harbor's rows: it gets rows only
   from what Your turn's budget already left the band. Up next must keep this rule.
+- **The harbor before second lines (Nate's decision, 2026-12-08):** the harbor's 8 rows come before the table's
+  second lines whether or not Your turn has items, and on an agent's panel too. Only the table's rows can hide the
+  harbor.
 - Weather (bundle C) sits in the rows just above the boats and is the first thing to go when space is short, as the
   sky brief decided.
 

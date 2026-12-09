@@ -640,3 +640,32 @@ written. With stdin `/dev/null` it printed `read: nil` and returned in 0.04 s.
 
 Not checked: a refresh started from a Rex pane's environment (the panel's case; the plan's Task 19 step 5), and
 whether `detach = true` puts the child in a new session or only a new process group.
+
+## Live check of the panel and Rex work (2026-12-08, plan Task 16)
+
+Run by the controller and Nate on the real server (`1.0.2-preview.1`, API 37), with the feat-1 worktree's `bin/`,
+`.venv` and Stop hook in a throwaway repo: a controller and two agents.
+
+Seen to work:
+- Two agents at Claude's folder trust prompt, before any transcript: each had a row with `⚑ permission` and
+  `trust this folder · waited 2m`, an item in Your turn, a "blocked" line in the ship's log and a flag on its boat.
+- A working agent with a background `sleep`: `1 shell still running`, then `checked in 17s ago · +0`.
+- The ship's log: one "checked in" per turn end (four turn ends, four lines). An AskUserQuestion showed its question
+  and options in the log and in Your turn, and answering cleared both.
+- The pin: after `/clear` and one prompt, `agent-session-claude` named the new session and the agent's panel header
+  showed its id. (`ctx` stayed near 59k: a fresh session's overhead is about that size, so `ctx` can't show a
+  switch.)
+- `/exit` in Claude: `Claude exited`, steady, with no flicker. `done`: the row went. A session closed by hand:
+  `session closed`.
+- The stream: one `rex do --all` child per panel; quitting a panel (ctrl+q) removed its child within 3 s.
+
+Gaps (proposed for the roadmap): a hand-closed session's own panel (and its stream child) ran on for 1 to 3 minutes
+at about 7% CPU before exiting; "Claude exited" showed no exit code; the ship's log printed Markdown raw
+(`**Red**`); the follower's signal test fails under heavy load.
+
+Not checked: stopping the Rex server (skipped with Nate; the private-server restart test covers it), and whether
+the Rex app lists the stream as a client of every session.
+
+**Standing rule: ignore unknown states and fields.** Rex's status protocol and event shapes are young. Every reader
+here (`ships.lua`, `watch.lua`, `rexstatus.claude_record`, `RexLive`) skips a state, record key, event or line type
+it doesn't know, and never treats one as an error.
