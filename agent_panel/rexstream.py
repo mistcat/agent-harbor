@@ -15,6 +15,7 @@ is stopped, the panel polls `__ships` as it does without a stream, and a new str
 newer read lands, the last view keeps being served, aged from its last line, so a fallback never shows a gap."""
 import copy
 import json
+from collections import deque
 import math
 import os
 import queue
@@ -36,7 +37,8 @@ BACKOFF_S = (1, 2, 4, 8, 15, 30)  # seconds before the next start, after each fa
 STABLE_S = 30.0  # a stream up this long since its hello resets the backoff
 RESNAP_MIN_S = 2.0  # a fleet change asks for a __ships snapshot at most this often per root
 RESYNC_S = 60.0  # every root is re-read this often anyway
-BUFFER_MAX = 500  # lines kept per root since its last snapshot, for the replay
+BUFFER_MAX = 500  # state lines kept per root since its last snapshot, for the replay (the oldest drop first)
+REPLAYED = ("status", "status_removed", "exit")  # the lines that change a ship's state; the rest only ask for reads
 RECORD_KEYS = ("state", "kind", "msg", "updated_at", "app", "effective_app", "title", "progress", "owner")
 
 
@@ -115,7 +117,7 @@ class _Root:
     status_serial: int = 0  # RexStatus.serial of the snapshot the view was built from
     serial: int = 0  # snapshots taken into the view (RexLive.serial)
     fresh_at: float | None = None  # when the view was last known current (a snapshot, or a stream line)
-    buffer: list = field(default_factory=list)  # lines since the last snapshot, replayed onto the next one
+    buffer: deque = field(default_factory=lambda: deque(maxlen=BUFFER_MAX))  # state lines since the last snapshot
     dirty: bool = False  # a fleet change since the last request
     asked_at: float = -math.inf  # the last snapshot request
     landed_at: float | None = None  # the last snapshot taken in
@@ -290,7 +292,8 @@ class RexLive:
                 _apply_to(view, line)
             except Exception:
                 continue
-        r.view, r.status_serial, r.buffer = view, serial, []
+        r.view, r.status_serial = view, serial
+        r.buffer.clear()
         r.serial += 1
         r.landed_at = now
         r.fresh_at = now - (age or 0.0)
@@ -312,8 +315,8 @@ class RexLive:
         if kind not in ("status", "status_removed", "exit", "session", "changed"):
             return  # a heartbeat, or a line type this panel doesn't know
         for r in self._roots.values():
-            if len(r.buffer) < BUFFER_MAX:
-                r.buffer.append(line)
+            if kind in REPLAYED:
+                r.buffer.append(line)  # a full buffer drops its oldest line: the newest state always replays
             if r.view is not None and _apply_to(r.view, line):
                 r.dirty = True
             elif kind == "session" and line.get("what") == "created":

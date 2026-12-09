@@ -764,3 +764,34 @@ def test_no_rex_mark_while_waiting_for_hello(tmp_path):
     assert rex_mark(snap) == ""
     live.status.read(root, ships=False)
     assert not live.status.tried(root)
+
+
+@pytest.mark.parametrize("transcript_ends", [False, True])
+def test_a_turn_end_behind_a_flood_of_lines_checks_in_once(tmp_path, transcript_ends):
+    """More than BUFFER_MAX other lines (session renames, process changes) arrive between two snapshots, then alpha's
+    turn ends (Rex: done; and, in the second case, its transcript's end_turn too). The next snapshot still reads
+    `working`: the replay must keep the newest status line, and the log shows exactly one check-in."""
+    from agent_panel.rexstream import BUFFER_MAX
+    from agent_panel.session import slug_dir
+    from tests.helpers import write_jsonl
+    from tests.test_transcript import ended
+    root, cfg, run, clock, live, poll, rang, logged = consumers(tmp_path, {"alpha": ship_status("working", at(1))})
+    start(live, poll)
+    stream = FakeStream.made[-1]
+    clock.tick(RESNAP_MIN_S)
+    flood = [{"t": "session", "sid": "sid-alpha", "what": "label"} if i % 2 else
+             {"t": "changed", "sid": "sid-alpha", "block": "blk-tests"} for i in range(BUFFER_MAX + 50)]
+    stream.push(*flood, record_line("alpha", "done", at(30)))
+    if transcript_ends:
+        transcript = slug_dir(Path(alpha_path(root)), cfg) / "sa.jsonl"
+        with open(transcript, "a") as f:
+            f.write(json.dumps(ended("all done")) + "\n")
+    poll()  # the flood marks the fleet changed: a snapshot (still `working`) lands in this same poll
+    for _ in range(4):
+        clock.tick(RESNAP_MIN_S)
+        poll()
+    assert logged.count("checkin") == 1, logged
+
+
+def alpha_path(root):
+    return Path(str(root) + "-worktrees") / "alpha"
