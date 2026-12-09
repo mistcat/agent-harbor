@@ -197,6 +197,15 @@ class AgentPanelApp(App):
         self.set_interval(POLL_S, self.poll)
         self._timer = self.set_interval(1 / self._fps, self.tick)
 
+    def on_unmount(self) -> None:
+        """The panel is closing: stop its Rex event stream child (RexLive), if it has one."""
+        stop = getattr(getattr(self.watcher, "rex", None), "stop", None)
+        if callable(stop):
+            try:
+                stop()
+            except Exception:
+                pass
+
     def poll(self) -> None:
         fresh = False
         try:

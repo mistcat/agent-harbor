@@ -262,6 +262,7 @@ class RexStatus:
         self._queue_tried: set[Path] = set()  # roots with at least one finished queue read, good or failed
         self._serials: dict[Path, int] = {}  # each root's count of good reads (a new read, not a repeated last one)
         self._wide = True  # ask for --wide until a launcher refuses it and then answers without it
+        self._wanted: dict[Path, float] = {}  # roots whose __ships read was asked for (request), and when
         self._lock = threading.Lock()
 
     def fetch(self, root: Path) -> dict | None:
@@ -359,21 +360,30 @@ class RexStatus:
                 self._queue_due[root] = now + (QUEUE_REFRESH_S if view is not None else BACKOFF_S)
                 self._queue_tried.add(root)
 
+    def request(self, root: Path) -> None:
+        """Ask for a `__ships` read of `root` as soon as one can start (now, or when the refresh under way ends), even
+        from a caller that otherwise skips it (RexLive while its stream is live)."""
+        with self._lock:
+            self._wanted[root] = self.clock()
+            if root not in self._busy:
+                self._due[root] = min(self._due.get(root, float("inf")), self.clock())
+
     def _refresh(self, root: Path, every: float, heartbeat: bool = False, todo: bool = False,
-                 queue: bool = False) -> None:
+                 queue: bool = False, fetch: bool = True, started: float = 0.0) -> None:
         try:
-            self._refresh_rex(root, every, heartbeat, todo)
+            self._refresh_rex(root, every, heartbeat, todo, fetch, started)
             if queue:  # last, once the Rex, beat and todo results are stored
                 self._read_queue(root)
         finally:  # whatever happened, the root is free for its next refresh
             with self._lock:
                 self._busy.discard(root)
 
-    def _refresh_rex(self, root: Path, every: float, heartbeat: bool, todo: bool) -> None:
+    def _refresh_rex(self, root: Path, every: float, heartbeat: bool, todo: bool, fetch: bool = True,
+                     started: float = 0.0) -> None:
         result = beat = items = sig = None
         todo_read = False
         try:
-            result = self.fetch(root)
+            result = self.fetch(root) if fetch else None
             beat = self._beat(root, result) if heartbeat else None
             if todo:
                 items, sig = self._todo(root, result)
@@ -390,26 +400,35 @@ class RexStatus:
                 if result is not None:  # a failed read keeps the last good one
                     self._results[root], self._read_at[root] = result, now
                     self._serials[root] = self._serials.get(root, 0) + 1
-                self._due[root] = now + (every if result is not None else BACKOFF_S)
+                    if self._wanted.get(root, float("inf")) <= started:  # this read started after the request
+                        self._wanted.pop(root, None)
+                failed = fetch and result is None
+                self._due[root] = now + (BACKOFF_S if failed else every)
+                if root in self._wanted and not failed:  # asked for while this refresh ran: start the next one now
+                    self._due[root] = now
                 self._tried.add(root)
 
     def read(self, root: Path, every: float = REFRESH_S, heartbeat: bool = False, todo: bool = False,
-             queue: bool = False) -> dict | None:
+             queue: bool = False, ships: bool = True) -> dict | None:
         """The last good `__ships` object; a refresh starts when `every` seconds have passed since the last one.
         With `heartbeat`, that refresh also reads the inbox follower's heartbeat (see `heartbeat`); with `todo`, the
-        controller's todo list (see `todo`); with `queue`, the fleet queue when it is due (see `queue`)."""
+        controller's todo list (see `todo`); with `queue`, the fleet queue when it is due (see `queue`). With
+        `ships` false (RexLive while its stream is live) the refresh skips the `__ships` call unless one was
+        requested, and does the rest on the same cadence."""
         if not self.exe:
             return None
         with self._lock:
             start = root not in self._busy and self.clock() >= self._due.get(root, float("-inf"))
+            fetch = ships or root in self._wanted
+            started = self.clock()
             if start:
                 self._busy.add(root)
         if start:
+            args = (root, every, heartbeat, todo, queue, fetch, started)
             if self.background:
-                threading.Thread(target=self._refresh, args=(root, every, heartbeat, todo, queue),
-                                 daemon=True).start()
+                threading.Thread(target=self._refresh, args=args, daemon=True).start()
             else:
-                self._refresh(root, every, heartbeat, todo, queue)
+                self._refresh(*args)
         with self._lock:
             age = self._age(root)
             return self._results.get(root) if age is not None and age <= STALE_S else None
@@ -422,6 +441,12 @@ class RexStatus:
         """Whether a read for `root` has finished, good or failed."""
         with self._lock:
             return root in self._tried
+
+    def latest(self, root: Path) -> tuple[int, dict | None, float | None]:
+        """(serial, the last good `__ships` object, its age), taken together, so a read landing in between can't pair
+        one read with another's serial."""
+        with self._lock:
+            return self._serials.get(root, 0), self._results.get(root), self._age(root)
 
     def serial(self, root: Path) -> int:
         """How many good reads there have been for `root` (0: none): it changes only when a new read lands."""

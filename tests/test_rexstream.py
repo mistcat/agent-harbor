@@ -1,0 +1,733 @@
+"""RexLive (panel and Rex plan Task 15): one Rex event stream per panel stands in for the `__ships` poll, with a
+snapshot at hello, on fleet changes and every RESYNC_S, and polling as the fallback. Unit tests use a fake stream,
+FakeRunner and a fake clock; the private-server tests at the end run the real watch.lua."""
+import json
+import os
+import subprocess
+import time
+from pathlib import Path
+
+import pytest
+
+from agent_panel.fleet import Fleet
+from agent_panel.rexstatus import REFRESH_S, STALE_S, RexStatus
+from agent_panel.rexstream import (BACKOFF_S, HELLO_WAIT_S, RESNAP_MIN_S, RESYNC_S, SILENT_S, STABLE_S, RexLive,
+                                   Stream, watch_argv)
+from agent_panel.shipslog import ShipsLog
+from agent_panel.sound import FleetCalls
+from tests.test_fleet import flotilla, repo_with_worktrees
+from tests.test_rexstatus import EXE, FakeRunner, ships_json
+
+T0 = "2026-12-08T20:00:00.000000-07:00"
+
+
+def at(seconds: float) -> str:
+    """An updated_at `seconds` after T0, in the local-offset form Rex sends."""
+    from datetime import datetime, timedelta
+    return (datetime.fromisoformat(T0) + timedelta(seconds=seconds)).isoformat()
+
+
+class FakeStream:
+    """Stands in for rexstream.Stream: tests push lines and kill it."""
+    made: list = []
+
+    def __init__(self, argv, popen=None):
+        self.argv, self.queue, self.started, self.stopped, self.dead = argv, [], False, False, False
+        FakeStream.made.append(self)
+
+    def start(self):
+        self.started = True
+
+    def lines(self):
+        out, self.queue = self.queue, []
+        return out
+
+    def alive(self):
+        return self.started and not self.stopped and not self.dead
+
+    def stop(self):
+        self.stopped = True
+
+    def push(self, *lines):
+        self.queue.extend(lines)
+
+
+@pytest.fixture(autouse=True)
+def fresh_streams():
+    FakeStream.made = []
+    yield
+
+
+class HookRunner(FakeRunner):
+    """FakeRunner that can run a hook as a __ships read starts (a line landing mid-read), and counts queue reads."""
+    def __init__(self, out=""):
+        super().__init__(out)
+        self.hook, self.queue_calls = None, 0
+
+    def __call__(self, argv, **kw):
+        if argv[1:2] == ["queue"]:
+            self.queue_calls += 1
+        elif self.hook is not None:
+            self.hook()
+        return super().__call__(argv, **kw)
+
+
+class Clock:
+    def __init__(self, t=1000.0):
+        self.t = t
+
+    def __call__(self):
+        return self.t
+
+    def tick(self, s):
+        self.t += s
+
+
+def ship_status(state, since, kind=None, msg=None):
+    return {"state": state, "kind": kind, "msg": msg, "updated_at": since, "app": "claude-code",
+            "effective_app": "claude-code", "title": None, "progress": None, "owner": None}
+
+
+def record_line(name, state, since, kind=None, msg=None, rid=None, block=None):
+    rec = ship_status(state, since, kind, msg)
+    return {"t": "status", "sid": "sid-" + name, "block": block or "blk-" + name, "id": rid, "record": rec}
+
+
+def make(tmp_path, statuses=None, rex="/x/rex"):
+    """A repo with worktrees alpha and beta (transcripts too), a RexStatus on a FakeRunner, and a RexLive on a fake
+    stream with a fake clock (shared by both)."""
+    root, (alpha, beta) = repo_with_worktrees(tmp_path)
+    cfg = tmp_path / "cfg"
+    for p, sid in ((root, "ctrl"), (alpha, "sa"), (beta, "sb")):
+        flotilla(cfg, p, sid)
+    clock = Clock()
+    run = HookRunner(ships_json(root, {"alpha": alpha, "beta": beta}, statuses or {}))
+    status = RexStatus(runner=run, exe=EXE, background=False, clock=clock)
+    live = RexLive(status, rex=rex, stream=FakeStream, clock=clock)
+    return root, cfg, run, clock, live
+
+
+def ships_calls(run):
+    return sum(1 for argv, _ in run.calls if argv[1:2] == ["__ships"])
+
+
+def alpha_of(data):
+    return next(s for s in data["ships"] if s["name"] == "alpha")
+
+
+# ---- the stream lifecycle ----
+
+def test_watch_argv_runs_the_packaged_watch_lua_without_autostart():
+    argv = watch_argv("/opt/rex")
+    assert argv[:4] == ["/opt/rex", "--autostart=false", "do", "--all"]
+    assert argv[4] == os.path.realpath(Path(__file__).resolve().parent.parent / "agent_panel" / "lua" / "watch.lua")
+
+
+def test_hello_takes_one_snapshot_and_serves_it(tmp_path):
+    root, _, run, clock, live = make(tmp_path)
+    assert live.read(root) is None  # the stream starts; nothing to serve before its hello
+    assert ships_calls(run) == 0 and live.mode == "starting"
+    (stream,) = FakeStream.made
+    stream.push({"t": "hello", "v": 1})
+    first = live.read(root)
+    assert live.mode == "stream" and first is not None and ships_calls(run) == 1
+    for _ in range(20):  # many polls, 10 s, no new __ships call
+        clock.tick(0.5)
+        stream.push({"t": "hb"})
+        assert live.read(root) is not None
+    assert ships_calls(run) == 1
+
+
+def test_age_is_none_until_the_first_snapshot(tmp_path):
+    """The sounds and the ship's log take their baseline on the first snapshot with an age: a hello or a heartbeat
+    must not set it early."""
+    root, _, run, clock, live = make(tmp_path)
+    live.read(root)
+    FakeStream.made[0].push({"t": "hello", "v": 1}, {"t": "hb"})
+    run.code = 1  # the snapshot read fails
+    live.read(root)
+    assert live.age(root) is None
+    run.code = 0
+    clock.tick(10)
+    FakeStream.made[0].push({"t": "hb"})
+    live.read(root)
+    assert live.age(root) is not None and live.age(root) < 1
+
+
+def test_status_line_updates_the_ship_without_a_read(tmp_path):
+    root, _, run, clock, live = make(tmp_path)
+    live.read(root)
+    stream = FakeStream.made[0]
+    stream.push({"t": "hello", "v": 1})
+    live.read(root)
+    stream.push(record_line("alpha", "blocked", at(5), "question", "Which branch?"))
+    clock.tick(0.5)
+    a = alpha_of(live.read(root))
+    assert (a["status"]["state"], a["status"]["msg"]) == ("blocked", "Which branch?")
+    assert a["records"][0]["id"] is None and a["records"][0]["state"] == "blocked"
+    assert ships_calls(run) == 1
+
+
+def test_a_child_record_updates_records_only(tmp_path):
+    root, _, run, clock, live = make(tmp_path, {"alpha": ship_status("working", at(1))})
+    live.read(root)
+    FakeStream.made[0].push({"t": "hello", "v": 1})
+    live.read(root)
+    FakeStream.made[0].push(record_line("alpha", "working", at(2), rid="sub/x"),
+                            {"t": "status_removed", "sid": "sid-alpha", "block": "blk-alpha", "ids": ["gone"]})
+    a = alpha_of(live.read(root))
+    assert a["status"]["state"] == "working"
+    assert [r.get("id") for r in a["records"]] == [None, "sub/x"]
+    FakeStream.made[0].push({"t": "status_removed", "sid": "sid-alpha", "block": "blk-alpha", "ids": ["sub/x"]})
+    assert [r.get("id") for r in alpha_of(live.read(root))["records"]] == [None]
+
+
+def test_status_for_a_non_claude_block_is_ignored(tmp_path):
+    root, _, run, clock, live = make(tmp_path)
+    live.read(root)
+    FakeStream.made[0].push({"t": "hello", "v": 1})
+    live.read(root)
+    FakeStream.made[0].push(record_line("alpha", "blocked", at(5), "question", "x", block="blk-tests"),
+                            record_line("nobody", "blocked", at(5), "question", "x"))
+    assert alpha_of(live.read(root))["status"] is None
+
+
+def test_unknown_and_malformed_lines_are_ignored(tmp_path):
+    root, _, run, clock, live = make(tmp_path)
+    live.read(root)
+    FakeStream.made[0].push({"t": "hello", "v": 1})
+    before = json.dumps(live.read(root), sort_keys=True)
+    FakeStream.made[0].push({"t": "something_new", "x": 1}, {"no": "type"}, {"t": "status"},
+                            {"t": "status", "sid": "sid-alpha", "block": "blk-alpha", "record": "odd"},
+                            {"t": "exit", "sid": 7}, {"t": "status_removed", "ids": 3}, "not a dict")
+    assert json.dumps(live.read(root), sort_keys=True) == before
+
+
+def test_an_older_status_line_never_replaces_a_newer_record(tmp_path):
+    root, _, run, clock, live = make(tmp_path, {"alpha": ship_status("done", at(10))})
+    live.read(root)
+    FakeStream.made[0].push({"t": "hello", "v": 1})
+    live.read(root)
+    FakeStream.made[0].push(record_line("alpha", "working", at(5)))
+    assert alpha_of(live.read(root))["status"]["state"] == "done"
+
+
+def test_exit_line_sets_the_exit_code_and_marks_claude_gone(tmp_path):
+    from agent_panel.tree import render_tree
+    root, cfg, run, clock, live = make(tmp_path, {"alpha": ship_status("working", at(1))})
+    fleet = Fleet(root, cfg, rex=live)
+    fleet.poll()
+    FakeStream.made[0].push({"t": "hello", "v": 1})
+    fleet.poll()
+    FakeStream.made[0].push({"t": "exit", "sid": "sid-alpha", "block": "blk-alpha", "code": 3})
+    snap = fleet.poll()
+    a = next(a for a in snap.agents if a.label == "alpha")
+    assert (a.claude_gone, a.exit_code) == (True, 3)
+    ls = render_tree(snap.agents, 80, 0, None, now=time.time()).plain.split("\n")
+    i = next(i for i, line in enumerate(ls) if "alpha" in line)
+    assert ls[i + 1].split(" · ")[0] == "   ↳ Claude exited (3)"
+
+
+def test_session_line_triggers_one_resnapshot_at_most_every_two_seconds(tmp_path):
+    root, _, run, clock, live = make(tmp_path)
+    live.read(root)
+    stream = FakeStream.made[0]
+    stream.push({"t": "hello", "v": 1})
+    live.read(root)
+    assert ships_calls(run) == 1
+    for _ in range(10):  # a fleet change every 0.4 s for 4 s (a new session, then renames of known ones)
+        clock.tick(0.4)
+        stream.push({"t": "session", "sid": "sid-alpha", "what": "label"})
+        live.read(root)
+    calls = ships_calls(run)
+    assert 2 <= calls <= 1 + 4 / RESNAP_MIN_S + 1  # hello's, then at most one per RESNAP_MIN_S
+    for _ in range(6):  # no change for 6 s: at most the one still owed
+        clock.tick(1)
+        live.read(root)
+    assert ships_calls(run) <= calls + 1
+
+
+def test_a_claude_block_process_change_is_no_fleet_change(tmp_path):
+    """terminal.process_changed fires on every tool call in Claude's own block: only another block's (the Tests or
+    Server tab's) counts."""
+    root, _, run, clock, live = make(tmp_path)
+    live.read(root)
+    stream = FakeStream.made[0]
+    stream.push({"t": "hello", "v": 1})
+    live.read(root)
+    for _ in range(10):
+        clock.tick(RESNAP_MIN_S)
+        stream.push({"t": "changed", "sid": "sid-alpha", "block": "blk-alpha"})
+        live.read(root)
+    assert ships_calls(run) == 1
+    stream.push({"t": "changed", "sid": "sid-alpha", "block": "blk-tests"})
+    clock.tick(RESNAP_MIN_S)
+    live.read(root)
+    assert ships_calls(run) == 2
+
+
+def test_every_root_is_resynced_every_minute(tmp_path):
+    root, _, run, clock, live = make(tmp_path)
+    live.read(root)
+    stream = FakeStream.made[0]
+    stream.push({"t": "hello", "v": 1})
+    live.read(root)
+    for _ in range(int(RESYNC_S / 5) + 1):
+        clock.tick(5)
+        stream.push({"t": "hb"})
+        live.read(root)
+    assert ships_calls(run) == 2
+
+
+def test_local_reads_keep_their_cadence_in_stream_mode(tmp_path):
+    """The accepted adjustment: the stream skips only the __ships call. The heartbeat file, todo.json and
+    `queue --json` are still read on their own cadence through the wrapped RexStatus."""
+    root, _, run, clock, live = make(tmp_path)
+    beats = []
+    live.status._beat = lambda r, result: beats.append(clock()) or None
+    live.read(root, REFRESH_S, heartbeat=True, todo=True, queue=True)
+    FakeStream.made[0].push({"t": "hello", "v": 1})
+    for _ in range(40):  # 20 s
+        clock.tick(0.5)
+        FakeStream.made[0].push({"t": "hb"})
+        live.read(root, REFRESH_S, heartbeat=True, todo=True, queue=True)
+    assert len(beats) >= 9  # every 2 s
+    assert run.queue_calls >= 2  # every QUEUE_REFRESH_S (10 s; a failed read backs off as long)
+    assert ships_calls(run) == 1  # the stream's snapshot stands in for __ships
+
+
+def test_silent_stream_goes_stale_and_polling_takes_over(tmp_path):
+    root, cfg, run, clock, live = make(tmp_path)
+    live.read(root)
+    stream = FakeStream.made[0]
+    stream.push({"t": "hello", "v": 1})
+    live.read(root)
+    clock.tick(SILENT_S + 1)  # no line, not even a heartbeat
+    live.read(root)
+    assert live.mode == "poll" and stream.stopped
+    calls = ships_calls(run)
+    for _ in range(int(REFRESH_S / 0.5) * 3):
+        clock.tick(0.5)
+        live.read(root)
+    assert ships_calls(run) >= calls + 2  # polling, on its cadence
+    assert live.age(root) is not None
+
+
+def test_a_dead_child_is_noticed_at_once(tmp_path):
+    root, _, run, clock, live = make(tmp_path)
+    live.read(root)
+    stream = FakeStream.made[0]
+    stream.push({"t": "hello", "v": 1})
+    live.read(root)
+    stream.dead = True  # Rex restarted: `server went away`
+    clock.tick(0.5)
+    live.read(root)
+    assert live.mode == "poll"
+
+
+def test_stream_restarts_with_backoff_and_resnapshots(tmp_path):
+    root, _, run, clock, live = make(tmp_path)
+    live.read(root)
+    FakeStream.made[0].dead = True  # dies before hello: a failed start
+    starts = []
+    for _ in range(200):  # 20 s at 0.1 s
+        clock.tick(0.1)
+        live.read(root)
+        if len(FakeStream.made) > len(starts) + 1:
+            starts.append(round(clock() - 1000.0, 1))
+            FakeStream.made[-1].dead = True
+    gaps = [b - a for a, b in zip([0.0] + starts, starts)]
+    assert [round(g) for g in gaps[:4]] == [BACKOFF_S[0], BACKOFF_S[1], BACKOFF_S[2], BACKOFF_S[3]]
+    # A stream that comes back says hello: one new snapshot, and the stream serves again.
+    for _ in range(int((BACKOFF_S[-1] + 2) / 0.5)):  # the next start, within the longest backoff
+        clock.tick(0.5)
+        live.read(root)
+        if not FakeStream.made[-1].dead and live.mode == "starting":
+            break
+    s = FakeStream.made[-1]
+    assert not s.dead and live.mode == "starting"
+    calls = ships_calls(run)
+    s.push({"t": "hello", "v": 1})
+    live.read(root)
+    assert live.mode == "stream" and ships_calls(run) == calls + 1
+
+
+def test_a_child_that_never_says_hello_is_a_failed_start(tmp_path):
+    root, _, run, clock, live = make(tmp_path)
+    live.read(root)
+    clock.tick(HELLO_WAIT_S + 0.1)
+    live.read(root)
+    assert live.mode == "poll" and FakeStream.made[0].stopped
+    assert ships_calls(run) >= 1  # polling serves meanwhile
+
+
+def test_the_backoff_resets_only_after_the_stream_stayed_up(tmp_path):
+    root, _, run, clock, live = make(tmp_path)
+
+    def cycle(up_for):
+        live.read(root)
+        s = FakeStream.made[-1]
+        s.push({"t": "hello", "v": 1})
+        live.read(root)
+        for _ in range(int(up_for)):
+            clock.tick(1)
+            s.push({"t": "hb"})
+            live.read(root)
+        s.dead = True
+        live.read(root)
+        return live.retry_in()
+    first = cycle(1)
+    clock.tick(first + 0.01)
+    second = cycle(1)
+    assert second > first  # hello then death: the backoff still grows
+    clock.tick(second + 0.01)
+    assert cycle(STABLE_S + 1) == BACKOFF_S[0]  # up long enough: back to the first step
+
+
+def test_no_rex_binary_is_poll_mode_from_the_start(tmp_path):
+    root, _, run, clock, live = make(tmp_path, rex=None)
+    assert live.read(root) is not None
+    assert live.mode == "poll" and FakeStream.made == []
+
+
+def test_rexlive_has_every_name_fleet_uses():
+    import re
+    src = (Path(__file__).resolve().parent.parent / "agent_panel" / "fleet.py").read_text()
+    names = set(re.findall(r"self\.rex\.(\w+)", src))
+    assert names, "fleet.py no longer uses self.rex"
+    for n in names:
+        assert hasattr(RexLive, n) or n in ("exe",), n
+    live = RexLive(RexStatus(runner=FakeRunner(""), exe=EXE, background=False), rex=None)
+    assert live.exe == EXE
+
+
+# ---- no gap, no step back: the sounds and the ship's log at the consumer ----
+
+def consumers(tmp_path, statuses):
+    root, cfg, run, clock, live = make(tmp_path, statuses)
+    fleet = Fleet(root, cfg, rex=live)
+    calls, log = FleetCalls(), ShipsLog()
+    rang, logged = [], []
+
+    def poll():
+        snap = fleet.poll()
+        rang.append(calls.update(snap))
+        logged.extend(e.kind for e in log.update(snap, time.time()))
+        if "blocked" in rang[-1]:
+            calls.blocked_rang()
+        return snap
+    return root, cfg, run, clock, live, poll, rang, logged
+
+
+def start(live, poll):
+    poll()
+    FakeStream.made[-1].push({"t": "hello", "v": 1})
+    poll()
+    poll()
+
+
+@pytest.mark.parametrize("order", ["before", "between", "after"])
+def test_one_checkin_per_turn_end_whatever_the_order(tmp_path, order):
+    """alpha's turn ends (Rex: working -> done). The status line may arrive before a snapshot read starts, during
+    it (the read still shows `working`), or after it: one check-in, and no sound or log line from the snapshot."""
+    root, cfg, run, clock, live, poll, rang, logged = consumers(tmp_path, {"alpha": ship_status("working", at(1))})
+    start(live, poll)
+    assert logged == [] and not any(rang)
+    stream = FakeStream.made[-1]
+    working_json = run.out
+    done = record_line("alpha", "done", at(30))
+    if order == "before":
+        stream.push(done)
+        run.out = run.out.replace('"state": "working"', '"state": "done"').replace(at(1), at(30))
+        stream.push({"t": "session", "sid": "sid-alpha", "what": "label"})
+    elif order == "between":
+        def during():  # the line lands while the read is under way; the read still says working
+            stream.push(done)
+            run.hook = None
+        run.hook = during
+        stream.push({"t": "session", "sid": "sid-alpha", "what": "label"})
+    for _ in range(3):
+        clock.tick(RESNAP_MIN_S)
+        poll()
+    if order == "after":
+        stream.push(done)
+        poll()
+    for _ in range(6):
+        clock.tick(RESNAP_MIN_S)
+        stream.push({"t": "session", "sid": "sid-alpha", "what": "label"})
+        poll()
+    assert logged.count("checkin") == 1, (order, logged)
+    assert working_json  # the snapshot path ran with the old record in "between"
+
+
+def test_a_reconnect_or_a_fallback_rings_nothing_again(tmp_path):
+    """beta is blocked when the panel starts (quiet), alpha blocks after: one deep cannon. Then the stream dies, the
+    panel polls, and the stream comes back: no sound and no log line again."""
+    root, cfg, run, clock, live, poll, rang, logged = consumers(
+        tmp_path, {"beta": ship_status("blocked", at(0), "question", "Old?")})
+    start(live, poll)
+    stream = FakeStream.made[-1]
+    stream.push(record_line("alpha", "blocked", at(20), "question", "Which branch?"))
+    poll()
+    assert sum("blocked" in r for r in rang) == 1 and logged.count("blocked") == 1
+    # The poll read the panel falls back on is older than the stream's view: it hasn't seen alpha block yet.
+    rang.clear()
+    logged.clear()
+    stream.dead = True
+    for _ in range(4):
+        clock.tick(0.5)
+        poll()
+    assert live.mode != "stream"  # polling (a new child may already be starting)
+    # The poll catches up with Rex: alpha blocked, same episode.
+    data = json.loads(run.out)
+    alpha_of(data)["status"] = ship_status("blocked", at(20), "question", "Which branch?")
+    run.out = json.dumps(data)
+    for _ in range(int(30 / 0.5)):  # long enough for a backoff and a reconnect
+        clock.tick(0.5)
+        if FakeStream.made[-1] is not stream and not FakeStream.made[-1].queue:
+            FakeStream.made[-1].push({"t": "hello", "v": 1}, {"t": "hb"})
+        poll()
+    assert live.mode == "stream"
+    assert not any(rang) and logged == [], (rang, logged)
+
+
+def test_fallback_keeps_the_patched_view_until_a_newer_read(tmp_path):
+    root, _, run, clock, live = make(tmp_path)
+    live.read(root)
+    stream = FakeStream.made[0]
+    stream.push({"t": "hello", "v": 1})
+    live.read(root)
+    stream.push(record_line("alpha", "blocked", at(5), "question", "Q"))
+    live.read(root)
+    run.code = 1  # Rex is restarting: polls fail
+    stream.dead = True
+    for _ in range(10):
+        clock.tick(0.5)
+        data = live.read(root)
+        assert data is not None and alpha_of(data)["status"]["state"] == "blocked"
+    assert live.age(root) >= 4.5  # aged from the last line: the header shows it going stale
+    clock.tick(STALE_S)
+    live.read(root)
+    assert live.read(root) is None  # and past STALE_S it is gone, as a stale poll read is
+
+
+# ---- the real child (private server only) ----
+
+def test_stream_child_exits_when_its_reader_goes(rex_server):
+    s = Stream(watch_argv(str(rex_server.bin / "rex")))
+    s.start()
+    try:
+        deadline = time.monotonic() + 10
+        got = []
+        while not any(line.get("t") == "hello" for line in got) and time.monotonic() < deadline:
+            got += s.lines()
+            time.sleep(0.05)
+        assert any(line.get("t") == "hello" for line in got)
+    finally:
+        s.stop()
+    # As when the panel dies: its end of the pipe closes, and the child stops at its next write (a heartbeat).
+    p = subprocess.Popen(watch_argv(str(rex_server.bin / "rex")), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                         stdin=subprocess.DEVNULL, text=True)
+    try:
+        assert json.loads(p.stdout.readline()) == {"t": "hello", "v": 1}
+        p.stdout.close()
+        t = time.monotonic()
+        p.wait(10)
+        assert time.monotonic() - t < 10
+    finally:
+        if p.poll() is None:
+            p.kill()
+            p.wait()
+    s2 = Stream(watch_argv(str(rex_server.bin / "rex")))
+    s2.start()
+    time.sleep(1)
+    t = time.monotonic()
+    s2.stop()
+    while s2.alive() and time.monotonic() - t < 3:
+        time.sleep(0.05)
+    assert not s2.alive() and time.monotonic() - t < 2
+
+
+def test_stream_leaves_rex_as_it_found_it(world):
+    from tests.test_outcomes import new
+    from tests.test_ships import snapshot
+    new(world, "a1")
+    time.sleep(1)
+    before = snapshot(world)
+    s = Stream(watch_argv(str(world.server.bin / "rex")))
+    s.start()
+    try:
+        time.sleep(3)
+    finally:
+        s.stop()
+        deadline = time.monotonic() + 3
+        while s.alive() and time.monotonic() < deadline:
+            time.sleep(0.05)
+    assert not s.alive()
+    assert snapshot(world) == before
+
+
+def live_fleet(world, rex_bin):
+    from agent_panel.session import slug_dir
+    from tests.test_outcomes import SESSION
+    from tests.test_session import make_session
+    cfg = world.tmp / "panel-cfg"
+    for p in (world.repo, *[world.wt(n) for n in ("a1", "a2") if world.wt(n).exists()]):
+        if not slug_dir(p.resolve(), cfg).exists():
+            make_session(slug_dir(p.resolve(), cfg), "s-" + p.name)
+    calls = {"n": 0}
+
+    def runner(argv, **kw):
+        if argv[1:2] == ["__ships"]:
+            calls["n"] += 1
+        from agent_panel.rexstatus import run_bounded
+        return run_bounded(argv, **kw)
+    live = RexLive(RexStatus(runner=runner, exe=str(SESSION), env=world.env, background=False), rex=rex_bin)
+    return Fleet(world.repo, cfg, rex=live), live, calls
+
+
+def wait_for(fn, timeout=10, step=0.2):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        got = fn()
+        if got:
+            return got
+        time.sleep(step)
+    return fn()
+
+
+def test_a_status_change_reaches_the_model_without_a_poll(world):
+    from tests.test_outcomes import Status, controller, new
+    status = Status(world)  # installs the fake Claude whose Rex status the test sets
+    controller(world)
+    new(world, "a1")
+    fleet, live, calls = live_fleet(world, str(world.server.bin / "rex"))
+    try:
+        assert wait_for(lambda: fleet.poll() and live.mode == "stream" and calls["n"] == 1)
+        status.set("a1", "blocked", "question", "Which branch?")
+
+        def blocked():
+            a1 = next((a for a in fleet.poll().agents if a.label == "a1"), None)
+            return a1 is not None and a1.status == "blocked" and a1.blocked_msg == "Which branch?"
+        assert wait_for(blocked)
+        assert calls["n"] == 1
+    finally:
+        live.stop()
+
+
+def test_a_new_session_shows_up_through_a_resnapshot(world):
+    from tests.test_outcomes import controller, new
+    controller(world)
+    new(world, "a1")
+    fleet, live, calls = live_fleet(world, str(world.server.bin / "rex"))
+    try:
+        assert wait_for(lambda: fleet.poll() and live.mode == "stream")
+        new(world, "a2")
+        assert wait_for(lambda: any(a.label == "a2" for a in fleet.poll().agents))
+    finally:
+        live.stop()
+
+
+def start_server(real, root):
+    sock = root / "s"
+    proc = subprocess.Popen([str(real), "server", "run", "--listen", str(sock), "--state-dir", str(root / "state"),
+                             "--restore=false", "--config", str(root / "init.lua")],
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    deadline = time.monotonic() + 5
+    while subprocess.run([str(real), "-S", str(sock), "--autostart=false", "ls", "--json"],
+                         capture_output=True).returncode != 0:
+        assert time.monotonic() < deadline and proc.poll() is None, "throwaway server did not come up"
+        time.sleep(0.1)
+    return proc
+
+
+def test_a_rex_restart_falls_back_to_polling_and_comes_back(tmp_path):
+    """Nate may restart Rex for an update: the stream ends, the panel polls (never a gap), and the stream comes back
+    once Rex does. A throwaway server of its own, never the session's shared one."""
+    import signal
+    import tempfile
+    from tests.rexserver import find_rex
+    real = find_rex()
+    if real is None:
+        pytest.skip("Rex binary not found (set AGENT_HARBOR_REX)")
+    root = Path(tempfile.mkdtemp(prefix="rx.", dir="/tmp"))
+    (root / "init.lua").write_text("")
+    shim = root / "rex"
+    shim.write_text(f'#!/bin/sh\nexec "{real}" -S "{root / "s"}" --autostart=false "$@"\n')
+    shim.chmod(0o755)
+    proc = start_server(real, root)
+    repo, (alpha, beta) = repo_with_worktrees(tmp_path)
+    run = HookRunner(ships_json(repo, {"alpha": alpha, "beta": beta}, {}))
+    live = RexLive(RexStatus(runner=run, exe=EXE, background=False), rex=str(shim))
+    try:
+        assert wait_for(lambda: live.read(repo) is not None and live.mode == "stream")
+        os.killpg(proc.pid, signal.SIGTERM)
+        proc.wait(5)
+        assert wait_for(lambda: live.read(repo) is not None and live.mode != "stream", timeout=5)
+        polled = ships_calls(run)
+        assert wait_for(lambda: live.read(repo) is not None and ships_calls(run) > polled + 1, timeout=10)
+        proc = start_server(real, root)
+        assert wait_for(lambda: live.read(repo) is not None and live.mode == "stream", timeout=40, step=0.5)
+    finally:
+        live.stop()
+        if proc.poll() is None:
+            os.killpg(proc.pid, signal.SIGTERM)
+            proc.wait(5)
+        import shutil
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def test_the_cli_builds_a_live_rex(monkeypatch):
+    from agent_panel import cli
+    seen = {}
+
+    class App:
+        def __init__(self, watcher, *a, **kw):
+            seen["rex"] = watcher.rex
+
+        def run(self):
+            pass
+
+    monkeypatch.setattr("agent_panel.app.AgentPanelApp", App)
+    cli.main(["--no-sound"])
+    assert isinstance(seen["rex"], RexLive) and isinstance(seen["rex"].status, RexStatus)
+    assert seen["rex"].rex is None  # the tripwire: no test reaches the real `rex` on PATH
+    assert seen["rex"]._stream is None  # the stream starts with the first read, never before
+
+
+def test_the_panel_stops_its_stream_when_it_closes():
+    import asyncio
+    from agent_panel.app import AgentPanelApp
+    stopped = []
+
+    class Rex:
+        def stop(self):
+            stopped.append(True)
+
+    class Watcher:
+        rex = Rex()
+
+        def poll(self, now=None):
+            return None
+
+    async def go():
+        app = AgentPanelApp(Watcher(), Path("/proj/demo"))
+        async with app.run_test(size=(60, 20)) as pilot:
+            await pilot.pause(0.2)
+    asyncio.run(go())
+    assert stopped == [True]
+
+
+def test_an_agents_panel_is_never_busier_than_its_poll(tmp_path):
+    """A busy Tests tab changes its foreground process constantly. On an agent's panel (one read per 10 s when
+    polling), fleet changes re-read at most once per that interval too."""
+    from agent_panel.rexstatus import AGENT_REFRESH_S
+    root, _, run, clock, live = make(tmp_path)
+    live.read(root, AGENT_REFRESH_S)
+    FakeStream.made[0].push({"t": "hello", "v": 1})
+    live.read(root, AGENT_REFRESH_S)
+    for _ in range(60):  # 30 s of a busy Tests tab
+        clock.tick(0.5)
+        FakeStream.made[0].push({"t": "changed", "sid": "sid-alpha", "block": "blk-tests"})
+        live.read(root, AGENT_REFRESH_S)
+    assert ships_calls(run) <= 1 + 30 / AGENT_REFRESH_S

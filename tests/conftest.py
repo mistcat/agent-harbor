@@ -16,3 +16,11 @@ def world(tmp_path, rex_server, fakes):  # noqa: F811
 
     yield make_world(tmp_path, rex_server, fakes)
     rex_server.kill_all()
+
+
+@pytest.fixture(autouse=True)
+def no_stream_on_the_real_rex(monkeypatch):
+    """Tripwire: a RexLive built with the default `rex` (from PATH) would open an event stream on the user's real Rex
+    server. In tests that lookup finds nothing, so only a test passing a private server's shim gets a stream."""
+    import agent_panel.rexstream as rexstream
+    monkeypatch.setattr(rexstream, "find_rex", lambda: None)
