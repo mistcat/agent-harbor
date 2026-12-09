@@ -695,7 +695,7 @@ def test_the_docked_and_overflow_counts_never_overwrite_each_other():
 
 
 # ---- Ship labels ----
-from agent_panel.harbor import FLAGSHIP_LABEL, ship_labels
+from agent_panel.labels import FLAGSHIP_LABEL, ship_labels
 from agent_panel.lanes import labelled
 from agent_panel.labels import CLASH_LABEL_MAX, TICKET
 
@@ -874,7 +874,7 @@ def test_a_tier_upgrade_at_the_right_edge_keeps_the_boat_there():
 
 
 # ---- Role labels: the controller is the Captain, a subagent shows what it does ----
-from agent_panel.harbor import role
+from agent_panel.labels import role
 
 
 @pytest.mark.parametrize("desc,agent_type,want", [

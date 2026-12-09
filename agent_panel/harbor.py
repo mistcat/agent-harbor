@@ -5,8 +5,6 @@ overflow count."""
 from rich.text import Text
 
 from agent_panel.effects import gunport, overlay
-from agent_panel.labels import (  # noqa: F401  re-exported: the naming code moved to labels.py
-    CREW_LABEL, FLAGSHIP_LABEL, LABEL_MAX, ROLES, SHIP_LABEL, TICKET, _ship_word, _words, boat_label, role, ship_labels)
 from agent_panel.lanes import labelled
 from agent_panel.model import Agent
 from agent_panel.quay import draw_coal, draw_dock
