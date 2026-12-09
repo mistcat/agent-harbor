@@ -196,7 +196,8 @@ name, the kind of wait, how long it has waited and its whole question, as Rex ha
 asks, oldest first. Each ask shows its id, its age, its one line, where to answer and its detail. Last come the
 agent worktrees to clean up: one that no queue item links or matches (see "Up next and the queue") and that has been
 idle for more than 5 days reads `▸ review & delete: deps-gems (idle 6d)`. Idle runs from the newer of its newest
-transcript file and, while its session is open, Rex's idle or done record. The first line says the list covers this
+transcript file and, while its session is open, Rex's idle or done record. An agent whose Claude is working, blocked
+or in error is never listed. The first line says the list covers this
 repo only. `todo --json` prints the same list as JSON, for scripts, with those worktrees under `"stale"` as
 `{"name", "idle_s"}`. If they can't be worked out (the queue can't be read, say), `todo` leaves them out and warns
 once; it never fails for them.

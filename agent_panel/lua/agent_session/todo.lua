@@ -137,9 +137,11 @@ function M.transcript_dir(config, path)
 end
 
 -- A worktree's last activity (epoch seconds): the newer of its newest transcript's mtime and, when Rex's root record
--- says idle or done, that record's time (the user's decision 9). nil with neither.
+-- says idle or done, that record's time (the user's decision 9). nil with neither, and nil while its Claude is
+-- working, blocked or errored: that agent isn't idle, so it is never stale (as the panel's tree.idle_for).
 function M.last_activity(mtime, rec)
   local at = mtime
+  if type(rec) == "table" and rec.state ~= nil and rec.state ~= "idle" and rec.state ~= "done" then return nil end
   if type(rec) == "table" and (rec.state == "idle" or rec.state == "done") then
     local t = M.iso_epoch(rec.updated_at)
     if t and (at == nil or t > at) then at = t end

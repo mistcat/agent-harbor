@@ -366,3 +366,19 @@ def test_a_broken_queue_leaves_the_stale_list_out_with_one_warning(world):
     r = todo(world)
     assert r.returncode == 0 and "review & delete" not in r.stdout
     assert r.stderr.count("stale worktrees") == 1
+
+
+def test_a_blocked_agent_with_an_old_transcript_is_not_stale(world):
+    """Final review, finding 1: an agent whose open session's Claude is blocked (or working) is never stale, however
+    old its transcript, as the panel's idle_for says; only an idle or done record (or no record) counts."""
+    fake = world.fakes.dir / "claude"
+    fake.write_text(BLOCKED_CLAUDE.format(python=sys.executable, log=str(world.fakes.dir / "claude.log"),
+                                          msg=base64.b64encode(QUESTION.encode()).decode()))
+    new(world, "a1")
+    new(world, "a2")
+    wait_status(world, "blocked")
+    transcript(world, "a2", 6)
+    data = json.loads(todo(world, "--json").stdout)
+    assert [b["name"] for b in data["blocked"]] == ["a2"]
+    assert "a2" not in [s["name"] for s in data["stale"]]
+    assert "review & delete: a2" not in todo(world).stdout

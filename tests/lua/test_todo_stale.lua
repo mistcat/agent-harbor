@@ -37,7 +37,10 @@ function TestTodoStale:test_last_activity_is_the_newer_of_transcript_and_an_idle
                   todo.iso_epoch("2027-01-15T08:00:00Z"))
   lu.assertEquals(todo.last_activity(nil, { state = "done", updated_at = "2027-01-15T08:00:00Z" }),
                   todo.iso_epoch("2027-01-15T08:00:00Z"))
-  lu.assertEquals(todo.last_activity(t, { state = "working", updated_at = "2027-01-15T08:00:00Z" }), t)
+  -- A Claude that is working, blocked or errored isn't idle at all: never stale (final review, finding 1).
+  for _, st in ipairs({ "working", "blocked", "error" }) do
+    lu.assertNil(todo.last_activity(t, { state = st, updated_at = "2020-01-01T00:00:00Z" }), st)
+  end
   lu.assertEquals(todo.last_activity(t, { state = "idle", updated_at = "2020-01-01T00:00:00Z" }), t)
   lu.assertNil(todo.last_activity(nil, nil))
 end
