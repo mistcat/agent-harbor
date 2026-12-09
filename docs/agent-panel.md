@@ -147,7 +147,7 @@ costs the table its second lines either. The table's rows never give way to the 
 **Up next.** On a controller's panel, once the queue has been read, a full-width row sits directly above the band.
 Its title says where the order comes from and how old it is: `─ Up next · from ROADMAP.md · edited 2h ago`,
 `from GitHub Project acme/7 · synced 3m ago`, or `from agent-session queue`. A stale or broken source says so instead
-(`stale 12m`, `no table under Roadmap`), and waiting suggestions add `· 2 suggestions`. Below it, up to 3 lines:
+(`stale 12m`, `no table under Roadmap`), and waiting suggestions add `· 2 suggestions`. Below it, up to 8 lines:
 
 ```text
 1 feat-23: CSV export ◐ feat-23                 2 def-41: Login redirect loop ⚑ def-41
@@ -156,8 +156,8 @@ off-list: label-clash ◐ · deps-gems review & delete
 ```
 
 Each open item shows its rank, its id, its title cut to 30 characters, and the linked ship's mark and label, or
-`no ship`, `2 ships` (two agents match and neither is linked) or `· after <id>` (it waits for that item). Two items
-share a line from 100 columns; narrower, one each. Past the last line, `+k more` takes the last item's place. A
+nothing when no ship is on it, `2 ships` (two agents match and neither is linked) or `· after <id>` (it waits for
+that item). Two items share a line from 100 columns; narrower, one each. Past the last line, `+k more` takes the last item's place. A
 merged, deployed, done or finished item leaves Up next; the plain `agent-session queue` list keeps it. On a line of
 its own an item also shows its epic and details (`[bug] PR #12 checks passing, approved`) when they fit. The
 `off-list` line lists the agent worktrees no item links or matches, each with its mark; one idle for more than 5

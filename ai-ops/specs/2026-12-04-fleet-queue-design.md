@@ -421,10 +421,10 @@ the band.
 
 - Each item: rank, id, `:`, the title cut to 30 characters, then the linked ship's state mark (the table's
   marks, `tree.py:87-96`: spinner, `⚑`, `·`, `✗`) and its short label.
-- Two items per line at 100 columns and up, one per line when narrower. Up to 3 lines. Past that, `+k more`
-  takes the last item's place.
-- An item with no ship shows `no ship`, dim. A waiting item shows `after feat-23`, dim, in place of the ship. An
-  item two agents match shows `2 ships`, dim (seam 1).
+- Two items per line at 100 columns and up, one per line when narrower. Up to 3 lines (8 since Nate's decision
+  of 2026-12-08). Past that, `+k more` takes the last item's place.
+- An item with no ship shows `no ship`, dim (since Nate's decision of 2026-12-08: no ship mark at all). A waiting
+  item shows `after feat-23`, dim, in place of the ship. An item two agents match shows `2 ships`, dim (seam 1).
 - **Only open items that aren't merged show.** A finished row (seam 4) never shows. An item whose branch is
   merged leaves Up next, since it is no longer next; the ship's log already says `⚓ merged` (band design
   `:166`), and the plain `queue` list keeps the merged and deployed rows (builder decision 5).

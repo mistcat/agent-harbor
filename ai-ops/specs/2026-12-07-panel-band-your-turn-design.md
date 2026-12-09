@@ -148,15 +148,16 @@ the detail and its recommendation; it marks it done as soon as he answers. Agent
 - A Textual container between `#tree` and `#harbor`. Inside it, a `Horizontal` with two widgets: Your turn (left) and
   the ship's log (right). Each has a titled top border only.
 - Side by side at 90 columns and up; below that they stack, Your turn on top.
-- **Up next**, when the queue lands, is a separate full-width widget directly above the band: up to 3 lines, two
-  items per line at 100 columns and up (`1 feat-23: <title, 30 characters> ◐ feat-23`), one per line when narrower,
-  `+k more` past that. It shrinks to 1 line before the band loses anything.
+- **Up next**, when the queue lands, is a separate full-width widget directly above the band: up to 8
+  lines (3 until Nate's decision of 2026-12-08), two items per line at 100 columns and up
+  (`1 feat-23: <title, 30 characters> ◐ feat-23`), one per line when narrower, `+k more` past that. It shrinks to 1 line before the band loses anything.
 - Each widget's content comes from a **pure render function** (snapshot and width in, `Text` out), so tests need no
   terminal. Textual does the stacking; the row budget below decides what shows.
 - **Row budget**, in priority order: the header and the table's rows; the harbor's 8 rows; Your turn's minimum (its
   title and 2 items); the table's second lines; the log's minimum (title and 2 events); Up next's first line; then
   any extra rows go to Your turn, the log and Up next, up to their caps (Your turn 6 items, the log 6 events, Up
-  next 3 lines). When the band would get fewer rows than its minimum, it hides and the harbor keeps its 8.
+  next 8 lines; it was 3 until Nate's decision of 2026-12-08, after a live check showed 2 items, `+6 more` and an
+  empty pane below). When the band would get fewer rows than its minimum, it hides and the harbor keeps its 8.
 - **The band rule (Nate's decision, 2026-12-07):** Your turn wins over the harbor only when it has items. An empty
   Your turn hides and the harbor keeps its 8 rows. The ship's log never takes the harbor's rows: it gets rows only
   from what Your turn's budget already left the band. Up next must keep this rule.
