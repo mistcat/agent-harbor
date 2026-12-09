@@ -2,27 +2,39 @@
 
 ## Next
 
-- Panel and Rex integration, Phases 2 to 4: see `ai-ops/specs/2026-12-06-panel-rex-integration-design.md` and `ai-ops/plans/2026-12-06-panel-rex-integration.md`. Phase 1 is merged (2026-12-07). The plan's later phases still cite the README lines that moved to `docs/agent-panel.md`; re-check cites before briefing each phase.
-- Fleet queue: design and plan approved 2026-12-07 and on master (`ai-ops/specs/2026-12-04-fleet-queue-design.md`, `ai-ops/plans/2026-12-06-fleet-queue.md`). Up next is a full-width row above the band; a `roadmap-file` source reads one table whose order is the priority, with `Status`, `Done in`, `Epic`, `After` and `Description` columns. Phase A (no panel code) is merged (2026-12-08): `agent-session queue` with a local list, `roadmap-file` and GitHub Project sources, PR lookups and `queue setup` (see Done). Phase B (the panel, starting with the Up next row) is in progress on `agent/queue-b`. It builds on the band, now merged: it re-checks its provisional cites against master first, and Up next must not change the band rule. Task 19's live check is the controller's, with Nate.
+The open work, in the order to do it. `agent-session queue` reads this table: the top rows are Up next in the
+panel. A row is finished when its Status starts with `done`. Reorder rows to change the priority.
+
+| ID | Title | Status | Done in | Epic | After | Description |
+|---|---|---|---|---|---|---|
+| feat-1 | Panel and Rex integration, Phases 2 to 4 | | | panel-rex | | See `ai-ops/specs/2026-12-06-panel-rex-integration-design.md` and `ai-ops/plans/2026-12-06-panel-rex-integration.md`. Phase 1 merged 2026-12-07. The later phases still cite README lines that moved to `docs/agent-panel.md`; re-check cites before briefing each phase. |
+| feat-2 | Weather that means something | | | sky | | The first sky item (`ai-ops/specs/2026-12-07-panel-band-your-turn-design.md`): a storm over a blocked ship with a flash when it first blocks, fog when Rex status is stale, sun or moon by the clock. |
+| feat-3 | Gulls | | | sky | feat-2 | A gull flies from a ship to the flagship when it checks in. |
+| feat-4 | Rank pennants | | | sky | feat-3 | The top three Up next items' ships fly a pennant, and boats carry their rank in their label. |
+| feat-5 | Idle boats drift toward the pier | | | sky | feat-4 | A long-idle boat drifts slowly toward the pier. |
+| feat-6 | A lighthouse | | | sky | feat-5 | Lit with a turning beam while the inbox follower's heartbeat is fresh, dark when nothing watches. |
+| def-1 | Closed PRs are rechecked every 5 minutes for good | | | queue | | Known limit from the queue's PR lookups: a closed PR is never final, so each one is looked up every 300 s, and their number only grows. Cap it like merged PRs (hourly). |
+| def-2 | Ship's log loose ends | | | panel | | A check-in seen only through Rex `done` logs a line but rings no cannon; an `--also-repo` ship already blocked when its first Rex read lands is logged as a new event. |
 
 ## Later
 
-- The sky over the band, in the order in `ai-ops/specs/2026-12-07-panel-band-your-turn-design.md`: weather that means something, gulls, rank pennants, drifting idle boats, a lighthouse. After Up next.
-- Ship's log loose ends: a check-in seen only through Rex `done` logs a line but rings no cannon (the sound still follows the transcript's turn end); an `--also-repo` ship already blocked when its first Rex read lands is logged as a new event.
+Not yet in order. Move a row into the Next table when it's time.
 
-- Boat placement as one rule: try a boat's old place, then the nearest clear spot in its lane without passing a neighbour, then a fresh spot, for grown boats before newcomers. Two attempts on 2026-12-07 (packing wide boats closer, sliding a boat whose label widened) each brought regressions and were taken out. Today a wider label just makes a wider boat.
-- Label edge cases: a worktree named exactly `deps-playwr` beside `deps-playwright` gets a number though its own name is unique; a one-word name longer than 11 characters reads `agent` and clashes with a real `agent` worktree. `harbor.py` still re-exports names that now live in `labels.py`.
-- Heartbeat loose ends: the path rule lives in bash and in Python (a test pins them together); the file sits beside the inbox, so a configured inbox inside a repo gets a file next to it; a follower killed between writing its temp file and the `mv` leaves `<inbox>.heartbeat.<pid>.tmp` behind; an inbox override the panel doesn't share shows "not watching" for good.
-- A transcript-format canary: when Claude Code changes its transcript fields, the panel says "transcript format not recognised" instead of showing a frozen fleet. Add fixture tests from real transcripts, one set per Claude Code version.
-- Move the inbox follower onto the panel's Rex event stream (after the stream has run for a while), so one detector decides "blocked".
-- Re-check, on the current Claude Code, that Claude never re-sends its blocked status: the episode rule rests on one 60 s observation.
-- A shared fleet snapshot, so each of N+1 panels stops reading every ship's transcripts. Not urgent at today's fleet sizes.
-- Palette actions: "Jump to Agent" and "Peek" lists with state and message (`rex.ui.pick` subtitles).
-- More panel metadata: burn rate and session age, mode and advisor per ship, task name from the terminal title, restore health, subagent type in the tree.
-- Panel cost per poll: `ship_at` and `_strays` call `os.path.samefile` on every ship every 0.5 s (about N squared stats), and a change in stray ships can run a second `git worktree list` inside one poll. Match paths once per Rex read. Not urgent at today's fleet sizes.
-- Cleanups in the inbox follower and `new` (from the `tests-tab-optional` review): the collapse setting costs an extra `rex do` round trip when it could ride on the existing `inbox` step; the `__ships` and `__app` calls each carry a copy of the same kill-the-child loop; the follower's job and ownership state is held in delimited strings; `new` waits up to about 2 s after its summary for the collapse.
-- An optional default model and advisor for agents (`AGENT_MODEL`, `AGENT_ADVISOR`), next to `CONTROLLER_MODEL`. Today only the controller gets a default; an agent gets Claude Code's own unless `--model` or `--advisor` is passed.
-- agent-panel reaps finished sound players promptly (they linger as zombies until that sound plays again; harmless now that the launchers don't use pgrep).
+| ID | Title | Status | Done in | Epic | After | Description |
+|---|---|---|---|---|---|---|
+| feat-7 | Boat placement as one rule | | | harbor | | Try a boat's old place, then the nearest clear spot in its lane without passing a neighbour, then a fresh spot, for grown boats before newcomers. Two attempts on 2026-12-07 each brought regressions and were taken out. Today a wider label just makes a wider boat. |
+| def-3 | Label edge cases | | | harbor | | A worktree named exactly `deps-playwr` beside `deps-playwright` gets a number though its own name is unique; a one-word name longer than 11 characters reads `agent` and clashes with a real `agent` worktree. `harbor.py` still re-exports names that now live in `labels.py`. |
+| def-4 | Heartbeat loose ends | | | inbox | | The path rule lives in bash and in Python (a test pins them together); the file sits beside the inbox, so a configured inbox inside a repo gets a file next to it; a follower killed between writing its temp file and the `mv` leaves a temp file behind; an inbox override the panel doesn't share shows "not watching" for good. |
+| feat-8 | A transcript-format canary | | | panel | | When Claude Code changes its transcript fields, the panel says "transcript format not recognised" instead of showing a frozen fleet. Add fixture tests from real transcripts, one set per Claude Code version. |
+| feat-9 | Inbox follower on the Rex event stream | | | inbox | | Move the inbox follower onto the panel's Rex event stream (after the stream has run for a while), so one detector decides "blocked". |
+| def-5 | Re-check that Claude never re-sends blocked | | | panel | | The episode rule rests on one 60 s observation; re-check it on the current Claude Code. |
+| feat-10 | A shared fleet snapshot | | | panel | | So each of N+1 panels stops reading every ship's transcripts. Not urgent at today's fleet sizes. |
+| feat-11 | Palette actions | | | panel | | "Jump to Agent" and "Peek" lists with state and message (`rex.ui.pick` subtitles). |
+| feat-12 | More panel metadata | | | panel | | Burn rate and session age, mode and advisor per ship, task name from the terminal title, restore health, subagent type in the tree. |
+| def-6 | Panel cost per poll | | | panel | | `ship_at` and `_strays` call `os.path.samefile` on every ship every 0.5 s (about N squared stats), and a change in stray ships can run a second `git worktree list` inside one poll. Match paths once per Rex read. Not urgent at today's fleet sizes. |
+| def-7 | Cleanups in the inbox follower and `new` | | | inbox | | The collapse setting costs an extra `rex do` round trip when it could ride on the existing `inbox` step; the `__ships` and `__app` calls each carry a copy of the same kill-the-child loop; the follower's job and ownership state is held in delimited strings; `new` waits up to about 2 s after its summary for the collapse. |
+| feat-13 | A default model and advisor for agents | | | launcher | | `AGENT_MODEL` and `AGENT_ADVISOR`, next to `CONTROLLER_MODEL`. Today only the controller gets a default; an agent gets Claude Code's own unless `--model` or `--advisor` is passed. |
+| def-8 | Reap finished sound players promptly | | | panel | | They linger as zombies until that sound plays again; harmless now that the launchers don't use pgrep. |
 
 ## Known minor issues
 

@@ -1,0 +1,3 @@
+DEPLOY_MODE=manual
+MERGE_CHECK=git
+QUEUE_SOURCE=roadmap-file ROADMAP.md "Next"
