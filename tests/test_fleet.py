@@ -280,7 +280,7 @@ def test_advisor_line_closes_the_flagship_flotilla(tmp_path):
 
 
 def test_other_ships_are_plain_boats_and_do_not_command_the_captain(tmp_path):
-    from agent_panel.harbor import captain_pose
+    from agent_panel.vessels import captain_pose
     root, (alpha, _) = repo_with_worktrees(tmp_path)
     cfg = tmp_path / "cfg"
     make_session(slug_dir(root, cfg), "ctrl")

@@ -33,9 +33,10 @@ from rich.style import Style  # noqa: E402
 from rich.terminal_theme import SVG_EXPORT_THEME as THEME  # noqa: E402
 
 from agent_panel.effects import FLASH_FRAMES, advance, fire  # noqa: E402
-from agent_panel.harbor import CALL_OUT, render_harbor  # noqa: E402
+from agent_panel.harbor import render_harbor  # noqa: E402
 from agent_panel.lanes import LABEL_MIN_W, LABEL_STYLE  # noqa: E402
 from agent_panel.sailing import flagship_boat, layout, step  # noqa: E402
+from agent_panel.vessels import CALL_OUT  # noqa: E402
 from agent_panel.model import Agent  # noqa: E402
 from agent_panel.sound import AHOY_WAV, ATTENTION_WAV, WAV  # noqa: E402
 

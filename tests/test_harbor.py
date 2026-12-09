@@ -37,7 +37,7 @@ def test_galleon_is_one_tall_sail_no_wider_than_before():
 def test_skull_is_one_cell_wide():
     from rich.cells import cell_len
     assert cell_len("☠") == 1
-    from agent_panel.harbor import SKULL
+    from agent_panel.vessels import SKULL
     assert SKULL == "☠"
 
 
@@ -283,7 +283,7 @@ def test_flotilla_does_not_pile_up_at_the_edges():
 
 
 # ---- Pirate captain ----
-from agent_panel.harbor import captain_pose, CAPTAIN_COLOR
+from agent_panel.vessels import captain_pose, CAPTAIN_COLOR
 from agent_panel.colors import model_color
 from agent_panel.cli import parse_args
 
@@ -396,7 +396,7 @@ def cells_with_style(t, w, style):
 
 
 def test_hat_is_white_and_the_skull_is_yellow():
-    from agent_panel.harbor import HAT_STYLE, SKULL
+    from agent_panel.vessels import HAT_STYLE, SKULL
     ags = [ag("main", None, 0, "main", status="running")]
     boats, _ = layout(ags, 60, 14, {})
     t = render_harbor(ags, boats, 60, 14, 0)
@@ -933,7 +933,7 @@ def test_labels_are_never_empty_or_cut(names):
 
 
 def test_a_blocked_ship_flies_a_flag_with_its_kind_instead_of_zzz():
-    from agent_panel.harbor import FLAG
+    from agent_panel.vessels import FLAG
     ags = [ag("main", None, 0, "main", status="idle"),
            ag("w/main", None, 0, "alpha", burn=1, status="blocked", blocked_kind="question", ship="w")]
     boats, _ = layout(ags, 60, 14, {})
@@ -945,7 +945,7 @@ def test_a_blocked_ship_flies_a_flag_with_its_kind_instead_of_zzz():
 
 
 def test_a_blocked_flagship_captain_calls_the_kind():
-    from agent_panel.harbor import FLAG
+    from agent_panel.vessels import FLAG
     ags = [ag("main", None, 0, "main", status="blocked", blocked_kind="permission")]
     boats, _ = layout(ags, 60, 14, {})
     assert f"{FLAG}permission" in render_harbor(ags, boats, 60, 14, 0).plain
@@ -954,7 +954,7 @@ def test_a_blocked_flagship_captain_calls_the_kind():
 
 
 def test_a_blocked_flagship_keeps_its_flag_when_the_kind_does_not_fit():
-    from agent_panel.harbor import FLAG
+    from agent_panel.vessels import FLAG
     ags = [ag("main", None, 0, "main", status="blocked", blocked_kind="permission")]
     boats, _ = layout(ags, 14, 10, {})
     boats["main"].x, boats["main"].direction = 14 - footprint(True, boats["main"].tier), -1  # captain at the stern, right
@@ -963,7 +963,7 @@ def test_a_blocked_flagship_keeps_its_flag_when_the_kind_does_not_fit():
 
 
 def test_a_blocked_ship_keeps_its_flag_while_a_subagent_of_its_runs():
-    from agent_panel.harbor import FLAG
+    from agent_panel.vessels import FLAG
     for flagship in (True, False):
         ship = "" if flagship else "w"
         root = f"{ship}/main" if ship else "main"
