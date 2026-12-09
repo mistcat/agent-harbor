@@ -129,7 +129,7 @@ def test_the_launcher_and_ships_agree_on_where_the_beat_is(world):
     """Through the real launcher on a private Rex server: the panel's path (from `__ships`' inbox key) is the one
     the follower writes."""
     import json
-    from agent_panel.rexstatus import heartbeat_path
+    from agent_panel.statefiles import heartbeat_path
     from tests.test_agent_session import Follower
 
     r = world.session("__ships", "--json")
@@ -153,9 +153,9 @@ def test_a_missing_directory_for_the_beat_is_made_once_at_start(rig, tmp_path):
 
 @pytest.mark.parametrize("arg", ["{t}/a/inbox", "{t}/b/inbox/", "{t}/c/inbox///", "rel/inbox", "rel/inbox//"])
 def test_the_follower_and_the_panel_agree_on_the_path(rig, tmp_path, arg):
-    """The path rule lives twice, in bash (bin/agent-session-inbox) and in Python (rexstatus.heartbeat_path): run
+    """The path rule lives twice, in bash (bin/agent-session-inbox) and in Python (statefiles.heartbeat_path): run
     both on the same inputs. The panel only takes an absolute inbox (bin/agent-session always passes one)."""
-    from agent_panel.rexstatus import heartbeat_path
+    from agent_panel.statefiles import heartbeat_path
     inbox = arg.format(t=tmp_path)
     p = start(rig, inbox, cwd=tmp_path)  # the string itself: Path() would drop the trailing slashes
     rig.procs.append(p)

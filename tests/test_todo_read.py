@@ -5,7 +5,8 @@ import os
 import time
 from pathlib import Path
 
-from agent_panel.rexstatus import BACKOFF_S, TODO_MAX_BYTES, RexStatus, read_todo, todo_path
+from agent_panel.rexstatus import BACKOFF_S, RexStatus
+from agent_panel.statefiles import TODO_MAX_BYTES, read_todo, todo_path
 from tests.test_fleet import flotilla, repo_with_worktrees
 from tests.test_rexstatus import EXE, FakeRunner, SeqRunner, ships_json
 

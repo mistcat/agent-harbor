@@ -9,8 +9,8 @@ from pathlib import Path
 
 from agent_panel.app import AgentPanelApp, HeaderParts, fit_header, inbox_mark
 from agent_panel.fleet import Fleet
-from agent_panel.rexstatus import (BACKOFF_S, BEAT_CAP_S, BEAT_FUTURE_S, STALE_S, RexStatus, heartbeat_path,
-                                   inbox_watching, pid_alive, read_heartbeat)
+from agent_panel.rexstatus import BACKOFF_S, STALE_S, RexStatus
+from agent_panel.statefiles import BEAT_CAP_S, BEAT_FUTURE_S, heartbeat_path, inbox_watching, pid_alive, read_heartbeat
 from agent_panel.session import Snapshot
 from tests.test_fleet import flotilla, repo_with_worktrees
 from tests.test_rexstatus import EXE, FakeRunner, SeqRunner, ships_json

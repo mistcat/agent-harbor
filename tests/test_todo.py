@@ -134,7 +134,7 @@ def test_blocked_agents_come_first(world):
 
 def test_added_at_is_utc_now_and_the_panel_reads_the_store(world):
     import time
-    from agent_panel.rexstatus import read_todo
+    from agent_panel.statefiles import read_todo
     from agent_panel.session import _epoch
     r = todo(world, "add", "approve merge: café ⚓")
     assert r.returncode == 0, r.stderr
@@ -274,7 +274,7 @@ def test_a_restored_agent_without_its_variables_is_still_refused(world):
 
 
 def test_a_detail_file_that_isnt_utf8_is_stored_readably(world, tmp_path):
-    from agent_panel.rexstatus import read_todo
+    from agent_panel.statefiles import read_todo
     f = tmp_path / "detail.bin"
     f.write_bytes(b"ok \xff\xfe end \xe2\x82 caf\xc3\xa9")
     assert todo(world, "add", "x", "--detail-file", str(f)).returncode == 0
@@ -284,7 +284,7 @@ def test_a_detail_file_that_isnt_utf8_is_stored_readably(world, tmp_path):
 
 
 def test_a_huge_detail_is_cut_with_a_note(world, tmp_path):
-    from agent_panel.rexstatus import TODO_MAX_BYTES, read_todo
+    from agent_panel.statefiles import TODO_MAX_BYTES, read_todo
     f = tmp_path / "detail.txt"
     f.write_text("y" * (3 * TODO_MAX_BYTES))
     assert todo(world, "add", "x", "--detail-file", str(f)).returncode == 0
