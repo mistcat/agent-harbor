@@ -2,6 +2,9 @@
 
 Run several Claude Code agents on one repo at once, and watch them work.
 
+It's for one person driving a small fleet: a controller Claude plans and merges, each agent works in its own git
+worktree, and a live panel shows what every agent is doing, what's up next, and what's waiting on you.
+
 agent-harbor runs inside [Rex](https://www.superlogical.com/rex), a terminal app for macOS by
 [Superlogical](https://www.superlogical.com/). It gives you:
 
@@ -68,7 +71,8 @@ checks the repo, lists any agents already running, and waits for you.
 **5. Ask for work.** Tell the controller what you want, for example "start an agent on the CSV export bug". It runs
 `agent-session new`, and a new boat sails out in the panel. When the agent stops, its report lands in the
 controller's inbox and the controller tells you. When you're happy, the controller merges the branch and runs
-`agent-session done` to clean up.
+`agent-session done` to clean up. In the panel, watch for **Your turn** turning into a red banner: that's an
+agent's question or an approval the controller is waiting on.
 
 Not in a git repo, or just want one Claude with the panel? `rexclaude --solo`.
 
@@ -82,7 +86,7 @@ flowchart LR
   a1 -- "Stop hook" --> inbox[("Inbox")]
   a2 -- "Stop hook" --> inbox
   inbox -- "inbox --follow" --> controller
-  panel["agent-panel"] -. "reads transcripts and Rex status" .-> controller
+  panel["agent-panel"] -. "reads transcripts, Rex's event stream, the queue and todo" .-> controller
   panel -.-> a1
   panel -.-> a2
 ```
@@ -93,7 +97,8 @@ flowchart LR
   session, so agents never edit the same checkout.
 - **The inbox** is how agents talk back. Each stop becomes a report. An agent that's blocked on a question or a
   permission prompt is reported too, because Rex knows when Claude is waiting on you.
-- **The panel** only reads. It never writes to your Claude config, sends input or touches the network
+- **The panel** only reads. It never writes to your Claude config or sends input, and makes no network call itself;
+  with a GitHub Project as the queue's source, the queue command it runs refreshes from GitHub in the background
   ([read-only promise](docs/agent-panel.md#read-only-promise)).
 
 ## Day to day
@@ -106,6 +111,8 @@ flowchart LR
 | To see what's running | `agent-session ls`, or `agent-session peek <name>` for an agent's screen |
 | The panel beside a session I already have | `agent-session panel` (controller) or `agent-session panel <name>` |
 | To finish an agent after its work is merged | `agent-session done <name>` |
+| What's next to work on | `agent-session queue` (the same list as the panel's Up next) |
+| What's waiting on me | `agent-session todo` (the same list as the panel's Your turn) |
 
 You rarely type the `agent-session` commands yourself. The controller runs them, and its standing practice is in
 [controller-practice.md](agent_panel/assets/controller-practice.md).
@@ -127,7 +134,10 @@ You rarely type the `agent-session` commands yourself. The controller runs them,
   (`feat-23`, `def-127`) or its name's first word. When two ships' names start alike, each label adds words until
   it is unique (`deps-gems`, `deps-playwr`), so each boat reads like its Rex session. `--also-repo` adds another
   repo's agents.
-- Blocked ships fly a red flag when an agent waits on a permission prompt or a question.
+- Second lines under each agent's row: what it's doing right now (Rex's activity line, or the tool it's running),
+  its git progress (`+3 · 2 dirty · 12m`: commits ahead, changed or untracked files, age of the newest commit), when it last
+  checked in, and how full its context is (`ctx 84k`). `Claude exited (0)` shows when an agent's Claude quits, and
+  `session closed` when its Rex session is gone.
 - The controller's panel shows whether its inbox follower is running: `inbox ● watching` in the header, or
   `inbox ○ not watching` once the follower has stopped or never started.
 - **Your turn**, on a controller's panel, in a band between the table and the harbor. It lists what waits on you,
@@ -158,53 +168,19 @@ You rarely type the `agent-session` commands yourself. The controller runs them,
 
 **Rex integration**
 - Claude reports its own status to Rex, so blocked agents are known, not guessed.
+- The panel follows Rex's live event stream, so a check-in or a new question shows within a moment; if the stream
+  drops (Rex restarting, say), it falls back to polling and reconnects on its own.
+- Each agent's transcript is pinned by its Stop hook, so the panel follows the right conversation after `/clear`
+  and never mistakes another Claude in the same worktree (a Tests tab, a `claude -p`) for the agent.
 - New agent sessions start collapsed in the Rex sidebar, since the panel's boats show what each agent is doing. It
   needs the Rex app with Remote Control on. Set `COLLAPSE_AGENTS=0` to keep them expanded.
 - While the controller follows its inbox, a blocked agent's session unfolds in the sidebar and folds away again once
   the agent is unblocked.
 - An opt-in palette action, "Agents: Jump to Blocked Agent…" ([examples/rex/](examples/rex/README.md)).
 
-**New in 0.6:** per-repo hooks, briefs, controller resume, `MERGE_TARGET=origin` and a hardened `done`. See
+**On `main` since 0.6 (not yet in a tagged release):** Up next and the fleet queue, Your turn, the ship's log, the
+Rex event stream, agents' second lines, and the coal pile. Installing from GitHub, as above, gets them. See
 [all releases](https://github.com/mistcat/agent-harbor/releases).
-
-## Example: a GitHub Project as your outboard brain
-
-agent-harbor shows what your agents are doing right now. A [GitHub
-Project](https://docs.github.com/en/issues/planning-and-tracking-with-projects) can hold what they should do next:
-a board you can see and rearrange at a glance, which the controller reads too. Nothing in agent-harbor needs to
-change for this; it's a way to set up a repo.
-
-![A sketch of a roadmap board: Backlog, Ready, In progress, In review and Done columns, each card with a Priority, and the in-progress cards tagged with the agents working on them](media/project-board.png)
-
-**The board is yours.** Give the Project two single-select fields:
-
-- **Status:** Backlog, Ready, In progress, In review, Done.
-- **Priority:** Top, Secondary, Nice to have.
-
-Each piece of work is an issue on the board. You decide what matters by dragging cards between columns and setting
-Priority. A board view grouped by Status shows the pipeline, a table grouped by Priority shows the order, and a
-roadmap view shows dates if you use them.
-
-**The controller reads it.** Add a paragraph to `.agent-session/controller-rules.md` in the repo (it is added to the
-controller's prompt):
-
-```markdown
-At the start of the session, read the roadmap board with
-`gh project item-list <number> --owner <owner> --format json --limit 200`.
-List the items whose Status is Ready, highest Priority first, and propose which to start.
-Name each agent after its issue: `feat-<issue>-<slug>` for features, `def-<issue>-<slug>` for defects.
-Tell each agent to open a pull request that says `Closes #<issue>`.
-Don't change the board yourself; tell me what to move.
-```
-
-`gh` needs the project scope to read it: `gh auth refresh -s read:project`.
-
-**The issue number follows the work.** An agent started as `feat-23-csv-export` sails in the harbor labelled
-`feat-23`, works on branch `agent/feat-23-csv-export`, and opens a pull request that closes #23. The Project's
-built-in workflows move the card to Done when the pull request merges. The board, the harbor and the pull requests
-all show the same number. `PUSH=task` in `.agent-session/config` lets an agent push and open a pull request when
-its task says to, and `MERGE_TARGET=origin` makes `done` check merges against GitHub ([project
-config](docs/project-config.md)).
 
 ## Feeding Up next
 
@@ -260,6 +236,23 @@ queue. Run setup again any time to change them; links carry over. Then restart t
   a GitHub Project, move the card out of the filter. With the local list, `agent-session queue done <id>`.
 - **Reorder** by moving rows or cards; the panel follows on its next read.
 - `agent-session queue` prints the whole list in the terminal, and `agent-session queue --json` the same as data.
+
+### With a GitHub Project as the board
+
+A [GitHub Project](https://docs.github.com/en/issues/planning-and-tracking-with-projects) makes a good outboard
+brain: a board you can see and rearrange at a glance, which Up next reads in board order.
+
+![A sketch of a roadmap board: Backlog, Ready, In progress, In review and Done columns, each card with a Priority, and the in-progress cards tagged with the agents working on them](media/project-board.png)
+
+- **The board is yours.** Give it a single-select field to filter on, such as `Status` (Backlog, Ready, In progress,
+  In review, Done) or a `List` with a `Focus` value, and point the queue at the cards you want next:
+  `--source "gh-project <owner>/<number> Status=Ready"`. Drag cards to change the order.
+- **The issue number follows the work.** Make each piece of work an issue, and name its agent after it:
+  `feat-23-csv-export` sails labelled `feat-23`, links to the card, works on branch `agent/feat-23-csv-export`, and
+  opens a pull request that says `Closes #23`. The Project's built-in workflows move the card to Done when the pull
+  request merges. `PUSH=task` in `.agent-session/config` lets an agent push and open that pull request, and
+  `MERGE_TARGET=origin` makes `done` check merges against GitHub ([project config](docs/project-config.md)).
+- `gh` needs the project scope: `gh auth refresh -s project`.
 
 See [agent-session.md](docs/agent-session.md#up-next-and-the-queue) for every queue command.
 
