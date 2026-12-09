@@ -67,7 +67,8 @@ def test_status_never_takes_the_index_lock():
     assert status and all("--no-optional-locks" in a for a in status)
     assert all(kw.get("timeout") == 2 for _, kw in run.argvs)
     rev = next(a for a, _ in run.argvs if "rev-list" in a)
-    assert rev[-1] == "master..HEAD"  # the repo's base, looked up in the same background pass
+    # The repo's base, looked up in the same background pass: not on the local base nor on origin's copy of it.
+    assert rev[-3:] == ["HEAD", "^refs/heads/master", "^refs/remotes/origin/master"]
 
 
 def test_a_timeout_or_failure_leaves_the_field_empty():
@@ -133,3 +134,55 @@ def test_checkins_are_listed_in_the_same_pass(tmp_path):
     p = Progress(runner=Recorder(), background=False)
     p.get({Path("/w/a1"): Path("/r")}, checkins={Path("/w/a1"): (inbox, "a1")})
     assert p.checkins() == {Path("/w/a1"): 1700000600.0}
+
+
+def test_ahead_counts_against_origin_too(tmp_path):
+    """An agent started from origin/<base> while the local base is behind: its new commits only, not origin's."""
+    origin = tmp_path / "origin.git"
+    git("init", "-q", "--bare", "-b", "master", str(origin), cwd=tmp_path)
+    root = tmp_path / "repo"
+    root.mkdir()
+    git("init", "-q", "-b", "master", cwd=root)
+    git("commit", "-q", "--allow-empty", "-m", "init", cwd=root)
+    git("remote", "add", "origin", str(origin), cwd=root)
+    git("push", "-q", "origin", "master", cwd=root)
+    other = tmp_path / "other"
+    git("clone", "-q", str(origin), str(other), cwd=tmp_path)
+    for i in range(5):  # origin moves on; the local master doesn't
+        git("commit", "-q", "--allow-empty", "-m", f"o{i}", cwd=other)
+    git("push", "-q", "origin", "master", cwd=other)
+    git("fetch", "-q", "origin", cwd=root)
+    wt = tmp_path / "repo-worktrees" / "a1"
+    git("worktree", "add", "-q", "--no-track", "-b", "agent/a1", str(wt), "origin/master", cwd=root)
+    git("commit", "-q", "--allow-empty", "-m", "mine", cwd=wt)
+    got = Progress(background=False).get({wt.resolve(): root.resolve()})
+    assert got[wt.resolve()].ahead == 1
+
+
+def test_ahead_without_any_base_ref_is_unknown():
+    class NoRefs(Recorder):
+        def __call__(self, argv, **kw):
+            if "rev-parse" in argv:
+                self.argvs.append((argv, kw))
+                return subprocess.CompletedProcess(argv, 1, "", "")
+            return super().__call__(argv, **kw)
+    run = NoRefs()
+    got = Progress(runner=run, background=False).get({Path("/w/a1"): Path("/r")})
+    assert got[Path("/w/a1")].ahead is None
+    assert not any("rev-list" in a for a, _ in run.argvs)
+
+
+def test_each_inbox_is_listed_once_per_pass(tmp_path, monkeypatch):
+    import agent_panel.progress as progress
+    inbox = tmp_path / "inbox"
+    (inbox / "read").mkdir(parents=True)
+    (inbox / "a1-1700000600").write_text("x")
+    (inbox / "read" / "a2-1700000700.1").write_text("x")
+    listed = []
+    real = progress.os.listdir
+    monkeypatch.setattr(progress.os, "listdir", lambda d: listed.append(str(d)) or real(d))
+    p = Progress(runner=Recorder(), background=False)
+    p.get({Path("/w/a1"): Path("/r"), Path("/w/a2"): Path("/r"), Path("/w/a3"): Path("/r")},
+          checkins={Path("/w/a1"): (inbox, "a1"), Path("/w/a2"): (inbox, "a2"), Path("/w/a3"): (inbox, "a3")})
+    assert sorted(listed) == sorted([str(inbox), str(inbox / "read")])
+    assert p.checkins() == {Path("/w/a1"): 1700000600.0, Path("/w/a2"): 1700000700.0, Path("/w/a3"): None}

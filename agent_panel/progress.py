@@ -1,8 +1,9 @@
 """Git progress and the last check-in per ship, for the tree's second line (panel and Rex plan Task 12). Read-only.
 
 Each pass runs, per ship worktree, three read-only git commands (each limited to 2 seconds):
-`git --no-optional-locks status --porcelain` (dirty files; never takes the index lock), `git rev-list --count
-<base>..HEAD` (commits ahead of its repo's base, fleet.git_base, looked up once per repo in the same pass) and
+`git --no-optional-locks status --porcelain` (dirty files; never takes the index lock), `git rev-list --count HEAD
+^refs/heads/<base> ^refs/remotes/origin/<base>` (commits on neither copy of its repo's base, fleet.git_base, looked up
+once per repo in the same pass, a ref that doesn't exist left out) and
 `git log -1 --format=%ct` (the last commit's time). It also lists each agent's inbox and its read/ folder, names only,
 for the newest report's time (last_checkin). A pass runs on a background thread at most every PROGRESS_S; `get`
 returns the last pass's results at once, so the drawing thread never waits on git. A failed or slow command leaves
@@ -29,22 +30,29 @@ class GitInfo:
     commit_at: float | None  # the last commit's time, epoch seconds
 
 
-def last_checkin(inbox: Path, name: str) -> float | None:
-    """The newest report time of agent `name` in an inbox, read reports (inbox/read) included: the largest <epoch> in
-    a file name `<name>-<epoch>`, with any `.<n>` suffixes (the hook's pid suffix, the archive's). From the name, not
-    the file's mtime. None when there is none, or no inbox."""
-    pattern = re.compile(re.escape(name) + r"-(\d+)(?:\.\d+)*")
-    best = None
+REPORT_NAME = re.compile(r"(.+)-(\d+)(?:\.\d+)*")
+
+
+def inbox_times(inbox: Path) -> dict[str, float]:
+    """Each agent's newest report time in an inbox, read reports (inbox/read) included, from one listing of each
+    folder: a file named `<name>-<epoch>`, with any `.<n>` suffixes (the hook's pid suffix, the archive's). From the
+    name, not the file's mtime. A dotfile (a writer's temp file) is no report."""
+    out: dict[str, float] = {}
     for d in (Path(inbox), Path(inbox) / "read"):
         try:
             names = os.listdir(d)
         except OSError:
             continue
         for n in names:
-            m = pattern.fullmatch(n)
+            m = None if n.startswith(".") else REPORT_NAME.fullmatch(n)
             if m:
-                best = max(best or 0, int(m.group(1)))
-    return None if best is None else float(best)
+                out[m.group(1)] = max(out.get(m.group(1), 0.0), float(m.group(2)))
+    return out
+
+
+def last_checkin(inbox: Path, name: str) -> float | None:
+    """The newest report time of agent `name` in an inbox (inbox_times), or None."""
+    return inbox_times(inbox).get(name)
 
 
 class Progress:
@@ -70,9 +78,18 @@ class Progress:
             return None
         return r.stdout if r.returncode == 0 else None
 
-    def _info(self, wt: Path, base: str | None) -> GitInfo:
+    def _base_refs(self, main: Path) -> list[str]:
+        """The refs that hold the repo's base: the local branch and origin's copy, each only when it exists."""
+        base = git_base(main, runner=self.runner)
+        if base is None:
+            return []
+        name = base.removeprefix("origin/")
+        return [ref for ref in (f"refs/heads/{name}", f"refs/remotes/origin/{name}")
+                if self._run("git", "-C", str(main), "rev-parse", "--verify", "--quiet", ref) is not None]
+
+    def _info(self, wt: Path, refs: list[str]) -> GitInfo:
         status = self._run("git", "-C", str(wt), "--no-optional-locks", "status", "--porcelain")
-        count = self._run("git", "-C", str(wt), "rev-list", "--count", f"{base}..HEAD") if base else None
+        count = self._run("git", "-C", str(wt), "rev-list", "--count", "HEAD", *(f"^{r}" for r in refs)) if refs else None
         last = self._run("git", "-C", str(wt), "log", "-1", "--format=%ct")
 
         def num(text, cast):
@@ -85,13 +102,18 @@ class Progress:
 
     def _pass(self, ships: dict[Path, Path | None], checkins: dict[Path, tuple[Path, str]]) -> None:
         try:
-            bases: dict[Path, str | None] = {}
+            bases: dict[Path, list[str]] = {}
             git = {}
             for wt, main in ships.items():
                 if main is not None and main not in bases:
-                    bases[main] = git_base(main, runner=self.runner)
-                git[wt] = self._info(wt, bases.get(main) if main is not None else None)
-            seen = {wt: last_checkin(inbox, name) for wt, (inbox, name) in checkins.items()}
+                    bases[main] = self._base_refs(main)
+                git[wt] = self._info(wt, bases.get(main, []) if main is not None else [])
+            listings: dict[Path, dict[str, float]] = {}  # each inbox listed once per pass, however many ships share it
+            seen = {}
+            for wt, (inbox, name) in checkins.items():
+                if inbox not in listings:
+                    listings[inbox] = inbox_times(inbox)
+                seen[wt] = listings[inbox].get(name)
             with self._lock:
                 self._git, self._checkins = git, seen
         finally:
