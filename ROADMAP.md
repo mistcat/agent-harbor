@@ -30,7 +30,7 @@ features and defects go into this table too.
 | feat-13 | A default model and advisor for agents | | | launcher | | `AGENT_MODEL` and `AGENT_ADVISOR`, next to `CONTROLLER_MODEL`. Today only the controller gets a default; an agent gets Claude Code's own unless `--model` or `--advisor` is passed. |
 | def-8 | Reap finished sound players promptly | | | panel | | They linger as zombies until that sound plays again; harmless now that the launchers don't use pgrep. |
 | def-9 | `agent-session panel` opens a second panel | | | panel | | Run while a panel is already open, it opens another beside the Agent tab instead of focusing or replacing the open one. |
-| feat-14 | A coal pile with shades of grey | | | harbor | | Three or four greys mixed per cell, in a fixed pattern, so the pile reads as a heap of coal rather than a grey hat. |
+| feat-14 | A coal pile with shades of grey | done 2026-12-08 | ebc0141 | harbor | | Three or four greys mixed per cell, in a fixed pattern, so the pile reads as a heap of coal rather than a grey hat. |
 
 ## Known minor issues
 
