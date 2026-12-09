@@ -203,3 +203,32 @@ def test_detail_agrees_with_the_row():
     assert len(tree([idle_working])) == 1
     fresh_error = ag("main", None, 0, "main", status="idle", rex_state="error", rex_msg="boom", state_from="rex")
     assert tree([fresh_error])[1] == "   ↳ error: boom"
+
+
+# ---- __ships --wide: a Claude that exited, the Tests and Server tabs, setup values ----
+
+def test_claude_exited_shows_first():
+    a = ag("x/main", None, 0, "x", ship="x", status="idle", rex_open=True, claude_gone=True)
+    assert tree([ag("main", None, 0, "main"), a])[2] == "   ↳ Claude exited"
+    b = ag("x/main", None, 0, "x", ship="x", status="idle", rex_open=True, claude_gone=True, exit_code=3)
+    assert tree([ag("main", None, 0, "main"), b])[2] == "   ↳ Claude exited (3)"
+
+
+def test_tabs_and_values_show_on_the_second_line():
+    a = ag("x/main", None, 0, "x", ship="x", rex_state="working", rex_msg="Editing fleet.py",
+           tabs={"tests": {"running": True, "exit": None}, "server": {"exit": None, "ports": [3001, 9229]}},
+           values=(("port", "3001"),))
+    assert tree([ag("main", None, 0, "main"), a], width=120)[2] == \
+        "   ↳ Editing fleet.py · tests running · server :3001 · port 3001"
+    b = ag("x/main", None, 0, "x", ship="x", status="idle",
+           tabs={"tests": {"running": False, "exit": 2}, "server": {"exit": 1, "ports": []}})
+    assert tree([ag("main", None, 0, "main"), b], width=120)[2] == "   ↳ tests shell exited (2) · server exited (1)"
+
+
+def test_idle_tabs_and_null_tabs_say_nothing():
+    """A Tests shell at its prompt, a server with no port yet, a tab that isn't there (TESTS_TAB=0) or couldn't be
+    read: nothing to say, so no second line at all."""
+    for tabs in ({"tests": {"running": False, "exit": None}, "server": {"exit": None, "ports": []}},
+                 {"tests": None, "server": None}, None):
+        a = ag("x/main", None, 0, "x", ship="x", status="idle", tabs=tabs)
+        assert len(tree([ag("main", None, 0, "main"), a], width=120)) == 2, tabs

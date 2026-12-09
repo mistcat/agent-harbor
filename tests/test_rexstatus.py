@@ -62,7 +62,7 @@ def test_runs_ships_json_without_autostart_bounded_and_quiet(tmp_path):
     got = statuses(rex, tmp_path)
     assert got == {str(tmp_path): blocked()}
     (argv, kw), = run.calls
-    assert argv == [EXE, "__ships", "--json"]
+    assert argv == [EXE, "__ships", "--json", "--wide"]
     assert kw["env"]["AGENT_SESSION_NO_AUTOSTART"] == "1"
     assert kw["cwd"] == str(tmp_path)
     assert kw["stderr"] == subprocess.DEVNULL and kw["stdin"] == subprocess.DEVNULL
@@ -831,3 +831,126 @@ def test_a_working_child_keeps_an_old_working_root_running(tmp_path):
     fleet.rex.runner.out = json.dumps(data)
     a = fleet.poll(now=T0 + 3600).agents[0]
     assert (a.status, a.state_from) == ("running", "rex")
+
+
+# ---- __ships --wide (Task 11) ----
+
+class WideRefused(FakeRunner):
+    """An older agent-session: `--wide` is a usage error (exit 1, its usage on stdout), plain `--json` works."""
+    def __call__(self, argv, **kw):
+        if argv[1:2] == ["queue"]:
+            return subprocess.CompletedProcess(argv, 1, "", None)
+        self.calls.append((argv, kw))
+        if "--wide" in argv:
+            return subprocess.CompletedProcess(argv, 1, "usage: agent-session <command> ...\n", None)
+        return subprocess.CompletedProcess(argv, 0, self.out, None)
+
+
+def test_an_older_launcher_that_rejects_wide_is_asked_again_without_it(tmp_path):
+    root, (alpha, beta) = repo_with_worktrees(tmp_path)
+    cfg = tmp_path / "cfg"
+    for p, sid in ((root, "ctrl"), (alpha, "sa"), (beta, "sb")):
+        flotilla(cfg, p, sid)
+    run = WideRefused(ships_json(root, {"alpha": alpha, "beta": beta}, {"alpha": blocked()}))
+    clock = [100.0]
+    rex = RexStatus(runner=run, exe=EXE, background=False, clock=lambda: clock[0])
+    fleet = Fleet(root, cfg, rex=rex)
+    roots = {a.label: a for a in fleet.poll().agents if a.parent_id is None}
+    assert roots["alpha"].status == "blocked"  # the same refresh asked again, without --wide
+    assert [c[0][-1] for c in run.calls] == ["--wide", "--json"]
+    clock[0] += REFRESH_S
+    fleet.poll()
+    assert [c[0][-1] for c in run.calls] == ["--wide", "--json", "--json"]  # and stops asking for --wide
+
+
+def test_a_failed_wide_read_without_usage_is_one_call(tmp_path):
+    """No Rex (the launcher's error goes to stderr, which is discarded): one call per refresh, as before."""
+    run = FakeRunner("", code=1)
+    rex = RexStatus(runner=run, exe=EXE, background=False)
+    assert rex.read(tmp_path) is None
+    assert [c[0][-1] for c in run.calls] == ["--wide"]
+
+
+def test_the_launcher_beside_the_panel_beats_the_one_on_path(tmp_path, monkeypatch):
+    """A panel and a launcher from two installs disagree about __ships: the panel's own install comes first."""
+    from agent_panel import rexstatus
+    bin_dir = tmp_path / "venv" / "bin"
+    bin_dir.mkdir(parents=True)
+    (bin_dir / "agent-panel").write_text("")
+    launcher = bin_dir / "agent-session"
+    launcher.write_text("#!/bin/sh\n")
+    launcher.chmod(0o755)
+    monkeypatch.setattr(rexstatus.shutil, "which", lambda name: "/elsewhere/bin/agent-session")
+    monkeypatch.setattr(rexstatus.sys, "argv", [str(bin_dir / "agent-panel")])
+    assert RexStatus().exe == str(launcher)
+    monkeypatch.setattr(rexstatus.sys, "argv", [str(tmp_path / "other" / "agent-panel")])
+    monkeypatch.setattr(rexstatus.sys, "executable", str(tmp_path / "nowhere" / "python"))
+    assert RexStatus().exe == "/elsewhere/bin/agent-session"
+
+
+def test_each_good_read_has_a_new_serial(tmp_path):
+    run = FakeRunner(ships_json(tmp_path, {}, {}))
+    clock = [100.0]
+    rex = RexStatus(runner=run, exe=EXE, background=False, clock=lambda: clock[0])
+    assert rex.serial(tmp_path) == 0
+    rex.read(tmp_path)
+    rex.read(tmp_path)  # not due: the same read
+    assert rex.serial(tmp_path) == 1
+    clock[0] += REFRESH_S
+    run.code = 1  # a failed read keeps the last good one, and its serial
+    rex.read(tmp_path)
+    assert rex.serial(tmp_path) == 1
+    clock[0] += BACKOFF_S
+    run.code = 0
+    rex.read(tmp_path)
+    assert rex.serial(tmp_path) == 2
+
+
+def gone_json(root, worktrees, gone=(), **extra):
+    data = json.loads(ships_json(root, worktrees, {}))
+    for s in data["ships"]:
+        if s["name"] in gone:
+            s["claude_block"], s["status"] = None, None
+        s.update(extra.get(s["name"], {}))
+    return json.dumps(data)
+
+
+def test_claude_gone_needs_two_reads_then_shows_on_the_second_line(tmp_path):
+    """One read with the session open and no Claude block can be a session caught mid-close; two in a row mean
+    Claude exited. Polls between reads don't count."""
+    from agent_panel.tree import detail_parts
+    root, (alpha, beta) = repo_with_worktrees(tmp_path)
+    cfg = tmp_path / "cfg"
+    for p, sid in ((root, "ctrl"), (alpha, "sa"), (beta, "sb")):
+        flotilla(cfg, p, sid)
+    run = FakeRunner(gone_json(root, {"alpha": alpha, "beta": beta}, gone=("alpha",)))
+    clock = [100.0]
+    rex = RexStatus(runner=run, exe=EXE, background=False, clock=lambda: clock[0])
+    fleet = Fleet(root, cfg, rex=rex)
+
+    def alpha_root():
+        return next(a for a in fleet.poll().agents if a.label == "alpha")
+    assert alpha_root().claude_gone is False
+    assert alpha_root().claude_gone is False  # a poll, not a read
+    clock[0] += REFRESH_S
+    a = alpha_root()
+    assert a.claude_gone is True
+    assert detail_parts(a, time.time())[0] == "Claude exited"
+    run.out = gone_json(root, {"alpha": alpha, "beta": beta})  # Claude is back (controller resumed it, say)
+    clock[0] += REFRESH_S
+    assert alpha_root().claude_gone is False
+
+
+def test_tabs_and_values_reach_the_root(tmp_path):
+    root, (alpha, beta) = repo_with_worktrees(tmp_path)
+    cfg = tmp_path / "cfg"
+    for p, sid in ((root, "ctrl"), (alpha, "sa"), (beta, "sb")):
+        flotilla(cfg, p, sid)
+    tabs = {"tests": {"running": True, "exit": None}, "server": None}
+    out = gone_json(root, {"alpha": alpha, "beta": beta},
+                    alpha={"tabs": tabs, "values": [{"label": "port", "value": "3001"}, {"label": "db", "value": None}]},
+                    beta={"tabs": "odd", "values": "odd"})
+    rex = RexStatus(runner=FakeRunner(out), exe=EXE, background=False)
+    roots = {a.label: a for a in Fleet(root, cfg, rex=rex).poll().agents if a.parent_id is None}
+    assert (roots["alpha"].tabs, roots["alpha"].values) == (tabs, (("port", "3001"),))
+    assert (roots["beta"].tabs, roots["beta"].values) == (None, ())

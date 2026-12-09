@@ -294,6 +294,35 @@ Every key of `status` and of each record is present, `null` when Rex left it out
   `Error: interrupted`, see section 3), and write the report (tmp + rename) **before** the dedupe marker, so an
   interrupt costs a duplicate report, not a lost one.
 
+### `--wide` (panel and Rex plan Task 11, 2026-12-08)
+
+`__ships --json --wide` adds two keys to each ship, after `records`; plain `--json` is unchanged byte for byte
+(`tests/lua/test_ships.lua` pins it), since the inbox follower reads it:
+
+```json
+"tabs": {"tests": {"running": true | false, "exit": n | null} | null,
+         "server": {"exit": n | null, "ports": [n, …]} | null} | null,
+"values": [{"label": "port", "value": "3001" | null}]
+```
+
+`tabs` is null for a closed ship. A tab is the first block of the window labelled `Tests` or `Server`; no such
+window, or a failed `process`/`ports` call, makes it null. `running` is `foreground.pid ~= child.pid` (a command
+runs in the shell). `exit` is `last_exit.exit_code`, the exit of the tab's own program (the shell). `values` are
+`inspect.ls_values`, what `ls` prints; `[]` for the controller.
+
+Data check on a private server (Rex 1.0.2-preview.2, API 37):
+- `process` on a running block: `{child, foreground, home}`, each process `{pid, name, …}`, no `last_exit`. On a
+  block whose program exited 3 (`exit = { on_completion = false }`): `{home, last_exit = {exit_code = 3, error =
+  "exit status 3"}}`, no `child` or `foreground`.
+- A Tests shell at its prompt: `child` and `foreground` are the same shell. After `sleep 60` typed into it (the
+  `write` call takes `data`, not `text`), `foreground` is `sleep`.
+- `ports` on a block running `python -m http.server <port>`: `{status = "ok", ports = [{port, address, protocol,
+  first_seen_at, pid}]}`; on an exited block, `status = "unsupported"` with no ports.
+- Closing (or killing) a fake Claude's program removes its block, and the session stays open; the Agent window
+  goes with it when Claude's block was its only one. `controller.lua` relies on this.
+- Timing, six ships (controller and five agents), five runs each: `__ships --json` 0.25 to 0.27 s, `--json --wide`
+  0.25 to 0.33 s. Under the 1 s budget, so the panel asks for `--wide` on every read.
+
 ## Restore reproduction (Task 11, 2026-12-03, Rex 0.1.0-preview.25)
 
 What an agent made by `new` keeps across a Rex **server restart** (`--restore=true`, persistent state dir), on

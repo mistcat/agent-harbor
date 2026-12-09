@@ -48,6 +48,8 @@ def detail_parts(a: Agent, now: float) -> list[str]:
     parts = []
     if a.rex_open is False:
         parts.append("session closed")
+    elif a.claude_gone:
+        parts.append("Claude exited" if a.exit_code is None else f"Claude exited ({a.exit_code})")
     if a.status == "blocked":
         since = _epoch(a.rex_since)
         waited = None if since is None else f"waited {fmt_age(now - since)}"
@@ -58,7 +60,29 @@ def detail_parts(a: Agent, now: float) -> list[str]:
         parts.append(f"error: {a.rex_msg}" if a.rex_msg else "error")
     elif a.rex_state == "working" and a.rex_msg and a.status == "running":  # activity only on a running row
         parts.append(a.rex_msg)
+    parts += _tab_parts(a.tabs)
+    parts += [f"{label} {value}" for label, value in a.values]
     return parts
+
+
+def _tab_parts(tabs: dict | None) -> list[str]:
+    """The Tests and Server tabs, when they have something to say: a command running in the Tests shell, or that
+    shell gone; the server's first port, or the server gone. A tab that isn't there, or couldn't be read, says nothing."""
+    tabs = tabs if isinstance(tabs, dict) else {}
+    out = []
+    tests, server = tabs.get("tests"), tabs.get("server")
+    if isinstance(tests, dict):
+        if isinstance(tests.get("exit"), int):
+            out.append(f"tests shell exited ({tests['exit']})")
+        elif tests.get("running") is True:
+            out.append("tests running")
+    if isinstance(server, dict):
+        ports = [p for p in server.get("ports") or [] if isinstance(p, int)]
+        if isinstance(server.get("exit"), int):
+            out.append(f"server exited ({server['exit']})")
+        elif ports:
+            out.append(f"server :{ports[0]}")
+    return out
 
 
 def idle_for(a: Agent, now: float) -> float | None:

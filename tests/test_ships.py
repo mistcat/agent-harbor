@@ -224,3 +224,95 @@ def test_ships_leaves_no_client_attached(world):
                          f'return rex.call("session.list_clients", {{ session_id = "{sid}" }})')
     assert r.returncode == 0, r.stderr
     assert not json.loads(r.stdout).get("clients")  # Rex encodes an empty list as {}
+
+
+# ---- --wide: the Tests and Server tabs, and the LS_VALUES (the panel's call) ----
+
+def free_port():
+    import socket
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def tab_block(world, sid, label):
+    w = next(w for w in world.server.view(sid)["windows"] if w["label"] == label)
+    return w["layers"][0]["blocks"][0]["block_id"]
+
+
+def wide(world):
+    r = world.session("__ships", "--json", "--wide")
+    assert r.returncode == 0, r.stderr
+    assert r.stderr == ""
+    return json.loads(r.stdout)
+
+
+def wait_ship(world, name, ok, timeout=15):
+    deadline = time.monotonic() + timeout
+    while True:
+        s = next(s for s in wide(world)["ships"] if s["name"] == name)
+        if ok(s) or time.monotonic() > deadline:
+            return s
+        time.sleep(0.3)
+
+
+def test_wide_reports_a_running_tests_tab_and_a_server_port(world):
+    from tests.test_hooks import hook, opt_in
+    port = free_port()
+    hook(world, "setup", f'echo PORT_X={port} >> "$AGENT_SESSION_VALUES"\n', record=False)
+    hook(world, "server", f'exec "{sys.executable}" -m http.server "$PORT_X" --bind 127.0.0.1\n', record=False)
+    (world.repo / ".agent-session" / "config").write_text("LS_VALUES=port:PORT_X\n")
+    opt_in(world)
+    new(world, "a1", "--server")
+    sid = world.sid_of("proj-a1")
+    a1 = wait_ship(world, "a1", lambda s: (s["tabs"] or {}).get("server") and s["tabs"]["server"]["ports"])
+    assert a1["tabs"] == {"tests": {"running": False, "exit": None}, "server": {"exit": None, "ports": [port]}}
+    assert a1["values"] == [{"label": "port", "value": str(port)}]
+    tests = tab_block(world, sid, "Tests")
+    code = (f'return rex.block.call("com.superlogical.terminal", "write", '
+            f'{{ session_id = "{sid}", block_id = "{tests}", data = "sleep 60\\n" }})')
+    r = world.server.rex("do", "-s", sid, "-e", code)
+    assert r.returncode == 0, r.stderr
+    a1 = wait_ship(world, "a1", lambda s: s["tabs"]["tests"]["running"])
+    assert a1["tabs"]["tests"] == {"running": True, "exit": None}
+    # The plain call is unchanged: no tabs, no values.
+    a1 = next(s for s in ships(world)["ships"] if s["name"] == "a1")
+    assert "tabs" not in a1 and "values" not in a1
+
+
+def test_wide_with_the_tests_tab_off_has_no_tabs(world):
+    """TESTS_TAB=0 and no server hook: both tabs null, which the panel draws as nothing (not as a missing tab)."""
+    (world.repo / ".agent-session").mkdir(exist_ok=True)
+    (world.repo / ".agent-session" / "config").write_text("TESTS_TAB=0\n")
+    new(world, "a1")
+    a1 = next(s for s in wide(world)["ships"] if s["name"] == "a1")
+    assert a1["tabs"] == {"tests": None, "server": None}
+    assert a1["values"] == []
+
+
+def test_ship_whose_claude_exited_has_no_claude_block(world):
+    """Claude's block has no exit option: when Claude exits the block goes, and the session stays open."""
+    new(world, "a1")
+    sid = world.sid_of("proj-a1")
+    claude = next(r for r in world.fakes.wait_recorded("claude", 1))["env"]["REX_BLOCK"]
+    world.fakes.wait_recorded("agent-panel", 1)
+    r = world.server.rex("do", "-s", sid, "-e",
+                         f'assert(rex.call("block.close", {{ session_id = "{sid}", block_id = "{claude}" }}))')
+    assert r.returncode == 0, r.stderr
+    a1 = wait_ship(world, "a1", lambda s: s["claude_block"] is None)
+    assert (a1["open"], a1["claude_block"], a1["status"]) == (True, None, None)
+
+
+def test_wide_is_read_only_on_rex(world):
+    controller(world)
+    new(world, "a1")
+    time.sleep(1)  # let the panes settle
+    before = snapshot(world)
+    wide(world)
+    wide(world)
+    assert snapshot(world) == before
+    sid = world.sid_of("proj-a1")
+    r = world.server.rex("do", "-e", 'rex.call("session.attach_all", { event_scope = "session" }) '
+                         f'return rex.call("session.list_clients", {{ session_id = "{sid}" }})')
+    assert r.returncode == 0, r.stderr
+    assert not json.loads(r.stdout).get("clients")

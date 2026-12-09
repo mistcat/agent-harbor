@@ -108,7 +108,7 @@ end
 --                                           session this script hasn't session.attach'ed
 -- Counts session.attach calls per session, and attach_all calls.
 local function rex_with(open, opts)
-  local calls = { list = 0, attach = 0, attach_all = 0, attached = {} }
+  local calls = { list = 0, attach = 0, attach_all = 0, attached = {}, process = 0, ports = 0 }
   local real_call, real_block = rex.call, rex.block
   local function refused(sid)
     if opts.refuse_until_attached and not calls.attached[sid] then
@@ -137,11 +137,21 @@ local function rex_with(open, opts)
       end
       local blocks = (opts.blocks or {})[params.session_id]
                      or { { block_id = "blk-" .. params.session_id, label = "Claude" } }
-      return { windows = { { label = "Agent", layers = { { blocks = blocks } } } } }
+      local windows = { { label = "Agent", layers = { { blocks = blocks } } } }
+      for _, w in ipairs((opts.windows or {})[params.session_id] or {}) do
+        windows[#windows + 1] = { label = w[1], layers = { { blocks = { { block_id = w[2] } } } } }
+      end
+      return { windows = windows }
     end
     error("unexpected rex.call " .. tostring(method))
   end
   rex.block = { call = function(_, method, params)
+    if method == "process" or method == "ports" then
+      calls[method] = calls[method] + 1
+      local answer = ((opts[method] or {})[params.block_id])
+      if answer == nil then return nil, "not_found" end
+      return answer
+    end
     if method ~= "program_status" then error("unexpected block call " .. tostring(method)) end
     local r, e = refused(params.session_id)
     if e then return r, e end
@@ -152,9 +162,9 @@ end
 
 local OPEN = { { "sid-c", "proj-controller" }, { "sid-a1", "proj-a1" }, { "sid-a3", "proj-a3" } }
 
-function TestShips:run_ships(opts)
+function TestShips:run_ships(opts, argv)
   local calls, restore = rex_with(OPEN, opts)
-  local ok, out = pcall(stdout_of, function() ships.ships({ argv = { "__ships", "--json" } }, self.cfg) end)
+  local ok, out = pcall(stdout_of, function() ships.ships({ argv = argv or { "__ships", "--json" } }, self.cfg) end)
   restore()
   lu.assertTrue(ok, out)
   return out, calls
@@ -243,6 +253,76 @@ function TestShips:test_blocked_reads_the_saved_block_too()
   restore()
   lu.assertTrue(ok, err)
   lu.assertEquals(seen, { "blk-saved", "blk-sid-a3" })
+end
+
+-- Recorded from the code before --wide (2026-12-08); a characterization, so it never failed first.
+local PLAIN_EXPECTED = '{"state":"@DIR@/state","inbox":"@DIR@/inbox","worktrees":"@DIR@/wt","prefix":"proj-","ships":[{"name":"controller","role":"controller","path":"@DIR@/proj","session_id":"sid-c","open":true,"claude_block":"blk-sid-c","status":null,"records":[]},{"name":"a1","role":"agent","path":"@DIR@/wt/a1","session_id":"sid-a1","open":true,"claude_block":"blk-sid-a1","status":{"state":"blocked","kind":"question","msg":"q","updated_at":"u","app":"claude-code","effective_app":null,"title":null,"progress":null,"owner":null},"records":[{"id":null,"state":"blocked","kind":"question","msg":"q","updated_at":"u","app":"claude-code","effective_app":null,"title":null,"progress":null,"owner":null}]},{"name":"a2","role":"agent","path":"@DIR@/wt/a2","session_id":null,"open":false,"claude_block":null,"status":null,"records":[]},{"name":"a3","role":"agent","path":"@DIR@/wt/a3","session_id":"sid-a3","open":true,"claude_block":"blk-sid-a3","status":null,"records":[]}]}\n'
+
+function TestShips:test_plain_json_is_byte_for_byte_unchanged()
+  -- What the inbox follower and the panel's older launchers read: --wide only adds keys, plain --json never changes.
+  local out = self:run_ships({ attach_all = "ok", records = { ["sid-a1"] = {
+    { state = "blocked", kind = "question", msg = "q", updated_at = "u", app = "claude-code" } } } })
+  lu.assertEquals(out, (PLAIN_EXPECTED:gsub("@DIR@", self.dir)))
+end
+
+-- a1 has a Tests tab running a command and a Server tab listening on 3001; a3 a Tests shell whose program exited 3.
+local WIDE = {
+  attach_all = "ok",
+  windows = { ["sid-a1"] = { { "Tests", "blk-t1" }, { "Server", "blk-s1" } }, ["sid-a3"] = { { "Tests", "blk-t3" } } },
+  process = {
+    ["blk-t1"] = { child = { pid = 10, name = "zsh" }, foreground = { pid = 11, name = "pytest" }, last_exit = nil },
+    ["blk-s1"] = { child = { pid = 20, name = "node" }, foreground = { pid = 20, name = "node" } },
+    ["blk-t3"] = { last_exit = { exit_code = 3, error = "exit status 3" } },
+  },
+  ports = { ["blk-s1"] = { status = "ok", ports = { { port = 3001, address = "127.0.0.1", protocol = "tcp" },
+                                                    { port = 9229, address = "127.0.0.1", protocol = "tcp" } } } },
+}
+local WIDE_ARGV = { "__ships", "--json", "--wide" }
+
+function TestShips:test_wide_adds_tabs()
+  local out = self:run_ships(WIDE, WIDE_ARGV)
+  lu.assertStrContains(out, '"records":[],"tabs":{"tests":{"running":true,"exit":null},'
+    .. '"server":{"exit":null,"ports":[3001,9229]}},"values":[]}')
+  lu.assertStrContains(out, '"claude_block":"blk-sid-a3","status":null,"records":[],'
+    .. '"tabs":{"tests":{"running":false,"exit":3},"server":null},"values":[]}')
+  -- The controller has neither tab (TESTS_TAB=0, no server hook): both null, which the panel draws as nothing.
+  lu.assertStrContains(out, '"claude_block":"blk-sid-c","status":null,"records":[],"tabs":{"tests":null,"server":null}')
+  -- A closed ship has no tabs to read.
+  lu.assertStrContains(out, '"session_id":null,"open":false,"claude_block":null,"status":null,"records":[],'
+    .. '"tabs":null,"values":[]')
+end
+
+function TestShips:test_wide_calls_fail_soft()
+  local failing = { attach_all = "ok", windows = WIDE.windows, process = {}, ports = {},
+                    records = { ["sid-a1"] = { { state = "blocked", kind = "question", msg = "q", updated_at = "u" } } } }
+  local wide = self:run_ships(failing, WIDE_ARGV)
+  local plain = self:run_ships(failing)
+  lu.assertStrContains(wide, '"tabs":{"tests":null,"server":null}')
+  local status = plain:match('"name":"a1".-("status":%b{})')
+  lu.assertStrContains(wide, status)
+end
+
+function TestShips:test_plain_json_makes_no_process_or_ports_call()
+  local out, calls = self:run_ships(WIDE)
+  lu.assertEquals({ calls.process, calls.ports }, { 0, 0 })
+  lu.assertNil(out:find('"tabs"', 1, true))
+  lu.assertNil(out:find('"values"', 1, true))
+end
+
+function TestShips:test_values_follow_ls_values()
+  self.cfg.ls_values = { { label = "port", key = "PORT_X" }, { label = "db", key = "DB_NAME" } }
+  H.write(self.dir .. "/a1-git-dir/agent-session-values", "PORT_X=3001\nOTHER=1\n")
+  local out = self:run_ships(WIDE, WIDE_ARGV)
+  lu.assertStrContains(out, '"values":[{"label":"port","value":"3001"},{"label":"db","value":null}]}')
+  lu.assertStrContains(out, '"tabs":{"tests":null,"server":null},"values":[]},{"name":"a1"')  -- the main checkout: none
+end
+
+function TestShips:test_ls_values_is_what_ls_shows()
+  local inspect = require("agent_session.inspect")
+  self.cfg.ls_values = { { label = "port", key = "PORT_X" } }
+  H.write(self.dir .. "/a1-git-dir/agent-session-values", "PORT_X=3001\n")
+  lu.assertEquals(inspect.ls_values(self.cfg, self.cfg.worktrees .. "/a1"), { { label = "port", value = "3001" } })
+  lu.assertEquals(inspect.ls_values(self.cfg, nil), { { label = "port" } })
 end
 
 function TestShips:test_is_claude_follows_the_panels_rule()

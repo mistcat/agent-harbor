@@ -1,4 +1,4 @@
--- `__ships --json` (hidden; not in usage): one read-only snapshot of every ship, for phase 3's inbox
+-- `__ships --json [--wide]` (hidden; not in usage): one read-only snapshot of every ship, for phase 3's inbox
 -- follower and agent-panel, so neither re-implements the saved-ID, label-fallback or Claude-block
 -- rules. Prints one JSON object:
 --   { state, inbox, worktrees, prefix,
@@ -15,6 +15,8 @@
 -- attaches, and reads. One session.attach_all lets it read every session without attaching to
 -- each (Rex lists no client for it); a server without it, or a read it refuses, falls back to
 -- session.attach for that session.
+-- --wide (the panel's call) adds to each ship, after records: tabs (see `tabs` below; null for a closed ship) and
+-- values (LS_VALUES, see `values`). Plain --json, which the inbox follower reads, stays as it was.
 local util = require("agent_session.util")
 local rexids = require("agent_session.rexids")
 local inspect = require("agent_session.inspect")
@@ -63,16 +65,84 @@ end
 
 M.program_status = program_status  -- the queue's plain list reads each linked open agent's state
 
-local function ship(name, role, path, sid, attached)
-  local block, status, records = nil, nil, {}
+-- The first block of the window labelled `label` in a session.view, or nil.
+local function tab_block(view, label)
+  for _, w in ipairs(type(view) == "table" and view.windows or {}) do
+    if w.label == label then
+      for _, layer in ipairs(w.layers or {}) do
+        for _, b in ipairs(layer.blocks or {}) do
+          if b.block_id then return b.block_id end
+        end
+      end
+      return nil
+    end
+  end
+  return nil
+end
+
+local function terminal_call(method, sid, block)
+  local r = rex.block.call("com.superlogical.terminal", method, { session_id = sid, block_id = block })
+  if type(r) ~= "table" then return nil end
+  return r
+end
+
+local function exit_code(p)
+  local e = type(p.last_exit) == "table" and p.last_exit.exit_code or nil
+  return type(e) == "number" and e or nil
+end
+
+-- The Tests and Server tabs (--wide): {tests = {running, exit} | null, server = {exit, ports} | null}. A tab is the
+-- first block of the window with that label; a missing window (TESTS_TAB=0, no server hook) or a failed call is null.
+-- running: a command runs in the shell (its foreground process isn't the shell itself). exit: the exit code of the
+-- tab's own program (the shell), once it has exited.
+local function tabs(sid, view)
+  local tests, server
+  local t = tab_block(view, "Tests")
+  local tp = t and terminal_call("process", sid, t)
+  if tp then
+    local fg, child = type(tp.foreground) == "table" and tp.foreground.pid, type(tp.child) == "table" and tp.child.pid
+    tests = util.json_object({ { "running", fg ~= nil and child ~= nil and fg ~= child }, { "exit", exit_code(tp) } })
+  end
+  local sv = tab_block(view, "Server")
+  local sp = sv and terminal_call("process", sid, sv)
+  local ports = sp and terminal_call("ports", sid, sv)
+  if sp and ports then
+    local nums = {}  -- an empty table prints as []
+    for _, port in ipairs(type(ports.ports) == "table" and ports.ports or {}) do
+      if type(port) == "table" and type(port.port) == "number" then nums[#nums + 1] = port.port end
+    end
+    server = util.json_object({ { "exit", exit_code(sp) }, { "ports", nums } })
+  end
+  return util.json_object({ { "tests", tests }, { "server", server } })
+end
+
+-- The ship's LS_VALUES (--wide), as `ls` shows them: [{label, value}], value null when setup saved none. The main
+-- checkout has no setup: [].
+local function values(cfg, role, path)
+  local out = {}
+  if role == "agent" then
+    for _, v in ipairs(inspect.ls_values(cfg, path)) do
+      out[#out + 1] = util.json_object({ { "label", v.label }, { "value", v.value } })
+    end
+  end
+  return out
+end
+
+local function ship(name, role, path, sid, attached, cfg, wide)
+  local block, status, records, view = nil, nil, {}, nil
   if sid then
-    block = rexids.agent_block(sid, nil, { attached = attached, saved = rexids.saved_block(path) })
+    block, _, view = rexids.agent_block(sid, nil, { attached = attached, saved = rexids.saved_block(path) })
     if block then status, records = program_status(sid, block, attached) end
   end
-  return util.json_object({
+  local fields = {
     { "name", name }, { "role", role }, { "path", path }, { "session_id", sid }, { "open", sid ~= nil },
     { "claude_block", block }, { "status", status }, { "records", records },
-  })
+  }
+  if wide then
+    fields[#fields + 1] = { "tabs", view and tabs(sid, view) or nil }
+    fields[#fields + 1] = { "values", values(cfg, role, path) }
+  end
+  return util.json_object(fields)
 end
 
 local function text(v)
@@ -113,14 +183,17 @@ function M.blocked(cfg)
 end
 
 function M.ships(args, cfg, usage)
-  if args.argv[2] ~= "--json" or args.argv[3] ~= nil then usage() end
+  -- `--json` alone is what the inbox follower reads, byte for byte; `--json --wide` (the panel) only adds keys.
+  local wide = args.argv[3] == "--wide"
+  if args.argv[2] ~= "--json" or (args.argv[3] ~= nil and not wide) or args.argv[4] ~= nil then usage() end
   -- One session listing for every lookup (it is the same moment's snapshot anyway).
   local open = rexids.sessions()
   -- One attach_all for every read (Rex lists no client for it); without it, each ship attaches.
   local attached = rex.call("session.attach_all", { event_scope = "session" }) ~= nil
-  local list = { ship("controller", "controller", cfg.root, rexids.controller_sid(cfg, open), attached) }
+  local list = { ship("controller", "controller", cfg.root, rexids.controller_sid(cfg, open), attached, cfg, wide) }
   for _, name in ipairs(inspect.agent_names(cfg)) do
-    list[#list + 1] = ship(name, "agent", cfg.worktrees .. "/" .. name, rexids.agent_sid(cfg, name, open), attached)
+    list[#list + 1] = ship(name, "agent", cfg.worktrees .. "/" .. name, rexids.agent_sid(cfg, name, open), attached,
+                           cfg, wide)
   end
   io.stdout:write(util.json(util.json_object({
     { "state", cfg.state }, { "inbox", cfg.inbox }, { "worktrees", cfg.worktrees }, { "prefix", cfg.prefix },

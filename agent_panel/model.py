@@ -37,6 +37,13 @@ class Agent:
     last_entry_at: str | None = None  # a root: its transcript's last entry's timestamp (for `idle 12m`)
     other_repo: bool = False  # a ship's root from an --also-repo (set by Fleet)
     last_message: str | None = None  # a root: the first line of the message its last turn ended with (ship's log)
+    # A ship's root, from `__ships --json --wide`: its Claude has exited (two reads in a row with the session open and
+    # no Claude block; set by Fleet), the exit code when known (only an event stream sees it), the Tests and Server
+    # tabs ({"tests": {"running", "exit"} | None, "server": {"exit", "ports"} | None}) and the LS_VALUES (label, value).
+    claude_gone: bool = False
+    exit_code: int | None = None
+    tabs: dict | None = None
+    values: tuple[tuple[str, str], ...] = ()
 
     @property
     def flagship(self) -> bool:

@@ -189,16 +189,13 @@ def run_bounded(argv, *, timeout, **kw) -> subprocess.CompletedProcess:
 
 
 def find_agent_session() -> str | None:
-    """agent-session from the same install as this panel: on PATH, else beside the running agent-panel script or
-    its Python (a Rex pane runs the panel with the login shell's PATH, which may lack the install's bin dir)."""
-    found = shutil.which("agent-session")
-    if found:
-        return found
+    """agent-session from the same install as this panel: beside the running agent-panel script or its Python first
+    (a panel and a launcher from two installs would disagree about `__ships`), else on PATH."""
     for d in (Path(sys.argv[0]).parent, Path(sys.argv[0]).resolve().parent, Path(sys.executable).parent):
         f = d / "agent-session"
         if f.is_file() and os.access(f, os.X_OK):
             return str(f)
-    return None
+    return shutil.which("agent-session")
 
 
 def _parse(stdout: str) -> dict | None:
@@ -263,19 +260,36 @@ class RexStatus:
         self._queue_at: dict[Path, float] = {}  # and when it was read
         self._queue_due: dict[Path, float] = {}
         self._queue_tried: set[Path] = set()  # roots with at least one finished queue read, good or failed
+        self._serials: dict[Path, int] = {}  # each root's count of good reads (a new read, not a repeated last one)
+        self._wide = True  # ask for --wide until a launcher refuses it and then answers without it
         self._lock = threading.Lock()
 
     def fetch(self, root: Path) -> dict | None:
-        """One `__ships --json` call, now."""
+        """One `__ships --json --wide` call, now. An older agent-session rejects `--wide` with its usage (exit 1, the
+        usage text on stdout): then plain `--json` once more in the same refresh, and after that works, never `--wide`
+        again from this RexStatus. A failure with nothing on stdout (no Rex, say) is not a refusal: one call only."""
         if not self.exe:
             return None
         env = {**(os.environ if self.base_env is None else self.base_env), "AGENT_SESSION_NO_AUTOSTART": "1"}
-        try:
-            r = self.runner([self.exe, "__ships", "--json"], cwd=str(root), env=env, stdin=subprocess.DEVNULL,
-                            stderr=subprocess.DEVNULL, timeout=TIMEOUT_S)
-        except (OSError, subprocess.SubprocessError):
-            return None
-        return _parse(r.stdout or "") if r.returncode == 0 else None
+
+        def call(wide: bool):
+            argv = [self.exe, "__ships", "--json", *(["--wide"] if wide else [])]
+            try:
+                r = self.runner(argv, cwd=str(root), env=env, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                timeout=TIMEOUT_S)
+            except subprocess.TimeoutExpired:
+                return None, False  # slow, not refused: no second call in this refresh
+            except (OSError, subprocess.SubprocessError):
+                return None, False
+            return (_parse(r.stdout or "") if r.returncode == 0 else None), r.returncode != 0 and bool(r.stdout)
+
+        wide = self._wide
+        result, refused = call(wide)
+        if result is None and wide and refused:
+            result, _ = call(False)
+            if result is not None:
+                self._wide = False
+        return result
 
     def _named(self, root: Path, result: dict | None, key: str):
         """`key` of this read, else of the last good read for `root` (a failed __ships call still names its files)."""
@@ -375,6 +389,7 @@ class RexStatus:
                     self._todo_stale[root] = root in self._todos
                 if result is not None:  # a failed read keeps the last good one
                     self._results[root], self._read_at[root] = result, now
+                    self._serials[root] = self._serials.get(root, 0) + 1
                 self._due[root] = now + (every if result is not None else BACKOFF_S)
                 self._tried.add(root)
 
@@ -407,6 +422,11 @@ class RexStatus:
         """Whether a read for `root` has finished, good or failed."""
         with self._lock:
             return root in self._tried
+
+    def serial(self, root: Path) -> int:
+        """How many good reads there have been for `root` (0: none): it changes only when a new read lands."""
+        with self._lock:
+            return self._serials.get(root, 0)
 
     def age(self, root: Path) -> float | None:
         """Seconds since the last good read for `root`, or None if there has been none."""

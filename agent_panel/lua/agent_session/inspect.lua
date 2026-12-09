@@ -34,18 +34,24 @@ function M.agent_names(cfg)
   return names
 end
 
--- LS_VALUES columns, "<label> <value>" each, from the values setup saved ("-" when missing).
+-- LS_VALUES entries for a worktree, in config order: { label, value } each, value the one setup saved, or nil (wt nil,
+-- no file, or no such key). `ls` prints them; `__ships --wide` passes them to the panel.
+function M.ls_values(cfg, wt)
+  local saved = {}
+  if wt and #(cfg.ls_values or {}) > 0 then
+    local ok, values = pcall(hooks.read_values, wt)
+    for _, kv in ipairs(ok and values.vars or {}) do saved[kv[1]] = kv[2] end
+  end
+  local out = {}
+  for _, c in ipairs(cfg.ls_values or {}) do out[#out + 1] = { label = c.label, value = saved[c.key] } end
+  return out
+end
+
+-- LS_VALUES columns, "<label> <value>" each ("-" when missing).
 local function value_cols(cfg, wt)
   local cols = ""
-  if #cfg.ls_values > 0 then
-    local saved = {}
-    if wt then
-      local ok, values = pcall(hooks.read_values, wt)
-      for _, kv in ipairs(ok and values.vars or {}) do saved[kv[1]] = kv[2] end
-    end
-    for _, c in ipairs(cfg.ls_values) do
-      cols = cols .. string.format("%s %-5s ", c.label, saved[c.key] or "-")
-    end
+  for _, v in ipairs(M.ls_values(cfg, wt)) do
+    cols = cols .. string.format("%s %-5s ", v.label, v.value or "-")
   end
   return cols
 end

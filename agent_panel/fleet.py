@@ -139,7 +139,7 @@ def _apply_rex(a: Agent, ship: dict, fresh: bool = True, now: float | None = Non
     is_open = ship.get("open")
     state = st.get("state")
     a = replace(a, rex_open=is_open if isinstance(is_open, bool) else None, rex_state=state or None,
-                rex_msg=st.get("msg") or None, rex_since=st.get("updated_at") or None)
+                rex_msg=st.get("msg") or None, rex_since=st.get("updated_at") or None, **_wide_fields(ship))
     if state == "blocked":
         return replace(a, status="blocked", watching=False, blocked_kind=st.get("kind") or None,
                        blocked_msg=st.get("msg") or None, blocked_at=st.get("updated_at"), state_from="rex")
@@ -157,6 +157,18 @@ def _apply_rex(a: Agent, ship: dict, fresh: bool = True, now: float | None = Non
             return replace(a, status="running", watching=False, state_from="rex")
         return replace(a, status="running" if a.watching else "idle", state_from="rex")
     return a
+
+
+def _wide_fields(ship: dict) -> dict:
+    """What `__ships --json --wide` adds to a ship, for its root: the tabs (a dict, else None), the LS_VALUES that have
+    a value, as (label, value) pairs, and an exit_code key (only a stream adds one). Odd shapes are ignored."""
+    tabs = ship.get("tabs")
+    values = ship.get("values")
+    pairs = tuple((v["label"], v["value"]) for v in values if isinstance(v, dict) and isinstance(v.get("label"), str)
+                  and isinstance(v.get("value"), str)) if isinstance(values, list) else ()
+    code = ship.get("exit_code")
+    return {"tabs": tabs if isinstance(tabs, dict) else None, "values": pairs,
+            "exit_code": code if isinstance(code, int) and not isinstance(code, bool) else None}
 
 
 def _bare_root(key: str, path: Path, controller: bool, ship: dict, other_repo: bool = False) -> Agent:
@@ -209,6 +221,8 @@ class Fleet:
         self._listed: list[Path] = []  # agent paths __ships lists that git doesn't (they are ships too)
         self._also_mains: list[Path] = []  # each --also-repo's main checkout, from the last rescan
         self._repo_of: dict[Path, Path] = {}  # an --also-repo ship's path -> its repo's main checkout
+        # Per ship: (the serial of the last read counted, how many reads in a row showed it open with no Claude block).
+        self._gone: dict[Path, tuple[int, int]] = {}
 
     def _pin(self, checkout: Path) -> Pin | None:
         """The Stop hook's pin for a checkout (session.read_pin). With --config-dir, only a pin to a transcript in that
@@ -292,6 +306,20 @@ class Fleet:
                     out.append(p)
         return out
 
+    def _claude_gone(self, path: Path, listed: dict | None) -> bool:
+        """Whether a ship's Claude has exited: two good reads in a row (RexStatus.serial; polls between reads don't
+        count) show its session open with no Claude block. One such read can be a session caught mid-close."""
+        if self.rex is None or listed is None:
+            self._gone.pop(path, None)
+            return False
+        serial = self.rex.serial(self._repo_of.get(path, self._main))
+        last, count = self._gone.get(path, (-1, 0))
+        if serial != last:
+            missing = listed.get("open") is True and listed.get("claude_block") is None
+            count = count + 1 if missing else 0
+            self._gone[path] = (serial, count)
+        return count >= 2
+
     def _queue(self) -> UpNextView | None:
         """A controller's queue view for its main checkout: the last good one, UNREAD once a read has finished and
         none is good (no good read in the last minute), None before any finished or on an agent's panel."""
@@ -339,6 +367,7 @@ class Fleet:
             agents[0] = replace(agents[0], worktree=own.name if own else "",
                                 controller=own is not None and self._main is not None and _same(own, self._main))
         paths = {0: own_path} if agents and agents[0].has_transcript else {}
+        bare = {} if paths or not agents else {0: own_path}  # roots with no transcript (a bare flagship, then ships)
         for path, watcher in self.ships.items():
             try:
                 key, controller = self.keys[path], self._main is not None and _same(path, self._main)
@@ -349,10 +378,13 @@ class Fleet:
                 paths[len(agents)] = path
                 agents += _rename(ship, key, path, controller, path in self._repo_of)
             elif (listed := ship_at(read_for(path), path)) is not None:
+                bare[len(agents)] = path
                 agents.append(_bare_root(key, path, controller, listed, path in self._repo_of))
         for i, path in paths.items():
             if (listed := ship_at(read_for(path), path)) is not None:
                 agents[i] = _apply_rex(agents[i], listed, fresh_for(path), now, snap.turn_ended if i == 0 else None)
+        for i, path in {**paths, **bare}.items():
+            agents[i] = replace(agents[i], claude_gone=self._claude_gone(path, ship_at(read_for(path), path)))
         landed, self._landed = tuple(self._landed), []
         age = self.rex.age(self._main) if self.rex is not None and self._main is not None else None
         # Without agent-session to ask (no exe), the panel shows transcripts alone: Rex isn't expected. Nor is it
