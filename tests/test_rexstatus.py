@@ -605,7 +605,7 @@ def test_error_gets_its_own_mark(tmp_path):
     snap = fleet.poll()
     ls = render_tree(snap.agents, 60, 0, None, now=time.time()).plain.split("\n")
     i = next(i for i, line in enumerate(ls) if "alpha" in line)
-    assert ls[i].endswith("✗") and ls[i + 1] == "   ↳ error: boom"
+    assert ls[i].endswith("✗") and ls[i + 1].split(" · ")[0] == "   ↳ error: boom"  # first; `ctx N` ends the line
 
 
 def test_claude_record():
