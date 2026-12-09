@@ -129,8 +129,10 @@ def fold(stats: FileStats, entries: list[dict], skip_sidechain: bool) -> int:
             stats.advisor_model = e["advisorModel"]
         usage = msg.get("usage")
         if isinstance(usage, dict):
-            stats.context = sum(_count(usage.get(k)) for k in ("input_tokens", "cache_read_input_tokens",
-                                                               "cache_creation_input_tokens"))
+            size = sum(_count(usage.get(k)) for k in ("input_tokens", "cache_read_input_tokens",
+                                                      "cache_creation_input_tokens"))
+            if size > 0:  # a synthetic message (an API error, "No response requested.") counts nothing: keep the last
+                stats.context = size
         if mid and mid not in stats.seen_ids and isinstance(usage, dict):
             stats.seen_ids.add(mid)
             stats.burn += sum(_count(usage.get(k)) for k in ("input_tokens", "cache_creation_input_tokens", "output_tokens"))

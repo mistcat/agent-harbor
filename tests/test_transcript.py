@@ -340,3 +340,11 @@ def test_an_agent_call_is_not_the_current_tool():
     fold(s, [assistant("m1", "claude-opus-5-5", U1, blocks=[agent_call("t1", "review it")]), bash("t2", "make")],
          skip_sidechain=False)
     assert list(s.tools.values()) == ["Bash make"]
+
+
+def test_a_synthetic_message_keeps_the_context_size():
+    """An API error or "No response requested." is written as an assistant message with every count at 0."""
+    s = FileStats()
+    fold(s, [assistant("m1", "claude-opus-5-5", {"input_tokens": 3, "cache_read_input_tokens": 40_000}),
+             assistant("m2", "<synthetic>", {})], skip_sidechain=False)
+    assert s.context == 40_003
