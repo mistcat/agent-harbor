@@ -80,6 +80,7 @@ def test_lua_files_are_package_data(wheel_names):
     assert "agent_panel/lua/agent-session.lua" in names
     assert "agent_panel/lua/agent_session/util.lua" in names
     assert "agent_panel/lua/rexclaude.lua" in names
+    assert "agent_panel/lua/watch.lua" in names  # the panel's Rex event stream
     scripts = {n.split("/")[-1] for n in names if ".data/scripts/" in n}
     assert {"agent-session", "agent-session-inbox", "rexclaude"} <= scripts
 
@@ -90,3 +91,20 @@ def test_wheel_ships_only_the_listed_scripts(wheel_names):
     listed = {Path(f).name for f in tomllib.loads((ROOT / "pyproject.toml").read_text())["tool"]["setuptools"]["script-files"]}
     scripts = {n.split("/")[-1] for n in wheel_names if ".data/scripts/" in n}
     assert scripts == listed
+
+
+def test_watch_lua_runs_under_rex_do_all(rex_server):
+    """The real watch.lua, as the panel starts it: it finds its modules, says hello, then beats."""
+    import json
+    import time
+    lua = ROOT / "agent_panel" / "lua" / "watch.lua"
+    p = subprocess.Popen([str(rex_server.bin / "rex"), "do", "--all", os.path.realpath(lua)], stdout=subprocess.PIPE,
+                         stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, text=True)
+    try:
+        assert json.loads(p.stdout.readline()) == {"t": "hello", "v": 1}
+        t = time.monotonic()
+        assert json.loads(p.stdout.readline()) == {"t": "hb"}
+        assert time.monotonic() - t < 7
+    finally:
+        p.terminate()
+        p.wait(5)

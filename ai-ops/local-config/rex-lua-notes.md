@@ -577,6 +577,28 @@ line per event, and a `tick` line from `rex.every(1, …)`. It never calls `sess
 - Not checked here, since it needs the server in use: whether the same holds on an older server. Task 3 checks
   the stream there.
 
+### Re-run on 1.0.2-preview.2 (2026-12-08, before panel and Rex plan Task 14)
+
+The same harness on a private server, binary `1.0.2-preview.2`, API 37 (the real server was still preview.1). No
+difference from the table above for anything Tasks 14 and 15 rely on:
+- Every event arrived without any attach: `program_status_changed` (working, then blocked with `kind` and the
+  decoded `msg`), `program_status_removed` (`ids` `[""]`, `reason` `child_exited`), `child_exited` (`exit_code`
+  3), `session_created`, `session_label_changed` (for the session made before the stream too) and
+  `session_destroyed`. Terminal events' `ctx` has `session_id`, `block_id` and `origin` (`event`); their `ev` has
+  `session_id` and `block_id` too.
+- Reads after `session.attach_all` work with no `session.attach`; without it, `session.view` fails.
+- Reader's pipe closed: exit 0 after 1.3 s. SIGTERM: exit 130 at once.
+- `rex.every` fires about once a second.
+
+New:
+- `terminal.process_changed` fires (a block's foreground process changed) and carries `foreground` (`pid`, `name`,
+  `path`, …). `terminal.ports_changed` wasn't triggered.
+- **Stopping the server ends the stream at once:** exit 4, `Error: server went away: …` on stderr. So a Rex restart
+  shows to the panel as the child exiting, not as silence.
+- A `rex do` script that returns a table holding functions fails after its top level ends ("cannot encode Lua
+  function as JSON") and stops. A long-running script (watch.lua) must return nothing when run by `rex do`.
+- `rex rename -s <sid> <label>` is a usage error on this CLI; `session.set_label` from `rex do -s <sid>` works.
+
 ## Detached children, exec timeout and stdin (fleet queue Task 1, 2026-12-06)
 
 Run on 2026-12-07 (the plan's heading keeps its own date). A private server only, started as `tests/rexserver.py`
