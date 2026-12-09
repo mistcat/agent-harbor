@@ -63,6 +63,8 @@ class FileStats:
     last_entry_at: str | None = None
     turn_ended: bool = False  # the last assistant message ended the turn and no prompt has come since
     open_tools: set[str] = field(default_factory=set)  # client tool calls with no tool_result yet
+    tools: dict[str, str] = field(default_factory=dict)  # each open call's id -> tool_text, oldest first
+    context: int = 0  # the last assistant message's prompt size: input + cache read + cache creation tokens
     awaiting_reply: bool = False  # a tool result or a prompt came in: the model speaks next
     watches: dict[str, float | None] = field(default_factory=dict)  # background task id -> deadline (epoch), if any
     # The ship's log: the first line of the message that ended the turn (None until one ends, or when it had no
@@ -74,6 +76,25 @@ class FileStats:
 def _count(v) -> int:
     """A token count, or 0 for anything that isn't a plain int."""
     return v if isinstance(v, int) and not isinstance(v, bool) else 0
+
+
+TOOL_TEXT_MAX = 32
+TOOL_TARGET_KEYS = ("file_path", "command", "pattern", "description", "url")
+
+
+def tool_text(name: str, inp: dict) -> str:
+    """A tool call in a few words: its name and its target, the first of TOOL_TARGET_KEYS that is a string (a path as
+    its file name), on one line, cut to TOOL_TEXT_MAX characters with `…`."""
+    target = next((inp[k] for k in TOOL_TARGET_KEYS if isinstance(inp, dict) and isinstance(inp.get(k), str)), None)
+    if target is not None and target is inp.get("file_path"):
+        target = target.rstrip("/").rsplit("/", 1)[-1]
+    text = " ".join(f"{name} {target}".split()) if target else str(name)
+    return text if len(text) <= TOOL_TEXT_MAX else text[:TOOL_TEXT_MAX - 1] + "…"
+
+
+def _close_all(stats: FileStats) -> None:
+    stats.open_tools.clear()
+    stats.tools.clear()
 
 
 def fold(stats: FileStats, entries: list[dict], skip_sidechain: bool) -> int:
@@ -99,7 +120,7 @@ def fold(stats: FileStats, entries: list[dict], skip_sidechain: bool) -> int:
         if stats.turn_ended:
             stats.last_message = stats.text_line[1] if stats.text_line and stats.text_line[0] == mid else None
         if stats.turn_ended:  # an ended turn has no client call open, even if a result never got written
-            stats.open_tools.clear()
+            _close_all(stats)
         if msg.get("model"):
             stats.model = msg["model"]
         if e.get("effort"):
@@ -107,6 +128,9 @@ def fold(stats: FileStats, entries: list[dict], skip_sidechain: bool) -> int:
         if e.get("advisorModel"):
             stats.advisor_model = e["advisorModel"]
         usage = msg.get("usage")
+        if isinstance(usage, dict):
+            stats.context = sum(_count(usage.get(k)) for k in ("input_tokens", "cache_read_input_tokens",
+                                                               "cache_creation_input_tokens"))
         if mid and mid not in stats.seen_ids and isinstance(usage, dict):
             stats.seen_ids.add(mid)
             stats.burn += sum(_count(usage.get(k)) for k in ("input_tokens", "cache_creation_input_tokens", "output_tokens"))
@@ -117,6 +141,8 @@ def fold(stats: FileStats, entries: list[dict], skip_sidechain: bool) -> int:
                 continue
             if b.get("type") == "tool_use" and b.get("id"):
                 stats.open_tools.add(b["id"])
+                if not stats.turn_ended and b.get("name") != "Agent":  # a subagent has a row of its own
+                    stats.tools[b["id"]] = tool_text(str(b.get("name") or "?"), b.get("input") or {})
             if b.get("type") == "tool_use" and b.get("name") == "Agent" and b.get("id"):
                 inp = b.get("input") if isinstance(b.get("input"), dict) else {}
                 stats.agent_calls[b["id"]] = {
@@ -158,6 +184,7 @@ def _fold_user(stats: FileStats, e: dict, content, ts) -> None:
     results = [b for b in content if isinstance(b, dict) and b.get("type") == "tool_result"] if isinstance(content, list) else []
     for b in results:
         stats.open_tools.discard(b.get("tool_use_id"))
+        stats.tools.pop(b.get("tool_use_id"), None)
     r = e.get("toolUseResult")
     if results and isinstance(r, dict):
         start = _epoch(ts)
@@ -173,7 +200,7 @@ def _fold_user(stats: FileStats, e: dict, content, ts) -> None:
     if text.startswith("<task-notification>") and (m := TASK_ID.search(text)) and TASK_ENDED.search(text):
         stats.watches.pop(m.group(1).strip(), None)
     if text.startswith(INTERRUPT):
-        stats.open_tools.clear()
+        _close_all(stats)
         stats.turn_ended = stats.awaiting_reply = False  # as before: no end_turn, so no attention call
         return
     if e.get("isMeta"):

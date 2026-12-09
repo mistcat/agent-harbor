@@ -51,6 +51,8 @@ class Agent:
     # the time of its newest inbox report, read or not.
     git: "GitInfo | None" = None
     checkin_at: float | None = None
+    tool: str | None = None  # the newest open tool call, as transcript.tool_text (from the transcript)
+    context: int = 0  # the prompt size of its transcript's last assistant message, in tokens
 
     @property
     def flagship(self) -> bool:

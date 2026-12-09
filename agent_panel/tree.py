@@ -61,6 +61,8 @@ def detail_parts(a: Agent, now: float) -> list[str]:
         parts.append(f"error: {a.rex_msg}" if a.rex_msg else "error")
     elif a.rex_state == "working" and a.rex_msg and a.status == "running":  # activity only on a running row
         parts.append(a.rex_msg)
+    elif a.tool and a.status == "running":  # without Rex's activity line, the transcript's open tool call
+        parts.append(a.tool)
     parts += _tab_parts(a.tabs)
     if a.checkin_at is not None:
         idle = idle_for(a, now)
@@ -69,6 +71,8 @@ def detail_parts(a: Agent, now: float) -> list[str]:
             parts.append(f"checked in {fmt_age(now - a.checkin_at)} ago")
     parts += _git_parts(a.git, now)
     parts += [f"{label} {value}" for label, value in a.values]
+    if a.context > 0:
+        parts.append(f"ctx {fmt_burn(a.context)}")
     return parts
 
 
@@ -173,13 +177,17 @@ def _row(a: Agent, last: bool, width: int, frame: int, now: float | None = None)
     label = a.label + ("" if a.linked else " ?")
     eff = f" {a.effort}" if a.effort else ""
     show_bar = True
+    # A running subagent's open tool call, after its label: only when it fits with everything else whole.
+    tool_text = f" [{a.tool}]" if a.tool and a.parent_id is not None and a.status == "running" else ""
 
     def fixed() -> int:
         return (len(prefix) + len(a.model) + len(" · ") + len(eff) + (6 if show_bar else 0) + 1 + len(burn) + 1
-                + len(mark) + len(idle_text))
+                + len(mark) + len(idle_text) + len(tool_text))
 
     # Truncate order: an idle ship's idle time first (it shows only beside the whole label), then the label, then
     # effort, then the burn bar, then a blocked ship's kind.
+    if tool_text and width - fixed() < len(label):  # the tool goes first: it shows only beside the whole label
+        tool_text = ""
     if idle_text and width - fixed() < max(len(label), MIN_LABEL):  # anything would go: the idle time goes first
         idle_text = ""
     room = width - fixed()
@@ -201,6 +209,8 @@ def _row(a: Agent, last: bool, width: int, frame: int, now: float | None = None)
     t.append(prefix, style=style or "grey62")
     t.append(a.model, style=f"bold {model_color(a.model)}" if a.status != "done" else f"dim {model_color(a.model)}")
     t.append(f" · {label}", style=style)
+    if tool_text:
+        t.append(tool_text, style="dim")
     if eff:
         t.append(eff, style="dim")
     if show_bar:

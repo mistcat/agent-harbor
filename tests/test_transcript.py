@@ -283,3 +283,60 @@ def test_a_text_block_whose_text_isnt_a_string_is_skipped():
     s = FileStats()
     fold(s, [user_text("go"), odd, ended("Still here.")], skip_sidechain=True)  # the batch after it isn't lost
     assert s.turn_ended and s.last_message == "Still here."
+
+
+# ---- the current tool and the context size (Task 13) ----
+
+def test_tool_text():
+    from agent_panel.transcript import tool_text
+    assert tool_text("Edit", {"file_path": "/x/fleet.py"}) == "Edit fleet.py"
+    assert tool_text("Bash", {"command": "pytest -q", "description": "Run tests"}) == "Bash pytest -q"
+    assert tool_text("Grep", {"pattern": "def poll"}) == "Grep def poll"
+    assert tool_text("Agent", {"description": "Review it", "prompt": "x"}) == "Agent Review it"
+    assert tool_text("WebFetch", {"url": "https://example.com/a"}) == "WebFetch https://example.com/a"
+    assert tool_text("Yield", {}) == "Yield"
+    assert tool_text("Bash", {"command": 7, "description": "d"}) == "Bash d"  # the first that is a string
+    long = tool_text("Bash", {"command": "x" * 100})
+    assert len(long) == 32 and long.endswith("…")
+    assert tool_text("Bash", {"command": "a\nb"}) == "Bash a b"  # one line
+
+
+def bash(tid, command, stop="tool_use"):
+    e = tool_use(tid, "Bash", stop)
+    e["message"]["content"][0]["input"] = {"command": command}
+    return e
+
+
+def test_open_tool_is_the_current_tool_until_its_result():
+    s = FileStats()
+    fold(s, [bash("t1", "make")], skip_sidechain=False)
+    assert list(s.tools.values()) == ["Bash make"]
+    fold(s, [bash("t2", "pytest")], skip_sidechain=False)
+    assert list(s.tools.values()) == ["Bash make", "Bash pytest"]
+    fold(s, [tool_result("t2")], skip_sidechain=False)
+    assert list(s.tools.values()) == ["Bash make"]
+
+
+def test_an_ended_turn_has_no_current_tool():
+    s = FileStats()
+    fold(s, [bash("t1", "make"), ended()], skip_sidechain=False)
+    assert s.tools == {}
+    fold(s, [bash("t2", "make"), user_text("[Request interrupted by user]")], skip_sidechain=False)
+    assert s.tools == {}
+
+
+def test_context_is_the_last_messages_prompt_size():
+    s = FileStats()
+    fold(s, [assistant("m1", "claude-opus-5-5", U1),
+             assistant("m2", "claude-opus-5-5", {"input_tokens": 3, "cache_read_input_tokens": 40_000,
+                                                 "cache_creation_input_tokens": 500, "output_tokens": 9})],
+         skip_sidechain=False)
+    assert s.context == 40_503
+
+
+def test_an_agent_call_is_not_the_current_tool():
+    """A subagent has a row of its own: the Agent call that started it would only say the same thing again."""
+    s = FileStats()
+    fold(s, [assistant("m1", "claude-opus-5-5", U1, blocks=[agent_call("t1", "review it")]), bash("t2", "make")],
+         skip_sidechain=False)
+    assert list(s.tools.values()) == ["Bash make"]

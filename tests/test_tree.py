@@ -257,3 +257,28 @@ def test_checked_in_is_left_out_when_the_row_already_says_idle_since_then():
     assert "idle 12m" in ls[1] and len(ls) == 2
     b = ag("x/main", None, 0, "x", ship="x", status="idle", last_entry_at=iso(NOW - 720), checkin_at=NOW - 3600)
     assert tree([ag("main", None, 0, "main"), b], width=80)[2] == "   ↳ checked in 1h ago"
+
+
+# ---- the current tool and the context size (Task 13) ----
+
+def test_tool_and_context_show_on_the_second_line():
+    a = ag("x/main", None, 0, "x", ship="x", tool="Bash pytest -q", context=84_000)
+    assert tree([ag("main", None, 0, "main"), a], width=80)[2] == "   ↳ Bash pytest -q · ctx 84k"
+    # Rex's activity line says what it is doing: the tool isn't repeated.
+    b = ag("x/main", None, 0, "x", ship="x", tool="Edit fleet.py", rex_state="working", rex_msg="Editing fleet.py")
+    assert tree([ag("main", None, 0, "main"), b], width=80)[2] == "   ↳ Editing fleet.py"
+    # Only a running row has a current tool.
+    c = ag("x/main", None, 0, "x", ship="x", status="idle", tool="Bash make")
+    assert len(tree([ag("main", None, 0, "main"), c], width=80)) == 2
+
+
+def test_subagent_row_shows_its_tool_only_when_it_fits():
+    sub = ag("a1", "main", 1, "review the diff", tool="Read fleet.py")
+    wide = lines([ag("main", None, 0, "main"), sub], width=80)
+    assert "review the diff [Read fleet.py]" in wide[1]
+    bare = lines([ag("main", None, 0, "main"), ag("a1", "main", 1, "review the diff")], width=200)[1].rstrip()
+    narrow = lines([ag("main", None, 0, "main"), sub], width=len(bare) + 3)  # room for the label, not the tool
+    assert "[" not in narrow[1]
+    assert "review the diff" in narrow[1]
+    idle = ag("a1", "main", 1, "review the diff", status="done", tool="Read fleet.py")
+    assert "[" not in lines([ag("main", None, 0, "main"), idle], width=80)[1]

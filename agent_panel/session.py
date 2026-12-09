@@ -301,4 +301,5 @@ class Watcher:
             model=short_model(stats.model) if stats.model else (meta_model or "?"),
             effort=stats.effort, status=status, burn=stats.burn, cache_read=stats.cache_read,
             advisor_calls=stats.advisor_calls, last_advisor_at=stats.last_advisor_at, linked=linked,
+            tool=next(reversed(stats.tools.values()), None), context=stats.context,
         )
