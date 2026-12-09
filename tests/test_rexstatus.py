@@ -954,3 +954,25 @@ def test_tabs_and_values_reach_the_root(tmp_path):
     roots = {a.label: a for a in Fleet(root, cfg, rex=rex).poll().agents if a.parent_id is None}
     assert (roots["alpha"].tabs, roots["alpha"].values) == (tabs, (("port", "3001"),))
     assert (roots["beta"].tabs, roots["beta"].values) == (None, ())
+
+
+def test_a_session_that_could_not_be_read_is_not_claude_gone(tmp_path):
+    """`__ships` gives a null claude_block both when Claude's block has gone and when the view read failed. A --wide
+    read tells them apart: a read view always gives a tabs object, a failed one tabs null."""
+    root, (alpha, beta) = repo_with_worktrees(tmp_path)
+    cfg = tmp_path / "cfg"
+    for p, sid in ((root, "ctrl"), (alpha, "sa"), (beta, "sb")):
+        flotilla(cfg, p, sid)
+    unread = gone_json(root, {"alpha": alpha, "beta": beta}, gone=("alpha",), alpha={"tabs": None})
+    run = FakeRunner(unread)
+    clock = [100.0]
+    rex = RexStatus(runner=run, exe=EXE, background=False, clock=lambda: clock[0])
+    fleet = Fleet(root, cfg, rex=rex)
+    for _ in range(3):
+        assert next(a for a in fleet.poll().agents if a.label == "alpha").claude_gone is False
+        clock[0] += REFRESH_S
+    run.out = gone_json(root, {"alpha": alpha, "beta": beta}, gone=("alpha",),
+                        alpha={"tabs": {"tests": None, "server": None}})
+    fleet.poll()
+    clock[0] += REFRESH_S
+    assert next(a for a in fleet.poll().agents if a.label == "alpha").claude_gone is True

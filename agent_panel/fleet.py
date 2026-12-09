@@ -308,14 +308,17 @@ class Fleet:
 
     def _claude_gone(self, path: Path, listed: dict | None) -> bool:
         """Whether a ship's Claude has exited: two good reads in a row (RexStatus.serial; polls between reads don't
-        count) show its session open with no Claude block. One such read can be a session caught mid-close."""
+        count) show its session open with no Claude block. One such read can be a session caught mid-close. A --wide
+        read whose tabs are null couldn't read the session's view at all, which also leaves claude_block null: that
+        is no sign of an exit (a plain read, from an older launcher, can't tell the two apart)."""
         if self.rex is None or listed is None:
             self._gone.pop(path, None)
             return False
         serial = self.rex.serial(self._repo_of.get(path, self._main))
         last, count = self._gone.get(path, (-1, 0))
         if serial != last:
-            missing = listed.get("open") is True and listed.get("claude_block") is None
+            read = "tabs" not in listed or isinstance(listed.get("tabs"), dict)
+            missing = listed.get("open") is True and listed.get("claude_block") is None and read
             count = count + 1 if missing else 0
             self._gone[path] = (serial, count)
         return count >= 2
