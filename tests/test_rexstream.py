@@ -795,3 +795,19 @@ def test_a_turn_end_behind_a_flood_of_lines_checks_in_once(tmp_path, transcript_
 
 def alpha_path(root):
     return Path(str(root) + "-worktrees") / "alpha"
+
+
+@pytest.mark.parametrize("line", [
+    record_line("alpha", "working", at(9), block="blk-resumed"),  # `controller` resumed Claude into a new block
+    {"t": "exit", "sid": "sid-alpha", "block": "blk-tests", "code": 1},  # the Tests tab's shell exited
+], ids=["new-claude-block", "tests-shell-exit"])
+def test_a_line_from_another_block_of_a_known_session_asks_for_a_snapshot(tmp_path, line):
+    root, _, run, clock, live = make(tmp_path)
+    live.read(root)
+    FakeStream.made[0].push({"t": "hello", "v": 1})
+    live.read(root)
+    clock.tick(RESNAP_MIN_S)
+    FakeStream.made[0].push(line)
+    live.read(root)
+    assert ships_calls(run) == 2
+    assert alpha_of(live.read(root))["claude_block"] == "blk-alpha"  # applied to nothing: the snapshot decides

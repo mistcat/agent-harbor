@@ -349,7 +349,9 @@ def _apply_to(view: dict, line: dict) -> bool:
     if kind == "status":
         rec, rid = line.get("record"), line.get("id")
         ship = _ship(view, sid, block) if isinstance(block, str) else None
-        if ship is None or not isinstance(rec, dict) or not (rid is None or isinstance(rid, str)):
+        if ship is None:
+            return _ship(view, sid) is not None  # another block of a known session (Claude resumed into a new one)
+        if not isinstance(rec, dict) or not (rid is None or isinstance(rid, str)):
             return False
         rec = {k: rec.get(k) for k in RECORD_KEYS}
         recs = _records(ship)
@@ -376,7 +378,7 @@ def _apply_to(view: dict, line: dict) -> bool:
     if kind == "exit":
         ship = _ship(view, sid, block) if isinstance(block, str) else None
         if ship is None:
-            return False
+            return _ship(view, sid) is not None  # another block of a known session: its Tests or Server tab
         code = line.get("code")
         ship["exit_code"] = code if isinstance(code, int) and not isinstance(code, bool) else None
         ship["claude_block"], ship["status"], ship["records"] = None, None, []
