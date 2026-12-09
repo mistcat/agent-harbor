@@ -421,3 +421,28 @@ def test_the_app_puts_stale_worktrees_in_your_turn():
                  todo=(), queue=view(items=()))
     out = run_app(s, (100, 40))
     assert "review & delete: deps-gems (idle 6d)" in out["turn"]
+
+
+def test_wide_second_lines_never_cost_the_harbor_its_rows():
+    """Tabs and setup values give every ship a second line (__ships --wide). With Your turn empty, they are the
+    table's to lose: at every height where the rows fit beside the harbor, the harbor keeps its MIN_HARBOR_ROWS and
+    an empty box shows only in rows the harbor doesn't need; second lines show only where there is room left."""
+    tabs = {"tests": {"running": True, "exit": None}, "server": {"exit": None, "ports": [3001]}}
+    ships = [ag(f"s{i}/main", None, 0, f"s{i}", ship=f"s{i}", status="idle", tabs=tabs, values=(("port", "3001"),))
+             for i in range(5)]
+    agents = [ag("main", None, 0, "main", status="idle"), *ships]
+    rows = len(agents)
+    for height in range(1 + rows + MIN_HARBOR_ROWS, 1 + rows + MIN_HARBOR_ROWS + 7):
+        out = run_app(snap(agents, []), (80, height))
+        assert out["harbor"] and out["harbor_h"] >= MIN_HARBOR_ROWS, (height, out["harbor_h"])
+        assert out["tree"].count("\n") + 1 + out["harbor_h"] + out["band_h"] * out["band"] + 1 <= height
+    assert "↳" in out["tree"]  # at the tallest, the second lines have room
+
+
+def test_second_lines_never_cost_an_agents_panel_its_harbor():
+    """An agent's panel has no band: its harbor keeps its rows ahead of the table's second lines too."""
+    ships = [blocked(f"s{i}", "a question", 60) for i in range(5)]
+    agents = [ag("main", None, 0, "main", status="idle"), *ships]
+    for height in (15, 17, 19):
+        out = run_app(snap(agents, None, controller=False), (80, height))
+        assert out["harbor"] and out["harbor_h"] >= MIN_HARBOR_ROWS, (height, out["harbor_h"])

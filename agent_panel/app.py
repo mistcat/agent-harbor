@@ -289,6 +289,10 @@ class AgentPanelApp(App):
             minimum = your_turn_min_rows(len(items))
             both = height - 1 - MIN_HARBOR_ROWS - minimum
             cap = min(cap, max(both if table_rows(agents) <= both else height - 1 - minimum, 1))
+        elif cap is not None and table_rows(agents) <= height - 1 - MIN_HARBOR_ROWS:
+            # No items (an empty Your turn, or an agent's panel): the harbor's rows still come before the table's
+            # second lines, whenever the rows alone leave it room. Only the rows themselves can hide it.
+            cap = min(cap, height - 1 - MIN_HARBOR_ROWS)
         rendered = render_tree(agents, width, self.frame, snap.advisor_model, now=now, max_lines=cap)
         # The table's rows on screen: its lines, up to the CSS cap (TREE_MAX_FRAC of the pane). Worked out once for
         # the band and the harbor.
