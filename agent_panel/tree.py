@@ -14,6 +14,7 @@ BLOCKED_FLAG = "⚑" if cell_len("⚑") == 1 else "!"  # a signal flag: this shi
 BLOCKED_STYLE = "bold red"  # as the harbor's flag
 DETAIL_MIN_WIDTH = 40  # narrower than this, a ship's root gets no second line
 DETAIL_PREFIX = "   ↳ "
+CHECKIN_SAME_S = 60  # a check-in this close to when an idle row's idle time starts says nothing new
 
 
 def fmt_burn(n: int) -> str:
@@ -61,8 +62,29 @@ def detail_parts(a: Agent, now: float) -> list[str]:
     elif a.rex_state == "working" and a.rex_msg and a.status == "running":  # activity only on a running row
         parts.append(a.rex_msg)
     parts += _tab_parts(a.tabs)
+    if a.checkin_at is not None:
+        idle = idle_for(a, now)
+        # An idle row already says `idle 12m`: a check-in from that same moment would say it twice.
+        if idle is None or abs((now - idle) - a.checkin_at) >= CHECKIN_SAME_S:
+            parts.append(f"checked in {fmt_age(now - a.checkin_at)} ago")
+    parts += _git_parts(a.git, now)
     parts += [f"{label} {value}" for label, value in a.values]
     return parts
+
+
+def _git_parts(git, now: float) -> list[str]:
+    """`+3 · 2 dirty · 12m`: commits ahead of base, changed files (left out when 0), the last commit's age; each left
+    out when unknown."""
+    if git is None:
+        return []
+    out = []
+    if git.ahead is not None:
+        out.append(f"+{git.ahead}")
+    if git.dirty:
+        out.append(f"{git.dirty} dirty")
+    if git.commit_at is not None:
+        out.append(fmt_age(now - git.commit_at))
+    return out
 
 
 def _tab_parts(tabs: dict | None) -> list[str]:

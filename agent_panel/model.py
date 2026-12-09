@@ -1,5 +1,8 @@
 from dataclasses import dataclass
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
+
+if TYPE_CHECKING:
+    from agent_panel.progress import GitInfo
 
 
 @dataclass
@@ -44,6 +47,10 @@ class Agent:
     exit_code: int | None = None
     tabs: dict | None = None
     values: tuple[tuple[str, str], ...] = ()
+    # A ship's root (an agent's, not the controller's), from progress.Progress (set by Fleet): its git progress, and
+    # the time of its newest inbox report, read or not.
+    git: "GitInfo | None" = None
+    checkin_at: float | None = None
 
     @property
     def flagship(self) -> bool:

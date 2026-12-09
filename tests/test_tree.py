@@ -232,3 +232,28 @@ def test_idle_tabs_and_null_tabs_say_nothing():
                  {"tests": None, "server": None}, None):
         a = ag("x/main", None, 0, "x", ship="x", status="idle", tabs=tabs)
         assert len(tree([ag("main", None, 0, "main"), a], width=120)) == 2, tabs
+
+
+# ---- git progress and last check-in (Task 12) ----
+
+def test_git_and_checkin_show_on_the_second_line():
+    from agent_panel.progress import GitInfo
+    a = ag("x/main", None, 0, "x", ship="x", git=GitInfo(3, 2, NOW - 720), checkin_at=NOW - 720)
+    assert tree([ag("main", None, 0, "main"), a], width=80)[2] == "   ↳ checked in 12m ago · +3 · 2 dirty · 12m"
+
+
+def test_git_parts_leave_out_what_is_unknown_and_a_clean_tree():
+    from agent_panel.progress import GitInfo
+    a = ag("x/main", None, 0, "x", ship="x", git=GitInfo(0, 0, NOW - 7300))
+    assert tree([ag("main", None, 0, "main"), a], width=80)[2] == "   ↳ +0 · 2h"
+    b = ag("x/main", None, 0, "x", ship="x", git=GitInfo(None, None, None))
+    assert len(tree([ag("main", None, 0, "main"), b], width=80)) == 2
+
+
+def test_checked_in_is_left_out_when_the_row_already_says_idle_since_then():
+    """An idle agent ship's row says `idle 12m`; a check-in at the same moment would say it twice."""
+    a = ag("x/main", None, 0, "x", ship="x", status="idle", last_entry_at=iso(NOW - 720), checkin_at=NOW - 700)
+    ls = tree([ag("main", None, 0, "main"), a], width=80)
+    assert "idle 12m" in ls[1] and len(ls) == 2
+    b = ag("x/main", None, 0, "x", ship="x", status="idle", last_entry_at=iso(NOW - 720), checkin_at=NOW - 3600)
+    assert tree([ag("main", None, 0, "main"), b], width=80)[2] == "   ↳ checked in 1h ago"

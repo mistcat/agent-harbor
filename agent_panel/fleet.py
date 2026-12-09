@@ -52,26 +52,34 @@ def git_worktrees(cwd: Path) -> list[Path]:
     return list(git_worktree_heads(cwd) or {})
 
 
-def _git_ok(root: Path, *args: str) -> bool:
+def _git_ok(root: Path, *args: str, runner: Callable[..., subprocess.CompletedProcess] = subprocess.run) -> bool:
     try:
-        return subprocess.run(["git", "-C", str(root), *args], capture_output=True, timeout=2).returncode == 0
+        return runner(["git", "-C", str(root), *args], capture_output=True, timeout=2).returncode == 0
     except (OSError, subprocess.SubprocessError):
         return False
+
+
+def git_base(root: Path, runner: Callable[..., subprocess.CompletedProcess] = subprocess.run) -> str | None:
+    """The base branch of the repo at `root`, as `agent-session done` judges it: origin's default branch (origin/HEAD),
+    else master; origin/<base> when there is no local copy of it. None when git can't be asked."""
+    try:
+        r = runner(["git", "-C", str(root), "symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
+                   capture_output=True, text=True, timeout=2)
+        base = r.stdout.strip().removeprefix("origin/") if r.returncode == 0 else ""
+    except (OSError, subprocess.SubprocessError):
+        return None
+    base = base or "master"
+    if not _git_ok(root, "rev-parse", "--verify", "--quiet", f"refs/heads/{base}", runner=runner):
+        base = f"origin/{base}"
+    return base
 
 
 def git_landed(root: Path, branch: str | None, sha: str | None) -> bool:
-    """Whether a removed worktree's work is merged into base, as `agent-session done` judges it: its branch (or,
-    once `done` has deleted that merged branch, the commit last seen checked out) is an ancestor of base. Base is
-    origin's default branch (origin/HEAD), else master; origin/<base> when there is no local copy of it."""
-    try:
-        r = subprocess.run(["git", "-C", str(root), "symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
-                           capture_output=True, text=True, timeout=2)
-        base = r.stdout.strip().removeprefix("origin/") if r.returncode == 0 else ""
-    except (OSError, subprocess.SubprocessError):
+    """Whether a removed worktree's work is merged into base (git_base), as `agent-session done` judges it: its branch
+    (or, once `done` has deleted that merged branch, the commit last seen checked out) is an ancestor of base."""
+    base = git_base(root)
+    if base is None:
         return False
-    base = base or "master"
-    if not _git_ok(root, "rev-parse", "--verify", "--quiet", f"refs/heads/{base}"):
-        base = f"origin/{base}"
     if branch and _git_ok(root, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"):
         ref = branch  # still there: `done` keeps an unmerged branch
     elif sha:
@@ -198,7 +206,8 @@ class Fleet:
                  list_worktrees: Callable[[Path], list[Path]] = git_worktrees, also_repos: list[Path] = (),
                  rex: RexStatus | None = None,
                  worktree_heads: Callable[[Path], dict | None] = git_worktree_heads,
-                 landed: Callable[[Path, str | None, str | None], bool] = git_landed, in_rex: bool = False):
+                 landed: Callable[[Path, str | None, str | None], bool] = git_landed, in_rex: bool = False,
+                 progress=None):
         self.cwd = cwd.resolve()
         self.also_repos = list(also_repos)
         self.config_dir = config_dir
@@ -223,6 +232,7 @@ class Fleet:
         self._repo_of: dict[Path, Path] = {}  # an --also-repo ship's path -> its repo's main checkout
         # Per ship: (the serial of the last read counted, how many reads in a row showed it open with no Claude block).
         self._gone: dict[Path, tuple[int, int]] = {}
+        self.progress = progress  # progress.Progress: each agent ship's git progress and last check-in (None: none)
 
     def _pin(self, checkout: Path) -> Pin | None:
         """The Stop hook's pin for a checkout (session.read_pin). With --config-dir, only a pin to a transcript in that
@@ -306,6 +316,27 @@ class Fleet:
                     out.append(p)
         return out
 
+    def _apply_progress(self, agents: list, roots: dict[int, Path], read_for) -> None:
+        """Each agent ship's git progress and last check-in, from the last background pass (progress.Progress). Not
+        the controller's row (the main checkout is its own base) and not for a ship whose repo main isn't known."""
+        ships, checkins, at = {}, {}, {}
+        for i, path in roots.items():
+            main = self._repo_of.get(path, self._main)
+            if agents[i].controller or main is None or _same(path, main):
+                continue
+            ships[path], at[i] = main, path
+            inbox = (read_for(path) or {}).get("inbox")
+            listed = ship_at(read_for(path), path)
+            name = listed.get("name") if listed and isinstance(listed.get("name"), str) else path.name
+            if isinstance(inbox, str) and inbox.startswith("/"):
+                checkins[path] = (Path(inbox), name)
+        if not ships:
+            return
+        git = self.progress.get(ships, checkins)
+        seen = self.progress.checkins()
+        for i, path in at.items():
+            agents[i] = replace(agents[i], git=git.get(path), checkin_at=seen.get(path))
+
     def _claude_gone(self, path: Path, listed: dict | None) -> bool:
         """Whether a ship's Claude has exited: two good reads in a row (RexStatus.serial; polls between reads don't
         count) show its session open with no Claude block. One such read can be a session caught mid-close. A --wide
@@ -388,6 +419,8 @@ class Fleet:
                 agents[i] = _apply_rex(agents[i], listed, fresh_for(path), now, snap.turn_ended if i == 0 else None)
         for i, path in {**paths, **bare}.items():
             agents[i] = replace(agents[i], claude_gone=self._claude_gone(path, ship_at(read_for(path), path)))
+        if self.progress is not None:
+            self._apply_progress(agents, {**paths, **bare}, read_for)
         landed, self._landed = tuple(self._landed), []
         age = self.rex.age(self._main) if self.rex is not None and self._main is not None else None
         # Without agent-session to ask (no exe), the panel shows transcripts alone: Rex isn't expected. Nor is it

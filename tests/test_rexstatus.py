@@ -976,3 +976,37 @@ def test_a_session_that_could_not_be_read_is_not_claude_gone(tmp_path):
     fleet.poll()
     clock[0] += REFRESH_S
     assert next(a for a in fleet.poll().agents if a.label == "alpha").claude_gone is True
+
+
+# ---- git progress and last check-in per ship (Task 12) ----
+
+def test_fleet_gives_each_agent_ship_its_git_progress_and_checkin(tmp_path):
+    from agent_panel.progress import Progress
+    root, (alpha, beta) = repo_with_worktrees(tmp_path)
+    cfg = tmp_path / "cfg"
+    for p, sid in ((root, "ctrl"), (alpha, "sa"), (beta, "sb")):
+        flotilla(cfg, p, sid)
+    inbox = tmp_path / "inbox"
+    (inbox / "read").mkdir(parents=True)
+    (inbox / "read" / "alpha-1700000600").write_text("x")
+    (inbox / "controller-1700000900").write_text("x")
+    data = json.loads(ships_json(root, {"alpha": alpha, "beta": beta}, {}))
+    data["inbox"] = str(inbox)
+    (alpha / "dirty.txt").write_text("x")
+    rex = RexStatus(runner=FakeRunner(json.dumps(data)), exe=EXE, background=False)
+    fleet = Fleet(root, cfg, rex=rex, progress=Progress(background=False))
+    fleet.poll()
+    roots = {a.label: a for a in fleet.poll().agents if a.parent_id is None}
+    assert roots["alpha"].git.dirty == 1 and roots["alpha"].git.commit_at is not None
+    assert roots["alpha"].checkin_at == 1700000600.0
+    assert roots["beta"].checkin_at is None and roots["beta"].git is not None
+    assert roots["main"].git is None and roots["main"].checkin_at is None  # the controller's row: neither
+
+
+def test_fleet_without_progress_reads_no_git(tmp_path):
+    root, (alpha, beta) = repo_with_worktrees(tmp_path)
+    cfg = tmp_path / "cfg"
+    for p, sid in ((root, "ctrl"), (alpha, "sa"), (beta, "sb")):
+        flotilla(cfg, p, sid)
+    roots = [a for a in Fleet(root, cfg).poll().agents if a.parent_id is None]
+    assert all(a.git is None and a.checkin_at is None for a in roots)
