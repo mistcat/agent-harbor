@@ -365,7 +365,9 @@ most every 5 minutes.
 **For scripts.** `queue --json` is version 1: `exists`, `setup_done`, `config`, `source` (with `age`, `stale`,
 `error` and the skipped rows under `warnings`), `items` (each with `id`, `title`, `agent`, `matches`, `after`,
 `state`, `finished`, `merged`, `deployed`, `epic`, `description`, `meta`, and `inferred` for the worktree rows),
-`epics` and `suggestions`. It never attaches to a Rex session.
+`epics` and `suggestions`. It reads each open agent's Rex state as `__ships` does: through one
+`session.attach_all`, attaching to a single session only when that call is missing or Rex refuses a read. It
+creates, closes, focuses and types into nothing.
 
 ## rexclaude
 
