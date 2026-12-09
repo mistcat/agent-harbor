@@ -997,7 +997,7 @@ def test_no_coal_argument_draws_today_s_harbor():
 
 
 def test_the_pile_grows_with_the_queue():
-    from agent_panel.harbor import coal_pile
+    from agent_panel.quay import coal_pile
     sizes = [sum(len(r.strip()) for r in coal_pile(n)) for n in (0, 1, 3, 6, 20)]
     assert sizes[0] == 0 and sizes == sorted(sizes) and sizes[1] < sizes[2] < sizes[3] == sizes[4]
     assert coal_pile(2) == coal_pile(1) and coal_pile(5) == coal_pile(3)
@@ -1073,7 +1073,7 @@ def coal_cells(n, frame=0, width=60, height=10):
 
 
 def test_each_pile_size_mixes_at_least_three_greys():
-    from agent_panel.harbor import COAL_SHADES
+    from agent_panel.quay import COAL_SHADES
     for n in (1, 3, 6):
         styles = {style for _, style in coal_cells(n).values()}
         assert len(styles) >= 3, (n, styles)
@@ -1096,7 +1096,7 @@ def test_the_pile_stays_inside_its_old_footprint():
 
 
 def test_coal_shades_line_up_with_the_pile_s_cells():
-    from agent_panel.harbor import _COAL, COAL_SHADES
+    from agent_panel.quay import _COAL, COAL_SHADES
     for _, rows, shades in _COAL:
         assert len(rows) == len(shades)
         for row, shade in zip(rows, shades):
