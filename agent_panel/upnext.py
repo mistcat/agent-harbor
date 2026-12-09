@@ -34,6 +34,13 @@ def roots(agents: list[Agent]) -> list[Agent]:
             and not a.other_repo]
 
 
+def unknown(view: UpNextView) -> bool:
+    """Whether the queue's items can't be trusted: no good read (UNREAD), or a source whose rows or cards couldn't be
+    read (`source.cached` false; an older `--json` without the field counts as read). Then nothing is stale, and the
+    nudge and the coal cue stay quiet."""
+    return view.unread or (view.source is not None and view.source.get("cached") is False)
+
+
 def available(agents: list[Agent]) -> int:
     """How many agents are idle and available for work (seam 5's whole rule)."""
     return sum(1 for a in roots(agents) if a.rex_open is True and a.status == "idle" and a.state_from != "none"
@@ -74,7 +81,7 @@ def stale(a: Agent, now: float) -> float | None:
 def stale_off_list(view: UpNextView | None, agents: list[Agent], now: float) -> list[tuple[str, float]]:
     """(worktree, idle seconds) for each stale off-list root, for Your turn; [] without a queue read or when it is
     UNREAD (staleness needs to know which ships have a row)."""
-    if view is None or view.unread:
+    if view is None or unknown(view):
         return []
     out = []
     for a in off_list(view, roots(agents)):
@@ -103,7 +110,7 @@ def _count(n: int, word: str) -> str:
 def nudge(view: UpNextView, idle: int) -> str | None:
     """The nudge, when QUEUE_NUDGE is on and agents are idle while Up next is empty or down to QUEUE_LOW unstarted
     items; else None."""
-    if view.unread or not view.nudge or idle <= 0:
+    if unknown(view) or not view.nudge or idle <= 0:
         return None
     who = f"while {_count(idle, 'agent')} {'is' if idle == 1 else 'are'} idle · {feed_hint(view)}"
     if not open_items(view):
@@ -123,6 +130,8 @@ def source_cue(view: UpNextView) -> str:
     """The header's stale-source cue while Up next is hidden: `acme/7 stale 12m`, else ""."""
     src = view.source or {}
     age = src.get("age")
+    if not view.unread and src and src.get("cached") is False:  # rows not read: say why, in place of the coal cue
+        return f"{src.get('project') or src.get('name')}: {src.get('error') or 'not read yet'}"
     if view.unread or not src.get("stale") or not isinstance(age, (int, float)):
         return ""
     return f"{src.get('project') or src.get('name')} stale {fmt_age(age)}"
@@ -248,7 +257,7 @@ def _off_line(view: UpNextView, ships: list[Agent], width: int, now: float, fram
         if n:
             t.append(" · ", style="dim")
         t.append(a.worktree)
-        if not view.unread and stale(a, now) is not None:
+        if not unknown(view) and stale(a, now) is not None:
             t.append(" " + STALE_WORDS, style="yellow")
         else:
             m = mark(a, frame)
@@ -294,8 +303,12 @@ def render_up_next(view: UpNextView, rts: list[Agent], width: int, lines: int, n
     off_ships = off_list(view, rts)
     text = nudge(view, idle)
     off = _off_line(view, off_ships, width, now, frame) if off_ships else None
+    src = view.source or {}
     if view.unread:
         empty = Text(cut(UNREAD_LINE, width), style="dim")
+    elif unknown(view):
+        why = src.get("error") or "not read yet"
+        empty = Text(cut(f"can't read {src.get('name')}: {why} · agent-session queue setup", width), style="yellow")
     elif not view.exists and not view.setup_done and not view.source:
         empty = Text(cut(FEED, width), style="dim")
     else:

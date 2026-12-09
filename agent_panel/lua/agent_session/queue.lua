@@ -905,7 +905,10 @@ local function print_json(cfg, v)
     local x = v.source
     source = util.json_object({ { "type", x.type }, { "spec", x.spec }, { "name", x.name }, { "project", x.project },
       { "filter", x.filter }, { "file", x.file }, { "heading", x.heading }, { "fetched_at", x.fetched_at },
-      { "age", x.age }, { "stale", bool(x.stale) }, { "error", x.error }, { "warnings", warnings_json(x.warnings) } })
+      { "age", x.age }, { "stale", bool(x.stale) }, { "error", x.error }, { "warnings", warnings_json(x.warnings) },
+      -- Whether the source's items are real: false when its rows or cards couldn't be read (added after version 1
+      -- shipped; a reader treats it missing as true).
+      { "cached", bool(x.cached) } })
   end
   io.stdout:write(util.json(util.json_object({
     { "version", 1 }, { "now", v.now }, { "exists", v.exists }, { "setup_done", cfg.deploy_mode ~= nil },

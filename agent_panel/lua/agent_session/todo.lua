@@ -202,6 +202,8 @@ end
 -- This repo's stale off-list worktrees, from the queue as `queue --json` reads it (never changed here).
 function M.stale_off_list(cfg, now)
   local v = require("agent_session.queue").view(cfg)
+  -- A source whose rows couldn't be read can't say which ships have a row: nothing is stale.
+  if v.source and not v.source.cached then return {} end
   local names = require("agent_session.inspect").agent_names(cfg)
   local config = util.getenv("CLAUDE_CONFIG_DIR") or ((util.getenv("HOME") or "") .. "/.claude")
   local recs = rex_records(cfg, names)

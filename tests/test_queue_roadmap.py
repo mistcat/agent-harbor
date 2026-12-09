@@ -173,3 +173,18 @@ def test_a_write_with_an_unreadable_roadmap_points_at_setup(world):
     r = q(world, "link", "feat-23", "a1")
     assert (r.returncode, r.stderr) == (
         1, "agent-session: source: ROADMAP.md, file not found (agent-session queue setup)\n")
+
+
+def test_json_says_whether_the_sources_rows_were_read(world):
+    """Final review, finding 2: `source.cached` is true only when the source's items are real (a field added to
+    version 1), so a reader can tell "no rows" from "couldn't read the rows"."""
+    roadmap(world, EXAMPLE)
+    src = qjson(world)["source"]
+    assert src["cached"] is True and src["error"] is None
+    (world.repo / "ROADMAP.md").write_text(EXAMPLE.replace("# Roadmap", "# Plans"))
+    src = qjson(world)["source"]
+    assert src["cached"] is False and src["error"] == 'no "Roadmap" heading'
+
+
+def test_no_source_has_no_cached_field_to_read(world):
+    assert qjson(world)["source"] is None

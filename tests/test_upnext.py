@@ -261,3 +261,31 @@ def test_an_inferred_row_does_not_link_its_own_agent():
     fallback); that row is not a link, so the ship is still off-list."""
     v = view(items=(item("a-1", "A"), inferred("other")))
     assert [a.worktree for a in off_list(v, [ship("other", "idle")])] == ["other"]
+
+
+# ---- a source whose rows couldn't be read (final review, finding 2) ----
+
+BAD = {**ROADMAP, "error": 'no "Roadmap" heading', "cached": False}
+
+
+def test_an_unread_source_marks_nothing_stale_and_shows_its_error():
+    from agent_panel.upnext import coal_cue, source_cue, stale_off_list
+    rts = [ship("deps-gems", "idle", last_entry_at=at(6))]
+    v = view(source=BAD, items=(inferred("deps-gems"),))
+    assert stale_off_list(v, rts, NOW) == []
+    assert nudge(v, 2) is None and coal_cue(v, 2) == ""
+    assert source_cue(v) == 'ROADMAP.md: no "Roadmap" heading'
+    out = lines_of(v, rts, 90, 2, idle=2)
+    assert out[0].startswith('─ Up next · from ROADMAP.md · no "Roadmap" heading')
+    assert out[1:] == ["can't read ROADMAP.md: no \"Roadmap\" heading · agent-session queue setup", "off-list: deps-gems ·"]
+    gh = {"type": "gh-project", "name": "GitHub Project acme/7", "project": "acme/7", "cached": False, "error": None}
+    assert source_cue(view(source=gh)) == "acme/7: not read yet"
+
+
+def test_a_read_source_or_an_older_json_behaves_as_before():
+    from agent_panel.upnext import stale_off_list
+    rts = [ship("deps-gems", "idle", last_entry_at=at(6))]
+    for src in ({**ROADMAP, "cached": True}, ROADMAP):  # ROADMAP has no "cached": an older --json
+        v = view(source=src, items=(inferred("deps-gems"),))
+        assert stale_off_list(v, rts, NOW) == [("deps-gems", 6 * 86400.0)]
+        assert nudge(v, 1).startswith("Up next is empty")

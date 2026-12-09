@@ -203,7 +203,7 @@ def test_json_source_shape(world):
     q(world, "sync")
     s = qjson(world)["source"]
     assert list(s) == ["type", "spec", "name", "project", "filter", "file", "heading", "fetched_at", "age", "stale",
-                       "error", "warnings"]
+                       "error", "warnings", "cached"]  # cached: added last (final review, finding 2)
     assert (s["type"], s["spec"], s["name"], s["project"], s["filter"], s["file"], s["heading"], s["stale"],
             s["error"], s["warnings"]) == ("gh-project", "gh-project acme/7 List=Focus", "GitHub Project acme/7",
                                            "acme/7", "List=Focus", None, None, False, None, [])
@@ -475,3 +475,13 @@ def test_setup_carries_after_links_over_to_a_source(world):
     assert r.returncode == 0 and "dropped local item 'local-1' (no matching card)\n" in r.stdout
     items = {i["id"]: i for i in qjson(world)["items"] if not i["inferred"]}
     assert (items["feat-255"]["after"], items["def-127"]["after"]) == (["def-127"], [])   # local-1 isn't a card
+
+
+def test_json_cached_is_false_before_the_first_read(world):
+    """Final review, finding 2: a gh-project source with no cache yet has no real items."""
+    source(world)
+    env = no_gh_env(world)
+    assert qjson(world, env=env)["source"]["cached"] is False
+    fakegh.install(world, pages=two_pages(CARDS))
+    q(world, "sync")
+    assert qjson(world)["source"]["cached"] is True

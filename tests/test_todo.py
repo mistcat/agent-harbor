@@ -382,3 +382,15 @@ def test_a_blocked_agent_with_an_old_transcript_is_not_stale(world):
     assert [b["name"] for b in data["blocked"]] == ["a2"]
     assert "a2" not in [s["name"] for s in data["stale"]]
     assert "review & delete: a2" not in todo(world).stdout
+
+
+def test_an_unreadable_roadmap_lists_no_stale_worktree(world):
+    """Final review, finding 2: with a source whose rows couldn't be read, nobody knows which ships have a row."""
+    from tests.queuehelp import conf
+    closed_agent(world, "feat-23-csv")
+    transcript(world, "feat-23-csv", 6)
+    (world.repo / "ROADMAP.md").write_text("# Plans\n\n| ID | Title |\n|---|---|\n| feat-23 | CSV export |\n")
+    conf(world, "QUEUE_SOURCE=roadmap-file ROADMAP.md\n")
+    assert json.loads(todo(world, "--json").stdout)["stale"] == []
+    (world.repo / "ROADMAP.md").write_text("# Roadmap\n\n| ID | Title |\n|---|---|\n| feat-9 | Other |\n")
+    assert [s["name"] for s in json.loads(todo(world, "--json").stdout)["stale"]] == ["feat-23-csv"]
