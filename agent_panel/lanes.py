@@ -15,6 +15,11 @@ def _lanes(width: int, height: int, labelled: bool = False) -> tuple[int, int]:
     return max(0, (height - 1) // lane_h(labelled)), max(0, width // SLOT_W)
 
 
+def lane_count(width: int, height: int, labelled: bool = False) -> int:
+    """How many lanes the harbor has: the top one (lane_count - 1) has only sky above it."""
+    return _lanes(width, height, labelled)[0]
+
+
 def lane_h(labelled: bool) -> int:
     """A lane's rows: with labels, one more for the label row under the hulls."""
     return LANE_H + labelled

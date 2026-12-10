@@ -81,7 +81,8 @@ def _apart(x: float, w: int, other: Boat) -> bool:
     return x + w + 1 < other.x or other.x + _width(other) + 1 < x
 
 
-def _clear(x: float, w: int, lane: int, boats, skip: Boat | None = None) -> bool:
+def lane_clear(x: float, w: int, lane: int, boats, skip: Boat | None = None) -> bool:
+    """Whether a boat `w` wide at x in `lane` clears every boat there (but `skip`), by a blank cell."""
     return all(b is skip or b.lane != lane or _apart(x, w, b) for b in boats)
 
 
@@ -134,7 +135,7 @@ def layout(agents: list[Agent], width: int, height: int, prev: dict[str, Boat]) 
     for n, group in enumerate(tiers):
         for a in group:
             b = olds.get(a.id)
-            if b and _clear(b.x, _width(b), b.lane, boats.values()):
+            if b and lane_clear(b.x, _width(b), b.lane, boats.values()):
                 boats[a.id] = b
         later = [olds[a.id] for g in tiers[n + 1:] for a in g if a.id in olds]
         for a in group:
@@ -153,7 +154,8 @@ def layout(agents: list[Agent], width: int, height: int, prev: dict[str, Boat]) 
             spot = None
             for others in ([*boats.values(), *later], list(boats.values())):
                 spot = next(((lane, float(s * SLOT_W)) for lane in order for s in range(lane_width(lane, width) // SLOT_W + 1)
-                             if s * SLOT_W + w <= lane_width(lane, width) and _clear(s * SLOT_W, w, lane, others)), None)
+                             if s * SLOT_W + w <= lane_width(lane, width)
+                             and lane_clear(s * SLOT_W, w, lane, others)), None)
                 if spot is not None:
                     break
             if spot is not None:

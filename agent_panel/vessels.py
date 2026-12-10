@@ -1,5 +1,7 @@
 """The boats as drawn afloat: each sprite with its bob, the ship's label under the hull, its signal (zzz, or a
 blocked ship's red flag) and, on the flagship's stern deck, the captain."""
+from dataclasses import dataclass
+
 from rich.cells import cell_len
 
 from agent_panel.boats import EMBLEM, SAIL, SPRITES, STERN_W, mirror, sprite_key
@@ -12,6 +14,7 @@ from agent_panel.sky import draw_wake
 CAPTAIN_COLOR = "yellow"  # the skull; not used by any model family
 HAT_STYLE = "bold bright_white"
 CAPTAIN_W = STERN_W
+CAPTAIN_ROWS = 4  # the captain figure: tricorn crown, brim, head, body
 SKULL = "☠" if cell_len("☠") == 1 else "x"
 CALL_OUT = "Fire!"
 FLAG = "⚑" if cell_len("⚑") == 1 else "!"  # a blocked ship flies it, with its kind, where an idle one shows zzz
@@ -38,6 +41,59 @@ def _captain_lines(pose: str, direction: int) -> list[str]:
     return lines if direction > 0 else mirror(lines)
 
 
+@dataclass(frozen=True)
+class Signal:
+    """Where a boat's signal is drawn: `text` from (x, y), over a thing `over_w` cells wide at `over_x` (the
+    captain, when `seated`, else the sprite)."""
+    x: int
+    y: int
+    text: str
+    over_x: int
+    over_w: int
+    seated: bool
+
+
+def _placed(b: Boat, frame: int, height: int, lab: bool) -> tuple[list[str], int, int]:
+    """(sprite, x, top row) of a boat as drawn this frame: facing its way, bobbing."""
+    key = sprite_key(b.flagship, b.tier)
+    sprite = SPRITES[key] if b.direction > 0 or not b.flagship else mirror(SPRITES[key])
+    top = hull_row(height, b.lane, lab) - len(sprite) + 1 - _bob(b.agent_id, frame, sprite)
+    return sprite, int(round(b.x)), top  # lane 0 sits on the water (or on its labels)
+
+
+def _captain_spot(b: Boat, x0: int, hull_y: int, w: int, width: int, height: int) -> tuple[int, int] | None:
+    """(x, top row) of the captain on the main ship's stern deck, or None where he would leave the harbor."""
+    cx = x0 if b.direction > 0 else x0 + w - CAPTAIN_W
+    top = hull_y - CAPTAIN_ROWS
+    if cx < 0 or cx + CAPTAIN_W > width or top < 0 or hull_y > height - 2:
+        return None
+    return cx, top
+
+
+def _signal(b: Boat, text: str, blocked: bool, height: int, width: int, lab: bool, frame: int, captain: bool,
+            lift: bool = False, flash: bool = False) -> Signal:
+    """Where `text` (zzz, a blocked ship's ⚑kind) goes: the captain calls it above his hat when he is seated (the
+    cannon's call-out instead while it flashes), else it flies over the sail (zzz) or from the bow (a flag). `lift`:
+    one row higher, over a storm cloud's bottom row (weather)."""
+    sprite, x0, top = _placed(b, frame, height, lab)
+    w = len(sprite[0])
+    spot = _captain_spot(b, x0, top + len(sprite) - 1, w, width, height) if captain and b.flagship else None
+    if spot:
+        cx, ctop = spot
+        say = CALL_OUT if flash else text
+        if say.startswith(FLAG) and cx + len(say) > width:
+            say = FLAG  # a blocked flagship's kind that doesn't fit: the flag alone
+        return Signal(cx, ctop - 1 - lift, say, cx, CAPTAIN_W, True)
+    return Signal(x0 if blocked else x0 + w // 2 + 1, top - 1 - lift, text, x0, w, False)
+
+
+def signal_at(b: Boat, a: Agent, height: int, width: int, lab: bool, frame: int, captain: bool = True,
+              lift: bool = False) -> Signal:
+    """Where blocked ship `a`'s flag (or the captain's call of it) is drawn on boat `b` this frame: the one source
+    of that geometry for vessels and weather."""
+    return _signal(b, f"{FLAG}{a.blocked_kind or 'blocked'}", True, height, width, lab, frame, captain, lift)
+
+
 def draw_boats(grid, agents: list[Agent], boats: dict[str, Boat], frame: int, flash: bool, captain: bool,
                lab: bool, lift: frozenset[str] = frozenset()) -> None:
     """Each sailing boat onto the grid: its label under the hull, its sprite (bobbing), the captain on the flagship's
@@ -50,13 +106,9 @@ def draw_boats(grid, agents: list[Agent], boats: dict[str, Boat], frame: int, fl
         a = by_id.get(b.agent_id)
         if a is None:
             continue
-        key = sprite_key(b.flagship, b.tier)
-        sprite = SPRITES[key] if b.direction > 0 or not b.flagship else mirror(SPRITES[key])
-        bob = _bob(b.agent_id, frame, sprite)
-        top = hull_row(height, b.lane, lab) - len(sprite) + 1 - bob  # lane 0 sits on the water (or on its labels)
-        x0 = int(round(b.x))
+        sprite, x0, top = _placed(b, frame, height, lab)
         if lab and b.label:  # under the hull, bobbing with it
-            y = hull_row(height, b.lane, lab) + 1 - bob
+            y = top + len(sprite)
             for i, ch in enumerate(b.label):
                 if 0 <= y < height - 1 and 0 <= x0 + i < width:
                     grid[y][x0 + i] = (ch, LABEL_STYLE)
@@ -68,40 +120,30 @@ def draw_boats(grid, agents: list[Agent], boats: dict[str, Boat], frame: int, fl
                     grid[y][x] = (ch, model_color(a.model) if ch == SAIL else "bold bright_white" if ch in EMBLEM else "grey70")
         hull_y = top + len(sprite) - 1
         # A blocked ship flies its flag even while a subagent of its runs; an anchored one otherwise snoozes.
-        signal = f"{FLAG}{a.blocked_kind or 'blocked'}" if a.status == "blocked" else "zzz" if a.id not in active else ""
-        seated = captain and b.flagship and _seat_captain(
-            grid, b, x0, hull_y, len(sprite[0]), height, CALL_OUT if flash else signal, captain_pose(agents, flash),
-            a.id in lift)
+        blocked = a.status == "blocked"
+        text = f"{FLAG}{a.blocked_kind or 'blocked'}" if blocked else "zzz" if a.id not in active else ""
+        sig = _signal(b, text, blocked, height, width, lab, frame, captain, a.id in lift, flash)
+        if sig.seated:
+            _draw_captain(grid, b, sig.over_x, hull_y - CAPTAIN_ROWS, captain_pose(agents, flash))
         if a.id in active:
             draw_wake(grid, b, x0, hull_y, len(sprite[0]))
-        if signal and not seated:  # zzz over an anchored boat's sail, or a blocked ship's flag from its bow
-            zx = x0 if a.status == "blocked" else x0 + len(sprite[0]) // 2 + 1
-            sy = top - 1 - (a.id in lift)
-            for i, ch in enumerate(signal):
-                if 0 <= sy < height - 1 and 0 <= zx + i < width and grid[sy][zx + i][0] == " ":
-                    grid[sy][zx + i] = (ch, FLAG_STYLE if a.status == "blocked" else "grey50")
+        if sig.seated:  # the call-out above his hat, whole or not at all
+            if sig.text and sig.y >= 0 and sig.x + len(sig.text) <= width and all(
+                    grid[sig.y][sig.x + i][0] == " " for i in range(len(sig.text))):
+                for i, ch in enumerate(sig.text):
+                    grid[sig.y][sig.x + i] = (ch, "bold red" if sig.text == CALL_OUT
+                                              else FLAG_STYLE if sig.text.startswith(FLAG) else "grey50")
+        elif sig.text:  # zzz over an anchored boat's sail, or a blocked ship's flag from its bow
+            for i, ch in enumerate(sig.text):
+                if 0 <= sig.y < height - 1 and 0 <= sig.x + i < width and grid[sig.y][sig.x + i][0] == " ":
+                    grid[sig.y][sig.x + i] = (ch, FLAG_STYLE if blocked else "grey50")
 
 
-def _seat_captain(grid, b: Boat, x0: int, hull_y: int, w: int, height: int, say: str, pose: str,
-                  lift: bool = False) -> bool:
-    """Stand the captain on the clear stern deck of the main ship, with `say` above his hat. Returns False
-    (nothing drawn) if he would leave the harbor; a call-out that doesn't fit is dropped, not the captain."""
-    width = len(grid[0])
-    figure = _captain_lines(pose, b.direction)
-    cx = x0 if b.direction > 0 else x0 + w - CAPTAIN_W
-    top = hull_y - len(figure)
-    if cx < 0 or cx + CAPTAIN_W > width or top < 0 or hull_y > height - 2:
-        return False
-    for dy, line in enumerate(figure):
+def _draw_captain(grid, b: Boat, cx: int, top: int, pose: str) -> None:
+    """Stand the captain on the clear stern deck of the main ship, at (cx, top) from _captain_spot."""
+    for dy, line in enumerate(_captain_lines(pose, b.direction)):
         for dx, ch in enumerate(line):
             if ch != " ":
                 hat = dy < 2
                 style = f"bold {CAPTAIN_COLOR}" if ch == SKULL else HAT_STYLE if hat else "bright_white"
                 grid[top + dy][cx + dx] = (ch, style)
-    y = top - 1 - lift  # lift: one row higher, over a storm cloud's bottom row
-    if say.startswith(FLAG) and cx + len(say) > width:
-        say = FLAG  # a blocked flagship's kind that doesn't fit: the flag alone
-    if say and y >= 0 and cx + len(say) <= width and all(grid[y][cx + i][0] == " " for i in range(len(say))):
-        for i, ch in enumerate(say):
-            grid[y][cx + i] = (ch, "bold red" if say == CALL_OUT else FLAG_STYLE if say.startswith(FLAG) else "grey50")
-    return True
