@@ -87,11 +87,16 @@ def _signal(b: Boat, text: str, blocked: bool, height: int, width: int, lab: boo
     return Signal(x0 if blocked else x0 + w // 2 + 1, top - 1 - lift, text, x0, w, False)
 
 
+def blocked_text(a: Agent) -> str:
+    """A blocked ship's flag and kind, as it flies (⚑permission)."""
+    return f"{FLAG}{a.blocked_kind or 'blocked'}"
+
+
 def signal_at(b: Boat, a: Agent, height: int, width: int, lab: bool, frame: int, captain: bool = True,
               lift: bool = False) -> Signal:
     """Where blocked ship `a`'s flag (or the captain's call of it) is drawn on boat `b` this frame: the one source
     of that geometry for vessels and weather."""
-    return _signal(b, f"{FLAG}{a.blocked_kind or 'blocked'}", True, height, width, lab, frame, captain, lift)
+    return _signal(b, blocked_text(a), True, height, width, lab, frame, captain, lift)
 
 
 def draw_boats(grid, agents: list[Agent], boats: dict[str, Boat], frame: int, flash: bool, captain: bool,
@@ -121,7 +126,7 @@ def draw_boats(grid, agents: list[Agent], boats: dict[str, Boat], frame: int, fl
         hull_y = top + len(sprite) - 1
         # A blocked ship flies its flag even while a subagent of its runs; an anchored one otherwise snoozes.
         blocked = a.status == "blocked"
-        text = f"{FLAG}{a.blocked_kind or 'blocked'}" if blocked else "zzz" if a.id not in active else ""
+        text = blocked_text(a) if blocked else "zzz" if a.id not in active else ""
         sig = _signal(b, text, blocked, height, width, lab, frame, captain, a.id in lift, flash)
         if sig.seated:
             _draw_captain(grid, b, sig.over_x, hull_y - CAPTAIN_ROWS, captain_pose(agents, flash))

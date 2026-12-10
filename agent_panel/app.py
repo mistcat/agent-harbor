@@ -1,5 +1,5 @@
 import time
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 
 from rich.text import Text
@@ -180,10 +180,7 @@ class AgentPanelApp(App):
         self.boomer = boomer if boomer is not None else Boomer(True)
         self.shots: list[Shot] = []
         self.flash = 0
-        # The storm clouds' lightning: episodes from a FleetCalls of its own, run for every panel (an agent's too)
-        # and asked for nothing but which blocks began; the sound one stays the controller's.
-        self.storm_calls = FleetCalls()
-        self.lightning = Lightning()
+        self.lightning = Lightning()  # the storm clouds' lightning, on every panel (an agent's too)
         self._lit: frozenset[str] = frozenset()  # the clouds lit this frame
         self.watcher = watcher
         self.waiting_dir = waiting_dir
@@ -246,9 +243,8 @@ class AgentPanelApp(App):
             self.attention_player.boom(time.monotonic())
         if self.snapshot:
             self.play_fleet(self.fleet_calls.update(self.snapshot))
-            self.storm_calls.update(replace(self.snapshot, controller=True))
-            self.lightning.update(self.snapshot.agents, self.storm_calls.new_blocked, time.monotonic())
-        self.set_fps(10 if self.shots or self.flash or self.lightning.flashing()
+            self.lightning.update(self.snapshot, time.monotonic())
+        self.set_fps(10 if self.shots or self.flash or self.lightning.busy(time.monotonic())
                      else fps_for(self.snapshot.agents) if self.snapshot else 2)
 
     def set_fps(self, fps: float) -> None:
@@ -286,8 +282,8 @@ class AgentPanelApp(App):
         self._lit = self.lightning.frame(now)
         self.paint()
         self.flash = max(self.flash - 1, 0)
-        if self.lightning.flashing():
-            self.set_fps(10)  # the rest of the flash at full speed; the next poll sets the pace again
+        if self.lightning.busy(now):
+            self.set_fps(10)  # a flash under way or due: at full speed; the next poll sets the pace again
         self._dt = 0.0
 
     def paint(self) -> None:

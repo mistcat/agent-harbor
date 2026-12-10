@@ -66,7 +66,8 @@ def test_weather_never_changes_a_drawn_cell():
                 shots = [fire(main), Shot(x=w / 2, y=0, vx=1, splash=2)] if main else []
                 for flash in (False, True):
                     args = (agents, boats, w, h, frame, shots, flash, True, kw.get("coal"))
-                    bare, _ = compose_lifted(*args)
+                    _, lift, _ = compose_lifted(agents, boats, w, h, frame, flash, True, kw.get("coal"))
+                    bare = compose_ships(*args, lift)
                     wet = compose_harbor(*args, weather=ALL)
                     saw_more |= "more" in "".join(c for c, _ in bare[0])
                     for y, row in enumerate(bare):
@@ -132,7 +133,7 @@ def test_lightning_lights_only_the_named_cloud():
     agents = fleet(flagship_blocked=True)
     grid, boats = cells(agents, 72, 14, weather=Weather(lit=frozenset({"w/main"})))
     lab = labelled(agents, 72, 14)
-    _, lift = compose_lifted(agents, boats, 72, 14, 0)
+    _, lift, _ = compose_lifted(agents, boats, 72, 14, 0)
     x, y = cloud_at(boats["w/main"], agents[-2], 14, 72, lab, raised="w/main" in lift)
     assert grid[y][x + len(CLOUD) // 2] == (BOLT, BOLT_STYLE)  # the flash's bolt, from the top row
     assert grid[y][x][1] == LIT_STYLE and grid[y + 2][x][1] == LIT_STYLE
@@ -194,7 +195,7 @@ def test_a_cloud_is_whole_or_absent():
                 boats, _ = layout(agents, w, h, {})
                 lab = labelled(agents, w, h)
                 for frame in (0, 4):
-                    _, lift = compose_lifted(agents, boats, w, h, frame)
+                    _, lift, _ = compose_lifted(agents, boats, w, h, frame)
                     for lit in (frozenset(), frozenset({"main", "w/main"})):
                         grid = compose_harbor(agents, boats, w, h, frame, weather=Weather(lit=lit))
                         for a in agents:
@@ -250,7 +251,7 @@ def test_weather_never_changes_a_drawn_cell_of_a_lifted_harbor():
     for agents, w, h, frame in lift_scenes():
         boats, _ = layout(agents, w, h, {})
         for flash in (False, True):
-            ships, _ = compose_lifted(agents, boats, w, h, frame, (), flash, True, 3)
+            ships, _, _ = compose_lifted(agents, boats, w, h, frame, flash, True, 3)
             wet = compose_harbor(agents, boats, w, h, frame, (), flash, True, 3,
                                  weather=Weather(hour=12, fog=True, lit=frozenset({"main", "s1/main"})))
             for y, row in enumerate(ships):
@@ -267,7 +268,7 @@ def test_the_lift_moves_only_call_outs_and_keeps_them_whole():
     moved = 0
     for agents, w, h, frame in lift_scenes():
         boats, _ = layout(agents, w, h, {})
-        _, lift = compose_lifted(agents, boats, w, h, frame)
+        _, lift, _ = compose_lifted(agents, boats, w, h, frame)
         flat = compose_ships(agents, boats, w, h, frame)
         up = compose_ships(agents, boats, w, h, frame, lift=lift)
         for y, row in enumerate(flat):
@@ -287,7 +288,7 @@ def test_a_lifted_cloud_is_whole_or_absent_and_clear_of_the_rig():
     for agents, w, h, frame in lift_scenes():
         boats, _ = layout(agents, w, h, {})
         lab = labelled(agents, w, h)
-        _, lift = compose_lifted(agents, boats, w, h, frame)
+        _, lift, _ = compose_lifted(agents, boats, w, h, frame)
         grid = compose_harbor(agents, boats, w, h, frame, weather=Weather())
         by_id = {a.id: a for a in agents}
         for a_id in lift:
@@ -310,7 +311,7 @@ def test_weather_lifts_a_flag_with_room_and_no_weather_lifts_none():
     weather, or below the weather's rows, the harbor is today's, cell for cell."""
     agents = fleet()
     boats, _ = layout(agents, 72, 12, {})
-    assert compose_lifted(agents, boats, 72, 12, 0)[1] == {"w/main"}
+    assert compose_lifted(agents, boats, 72, 12, 0)[1] == {"w/main"}  # (grid, lift, shown)
     flag_row = {name: next(y for y, line in enumerate(rows(g)) if f"{FLAG}question" in line)
                 for name, g in (("bare", compose_harbor(agents, boats, 72, 12, 0)),
                                 ("wet", compose_harbor(agents, boats, 72, 12, 0, weather=Weather())))}
@@ -322,25 +323,29 @@ def test_weather_lifts_a_flag_with_room_and_no_weather_lifts_none():
 
 # ---- live wiring (app.py): lightning on a block seen live, fog when Rex is stale, the sun or moon by the clock ----
 
-def test_lightning_only_for_a_block_that_begins_live():
-    """FleetCalls.new_blocked: the episodes the deep cannon announces. A ship already blocked at the panel's first
-    Rex read is the baseline (trap a); the same read kept across failed reads is the same episode (trap b)."""
-    from agent_panel.sound import FleetCalls
+def test_a_block_is_new_only_when_it_begins_live():
+    """episodes.BlockedEpisodes, which the deep cannon and the lightning both use. A ship already blocked at the
+    panel's first Rex read is the baseline (trap a); a kept read across failed reads is the same episode (trap b); so
+    is one across a snapshot that misses the ship, until it has been gone FORGET_AFTER snapshots."""
+    from agent_panel.episodes import FORGET_AFTER, BlockedEpisodes
     from tests.test_fleet_sounds import fleet_snap
-    fc = FleetCalls()
-    fc.update(fleet_snap(rex_age=None, a=("running", False)))  # before the first Rex read
-    assert fc.new_blocked == set()
-    fc.update(fleet_snap(a=("blocked", False, "t1"), b=("running", False)))  # the first read: a was already blocked
-    assert fc.new_blocked == set()
-    fc.update(fleet_snap(a=("blocked", False, "t1"), b=("blocked", False, "t5")))  # b blocks while we watch
-    assert fc.new_blocked == {"b/main"}
+    ep = BlockedEpisodes()
+    assert ep.update(fleet_snap(rex_age=None, a=("running", False))) == {}  # before the first Rex read
+    assert ep.update(fleet_snap(a=("blocked", False, "t1"), b=("running", False))) == {}  # a was already blocked
+    assert ep.update(fleet_snap(a=("blocked", False, "t1"), b=("blocked", False, "t5"))) == {"b": "b/main"}
     for age in (20.0, 40.0, 59.0):  # failed reads: Rex's last good read stands in, older each time
-        fc.update(fleet_snap(rex_age=age, a=("blocked", False, "t1"), b=("blocked", False, "t5")))
-        assert fc.new_blocked == set(), age
-    fc.update(fleet_snap(a=("blocked", False, "t1"), b=("blocked", False, "t6")))  # b reports blocked again
-    assert fc.new_blocked == {"b/main"}
-    fc.update(fleet_snap(controller=False, a=("blocked", False, "t9")))  # an agent's panel: no fleet calls
-    assert fc.new_blocked == set()
+        assert ep.update(fleet_snap(rex_age=age, a=("blocked", False, "t1"), b=("blocked", False, "t5"))) == {}
+    assert ep.update(fleet_snap(a=("blocked", False, "t1"))) == {}  # b missing from one snapshot...
+    assert ep.known["b"] == "t5"  # ...keeps its episode
+    assert ep.update(fleet_snap(a=("blocked", False, "t1"), b=("blocked", False, "t5"))) == {}  # back: the same one
+    assert ep.update(fleet_snap(a=("blocked", False, "t1"), b=("blocked", False, "t6"))) == {"b": "b/main"}  # new
+    for _ in range(FORGET_AFTER):
+        ep.update(fleet_snap(a=("blocked", False, "t1")))
+    assert "b" not in ep.known  # gone for good: back blocked, it is a new episode
+    assert ep.update(fleet_snap(a=("blocked", False, "t1"), b=("blocked", False, "t6"))) == {"b": "b/main"}
+    ep.update(fleet_snap(a=("blocked", False, "t1"), landed=("b",)))
+    assert "b" not in ep.known  # landed
+    assert ep.update(fleet_snap(a=("running", False))) == {} and "a" not in ep.known  # seen unblocked: ended
 
 
 class Scripted:
@@ -355,10 +360,11 @@ class Scripted:
         return s
 
 
-def test_the_panel_starts_a_storm_once_per_live_block():
-    """Through the panel's own poll: no storm at the first read with a ship already blocked, one when another
-    blocks, and not restarted by a failed poll (the kept snapshot) or a re-read of the same episode."""
+def test_the_panel_lights_a_cloud_once_per_live_block():
+    """Through the panel's own poll: no lightning at the first read with a ship already blocked, a flash when another
+    blocks, and none again on a failed poll (the kept snapshot) or a re-read of the same episode (next, 15 s on)."""
     import asyncio
+    import time
     from pathlib import Path
     from agent_panel.app import AgentPanelApp
     from tests.test_fleet_sounds import fleet_snap
@@ -371,15 +377,16 @@ def test_the_panel_starts_a_storm_once_per_live_block():
         async with app.run_test(size=(80, 30)):
             for _ in range(5):
                 app.poll()
-                seen.append(app.lightning.storms())
+                now = time.monotonic()
+                seen.append(set().union(*(app.lightning.frame(now) for _ in range(3))))
     asyncio.run(go())
     # on_mount polled `first` already; these are first again, blocks, a failed poll, blocks, blocks.
-    assert [set(s) for s in seen] == [set(), {"b/main"}, {"b/main"}, {"b/main"}, {"b/main"}]
-    assert seen[1] == seen[2] == seen[3] == seen[4]  # the same storm, never restarted
+    assert seen == [set(), {"b/main"}, set(), set(), set()]
 
 
 def test_an_agent_s_panel_gets_lightning_too():
     import asyncio
+    import time
     from pathlib import Path
     from agent_panel.app import AgentPanelApp
     from tests.test_fleet_sounds import fleet_snap
@@ -390,7 +397,7 @@ def test_an_agent_s_panel_gets_lightning_too():
                                      fleet_snap(controller=False, a=("blocked", False, "t1"))), Path("/proj/demo"))
         async with app.run_test(size=(80, 30)):
             app.poll()
-            seen.append(set(app.lightning.storms()))
+            seen.append(app.lightning.frame(time.monotonic()))
     asyncio.run(go())
     assert seen == [{"a/main"}]
 
@@ -398,9 +405,8 @@ def test_an_agent_s_panel_gets_lightning_too():
 def test_lightning_repeats_on_a_clock_for_the_episode_and_stops_when_it_ends():
     from agent_panel.effects import FLASH_FRAMES
     from agent_panel.weather import LIGHTNING_EVERY_S, Lightning
+    from tests.test_fleet_sounds import fleet_snap
     assert LIGHTNING_EVERY_S == 15.0
-    blocked = [ag("b/main", None, 0, "b", status="blocked", blocked_at="t5", ship="b"),
-               ag("a/main", None, 0, "a", status="blocked", blocked_at="t1", ship="a")]  # a: blocked before we looked
     ln = Lightning()
 
     def lit_frames(t0, t1):
@@ -412,19 +418,63 @@ def test_lightning_repeats_on_a_clock_for_the_episode_and_stops_when_it_ends():
             if lit:
                 out.append(t)
         return out
-    ln.update(blocked, {"b/main"}, 0.0)
+    ln.update(fleet_snap(a=("blocked", False, "t1"), b=("running", False)), -1.0)  # the first read: a already blocked
+    assert not ln.busy(-1.0)
+    both = fleet_snap(a=("blocked", False, "t1"), b=("blocked", False, "t5"))
+    ln.update(both, 0.0)  # b blocks while we watch
+    assert ln.busy(0.0)  # due before its first lit frame: the panel ticks fast for it
     assert lit_frames(0.0, 40.0) == [0.0, 0.1, 0.2, 15.0, 15.1, 15.2, 30.0, 30.1, 30.2]
-    ln.update(blocked, set(), 40.0)  # a re-read of the same episode (or a kept one): the clock carries on
+    assert not ln.busy(40.0) and ln.busy(45.0)
+    ln.update(fleet_snap(a=("blocked", False, "t1")), 40.0)  # b missing from one snapshot (reproduced bug)...
+    ln.update(both, 41.0)  # ...and back with the same episode: it keeps flashing
     assert lit_frames(40.0, 61.0) == [45.0, 45.1, 45.2, 60.0, 60.1, 60.2][:2 * FLASH_FRAMES]
-    ln.update([blocked[1], ag("b/main", None, 0, "b", status="running", ship="b")], set(), 62.0)  # b unblocks
-    assert lit_frames(62.0, 100.0) == [] and not ln.storms()
-    ln.update(blocked, set(), 100.0)  # blocked again, but nobody said it began: no storm
-    assert not ln.storms()
-    again = [ag("b/main", None, 0, "b", status="blocked", blocked_at="t9", ship="b")]
-    ln.update(again, {"b/main"}, 101.0)  # a new episode: flashes as new
+    ln.update(fleet_snap(a=("blocked", False, "t1"), b=("running", False)), 62.0)  # b unblocks
+    assert lit_frames(62.0, 100.0) == [] and not ln.busy(100.0)
+    ln.update(fleet_snap(a=("blocked", False, "t1"), b=("blocked", False, "t9")), 101.0)  # a new episode
     assert lit_frames(101.0, 101.5) == [101.0, 101.1, 101.2]
-    ln.update([ag("b/main", None, 0, "b", status="blocked", blocked_at="t10", ship="b")], set(), 102.0)
-    assert not ln.storms()  # another episode the caller hasn't announced ends the old storm
+    ln.update(fleet_snap(a=("blocked", False, "t1"), b=("blocked", False, "t10")), 102.0)  # and another
+    assert lit_frames(102.0, 102.5) == [102.0, 102.1, 102.2]  # flashes as new
+
+
+def test_a_passing_shot_never_moves_a_flag_or_hides_a_cloud():
+    """Lift and cloud are decided before the cannon's shots, splashes and gunport flash: with shots in the air the
+    harbor differs from the one without only in the cells a shot, a splash or the flash takes (reproduced at 72x14,
+    frames 10-13, as a flag dropping a row and its cloud vanishing)."""
+    from agent_panel.effects import advance
+    agents = fleet(1, flagship_blocked=True)
+    boats, _ = layout(agents, 72, 14, {})
+    shots = [fire(boats["main"], i) for i in range(3)]
+    effect = {"bold bright_yellow", "bright_cyan"}
+    crossed = 0
+    for frame in range(24):
+        flash = frame < 3
+        wet = compose_harbor(agents, boats, 72, 14, frame, shots, flash, weather=Weather())
+        dry = compose_harbor(agents, boats, 72, 14, frame, (), flash, weather=Weather())
+        for y, row in enumerate(wet):
+            for x, cell in enumerate(row):
+                if cell != dry[y][x]:
+                    assert cell[1] in effect, (frame, x, y, cell, dry[y][x])
+                    crossed += dry[y][x][1] in (CLOUD_STYLE, SMALL_BOLT_STYLE)
+        shots = advance(shots)
+    assert crossed  # a shot did pass through a cloud
+
+
+def test_a_frame_composes_once_when_nothing_can_lift(monkeypatch):
+    import agent_panel.harbor as harbor
+    calls = []
+    real = harbor.compose_ships
+    monkeypatch.setattr(harbor, "compose_ships", lambda *a, **k: calls.append(1) or real(*a, **k))
+
+    def count(agents, w, h, **kw):
+        calls.clear()
+        boats, _ = layout(agents, w, h, {})
+        harbor.compose_harbor(agents, boats, w, h, 0, weather=Weather(), **kw)
+        return len(calls)
+    calm = [ag("main", None, 0, "main", "opus 5.5", burn=400_000)]
+    assert count(calm, 72, 14) == 1  # nobody blocked
+    assert count(blocked_fleet(6), 30, 22) == 1  # blocked, but no room to lift: still one
+    assert count(fleet(), 72, 12) == 2  # a ship that can lift: checked a bob later too
+    assert count(calm, 72, 14, shots=[Shot(x=5, y=3, vx=1)]) == 2  # shots: the harbor once more, with them
 
 
 def test_fog_is_the_header_s_rex_stale_and_not_no_rex():
@@ -490,7 +540,7 @@ def test_a_lifted_flag_always_has_its_whole_cloud():
             boats, _ = layout(agents, w, h, {})
             lab = labelled(agents, w, h)
             for frame in (0, 4):
-                _, lift = compose_lifted(agents, boats, w, h, frame)
+                _, lift, _ = compose_lifted(agents, boats, w, h, frame)
                 dropped += len(raised_ids(agents, boats, h, w, lab) - lift)
                 grid = compose_harbor(agents, boats, w, h, frame, weather=Weather())
                 for i in lift:

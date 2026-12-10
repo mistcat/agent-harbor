@@ -58,6 +58,9 @@ def lane_width(lane: int, width: int) -> int:
     return dock_x(width) if lane == 0 else width
 
 
+BOB_PERIOD = 4  # frames a boat holds each bob height: every boat flips at once, every BOB_PERIOD frames
+
+
 def _bob(agent_id: str, frame: int, sprite: list[str]) -> int:
     """Lift a boat one row on alternate beats, but only when that still leaves its lane a clear top row."""
-    return ((frame // 4) + sum(map(ord, agent_id))) % 2 if len(sprite) <= LANE_H - 2 else 0
+    return ((frame // BOB_PERIOD) + sum(map(ord, agent_id))) % 2 if len(sprite) <= LANE_H - 2 else 0

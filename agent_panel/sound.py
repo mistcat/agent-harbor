@@ -8,6 +8,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from agent_panel.episodes import FORGET_AFTER, BlockedEpisodes  # FORGET_AFTER: shipslog reads it here
+
 ASSETS = Path(__file__).parent / "assets"
 WAV = ASSETS / "cannon.wav"
 ATTENTION_WAV = ASSETS / "attention.wav"  # a deeper cannon with a longer tail
@@ -108,9 +110,6 @@ class Attention:
         return True
 
 
-# Snapshots a ship may be missing before FleetCalls forgets it, so that its name, reused, is a new ship. 20 at the
-# panel's 0.5 s poll is 10 s: longer than a failed worktree listing hides a ship (until the next 5 s rescan).
-FORGET_AFTER = 20
 
 
 class FleetCalls:
@@ -125,36 +124,27 @@ class FleetCalls:
     ship that joins after the baseline already blocked rings the deep cannon, and one that joins with its turn
     already ended checks in, once each. A ship that drops out of a snapshot and returns (a failed worktree listing,
     a stale Rex read) hasn't joined, unless it landed or stayed away FORGET_AFTER snapshots: then a ship with its
-    name is a new one (a worktree name reused). A blocked episode is one time Claude
-    reported it's blocked: its Rex record's updated_at. The same updated_at read again is the same episode, a
-    new updated_at (even with the same question) is a new one, and a snapshot showing the ship not blocked
-    ends it. A failed Rex read doesn't end one either:
-    RexStatus keeps the last good read for up to STALE_S, so the ship stays blocked across it. "blocked" is asked for on every snapshot until
+    name is a new one (a worktree name reused). Which blocked episodes began is episodes.BlockedEpisodes' to say
+    (the same updated_at is the same episode, across a failed Rex read or a ship missing from a snapshot).
+    "blocked" is asked for on every snapshot until
     `blocked_rang()` says the deep cannon sounded (its gap can hold it), or until no unannounced episode is still
     blocked."""
 
     def __init__(self):
         self._ended: dict[str, bool] = {}
-        self._episode: dict[str, str | None] = {}  # each ship's last blocked episode: its updated_at
+        self._episodes = BlockedEpisodes()
         self._unrung: set[str] = set()  # ships with a blocked episode the deep cannon hasn't announced yet
         self._started = False  # the baseline (the first snapshot with a Rex read) has been seen
         self._seen: set[str] = set()  # every ship key seen so far: one that drops out and returns hasn't joined
         self._missing: dict[str, int] = {}  # seen ships absent from the latest snapshots: how many in a row
-        # The root agent ids whose blocked episode began with the latest update (the harbor's lightning): exactly the
-        # episodes the deep cannon is asked to announce, so never one on screen at the baseline or kept across a gap.
-        # (The panel runs a second FleetCalls for its lightning, on every panel, and asks it for nothing else.)
-        self.new_blocked: set[str] = set()
 
     def blocked_rang(self) -> None:
         self._unrung.clear()
 
-    def _same_episode(self, key: str, a) -> bool:
-        return key in self._episode and a.blocked_at == self._episode[key]
-
     def update(self, snap) -> set[str]:
-        self.new_blocked = set()
         if not snap.controller:
-            self._ended, self._episode, self._unrung, self._started, self._seen = {}, {}, set(), False, set()
+            self._ended, self._unrung, self._started, self._seen = {}, set(), False, set()
+            self._episodes = BlockedEpisodes()
             self._missing = {}
             return set()
         out = {"landed"} if snap.landed else set()
@@ -162,23 +152,16 @@ class FleetCalls:
         # other ship's, while its turn end stays Attention's (no check-in for it).
         ships = {a.ship: a for a in snap.agents if a.parent_id is None}
         baseline = not self._started and getattr(snap, "rex_age", None) is not None
+        self._unrung |= set(self._episodes.update(snap))
         for key, a in ships.items():
             joined = self._started and key not in self._seen  # first seen after the baseline, in either state
-            if key in self._ended or joined:
-                if a.status == "blocked" and not baseline and not self._same_episode(key, a):
-                    self._unrung.add(key)
-                    self.new_blocked.add(a.id)
-                if key and a.turn_ended and not self._ended.get(key, False):
-                    out.add("checkin")
+            if (key in self._ended or joined) and key and a.turn_ended and not self._ended.get(key, False):
+                out.add("checkin")
             self._ended[key] = a.turn_ended
-            if a.status == "blocked":
-                self._episode[key] = a.blocked_at
-            else:
-                self._episode.pop(key, None)
+            if a.status != "blocked":
                 self._unrung.discard(key)
-        for seen in (self._ended, self._episode):
-            for k in [k for k in seen if k not in ships]:
-                del seen[k]
+        for k in [k for k in self._ended if k not in ships]:
+            del self._ended[k]
         self._unrung &= set(ships)
         self._seen |= set(ships)
         for key in self._seen - set(ships):
