@@ -138,3 +138,32 @@ def test_a_short_harbor_drops_the_weather():
     for h in range(1, WEATHER_MIN_ROWS):
         assert cells(agents, 72, h, weather=ALL)[0] == cells(agents, 72, h)[0], h
     assert cells(agents, 72, WEATHER_MIN_ROWS, weather=ALL)[0] != cells(agents, 72, WEATHER_MIN_ROWS)[0]
+
+
+def test_a_cloud_is_whole_or_absent():
+    """Where an upper lane's boat or label takes a cell of a cloud, none of it is drawn (and no bolt hangs alone)."""
+    from agent_panel.weather import CLOUD_STYLE as C, LIT_STYLE as L, BOLT_STYLE as B
+    whole = absent = 0
+    for agents in (fleet(), fleet(flagship_blocked=True), fleet(3, done=2, flagship_blocked=True)):
+        for w in (30, 50, 72, 100):
+            for h in range(WEATHER_MIN_ROWS, 31):
+                boats, _ = layout(agents, w, h, {})
+                lab = labelled(agents, w, h)
+                for frame in (0, 4):
+                    for lit in (frozenset(), frozenset({"main", "w/main"})):
+                        grid = compose_harbor(agents, boats, w, h, frame, weather=Weather(lit=lit))
+                        for a in agents:
+                            if a.status != "blocked" or a.id not in boats:
+                                continue
+                            x, y = cloud_at(boats[a.id], h, lab)
+                            drawn = [0 <= y < h and 0 <= x + i < w and grid[y][x + i][1] in (C, L, B)
+                                     for i in range(len(CLOUD))]
+                            assert all(drawn) or not any(drawn), (w, h, frame, a.id, drawn)
+                            whole += all(drawn)
+                            absent += not any(drawn)
+    assert whole and absent  # the matrix has both cases
+
+
+def test_weather_needs_the_harbor_s_minimum_plus_the_sky_rows():
+    from agent_panel.band import MIN_HARBOR_ROWS
+    assert WEATHER_MIN_ROWS == MIN_HARBOR_ROWS + SKY_ROWS

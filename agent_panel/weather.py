@@ -56,8 +56,12 @@ def draw_weather(grid, agents: list[Agent], boats: dict[str, Boat], lab: bool, w
 
 def _put(grid, x: int, y: int, ch: str, style: str) -> None:
     """One cell, if it is on the grid above the water and blank."""
-    if 0 <= y < len(grid) - 1 and 0 <= x < len(grid[0]) and grid[y][x][0] == " ":
+    if _blank(grid, x, y):
         grid[y][x] = (ch, style)
+
+
+def _blank(grid, x: int, y: int) -> bool:
+    return 0 <= y < len(grid) - 1 and 0 <= x < len(grid[0]) and grid[y][x][0] == " "
 
 
 def cloud_at(b: Boat, height: int, lab: bool) -> tuple[int, int]:
@@ -72,13 +76,17 @@ def cloud_at(b: Boat, height: int, lab: bool) -> tuple[int, int]:
 
 def draw_storms(grid, agents: list[Agent], boats: dict[str, Boat], lab: bool,
                 lit: frozenset[str] = frozenset()) -> None:
-    """A cloud over each blocked ship that has a boat afloat; on a lit frame it turns white around a bolt."""
+    """A cloud over each blocked ship that has a boat afloat; on a lit frame it turns white around a bolt. A cloud is
+    drawn whole or not at all: where any of its cells is off the grid or taken (an upper lane's boat or label), the
+    ship's flag alone says it is blocked."""
     height = len(grid)
     for a in agents:
         b = boats.get(a.id)
         if a.status != "blocked" or b is None:
             continue
         x, y = cloud_at(b, height, lab)
+        if not all(_blank(grid, x + i, y) for i in range(len(CLOUD))):
+            continue
         flash = a.id in lit
         mid = len(CLOUD) // 2
         for i, ch in enumerate(CLOUD):
