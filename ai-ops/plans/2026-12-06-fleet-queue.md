@@ -264,7 +264,9 @@ What changed from the 2026-12-06 plan is listed in "Changes in this refresh" at 
   merged PR with another head is checked again hourly while the tip is the one it was looked up at; otherwise
   (a closed or open PR, or a moved tip) the branch is looked up again on the 300 s rule (Task 11). (Revised
   2026-12-08 after the Phase A review: the first rule cached a merged or closed PR for good; the final review
-  then dropped closed, which can be reopened.)
+  then dropped closed, which can be reopened. Revised 2026-12-10 for def-1: a closed PR whose head is the tip is
+  also checked hourly while the tip is the one it was looked up at, since closed PRs only pile up; a closed PR
+  with another head, or a moved tip, stays on the 300 s rule.)
 - **`queue --json` never attaches to a session.** It reports `open` per item and no agent list. The panel
   takes working, idle, blocked and open from its own roots. The plain list reads each linked open agent's Rex
   state, through `ships.program_status`.

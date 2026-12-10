@@ -364,7 +364,8 @@ sets how few.
 **Details from GitHub.** `QUEUE_META=project:Kind pr` adds each item's Project field `Kind` and its branch's PR
 (number, state, review, checks) to the list and to `--json`. With `MERGE_CHECK=gh`, a PR merged by squash counts as
 merged. These reads share the background `gh` read and its limits: 4 seconds a call, and a branch's PR looked up at
-most every 5 minutes.
+most every 5 minutes. A closed PR whose head is the branch's tip, or a merged PR whose head isn't, is looked up at
+most hourly until the branch gets a new commit.
 
 **For scripts.** `queue --json` is version 1: `exists`, `setup_done`, `config`, `source` (with `age`, `stale`,
 `error` and the skipped rows under `warnings`), `items` (each with `id`, `title`, `agent`, `matches`, `after`,

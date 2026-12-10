@@ -196,6 +196,9 @@ def test_a_closed_pr_at_the_tip_is_rechecked_hourly_until_the_tip_moves(world):
     backdate_pr(world, "agent/a1", 301)
     assert q(world, "sync").stdout == "pr: 1 branches checked\n"
     assert len(pr_calls(world, "agent/a1")) == 3
+    backdate_pr(world, "agent/a1", 301)                        # closed off the tip (rework, a new PR due): 300 s
+    assert q(world, "sync").stdout == "pr: 1 branches checked\n"
+    assert len(pr_calls(world, "agent/a1")) == 4
 
 
 def test_on_a_reused_branch_an_open_pr_beats_an_old_merged_one(world):

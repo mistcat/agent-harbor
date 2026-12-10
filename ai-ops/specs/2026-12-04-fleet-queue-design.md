@@ -285,7 +285,10 @@ reachable simply adds nothing.
   `$STATE/queue-meta.json` with fetch times, never fetched inside the panel's call. Project fields refresh with
   the source (at most once a minute). PR data for open and closed PRs refreshes at most every 5 minutes, and a
   merged PR's data is kept as is while its head is the branch's tip; one with another head is checked hourly
-  until the tip moves (corrected 2026-12-08). Stale or missing data shows as absent, not as an error.
+  until the tip moves (corrected 2026-12-08). A closed PR whose head is the branch's tip is also checked hourly
+  until the tip moves; a closed PR with another head stays on the 5-minute rule (corrected 2026-12-10, def-1:
+  closed PRs only pile up, and each cost a lookup every 5 minutes). Stale or missing data shows as absent, not as
+  an error.
 - **Output:** `queue --json` gives each item a `meta` object keyed by provider (`meta.project.Kind`,
   `meta.pr.number`, `meta.pr.checks`), plus each provider's fetch time and error, if any. The plain list adds a
   short tag per item, e.g. `[Defect] PR #42 checks passing, approved`. `queue sync` reports each provider's

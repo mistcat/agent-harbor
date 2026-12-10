@@ -26,8 +26,9 @@ M.FRESH_S = 60                -- a cache this young needs no refresh
 M.THROTTLE_S = 60             -- a refresh starts at most this often, whether or not the last one worked
 M.STALE_S = 120               -- a cache older than this is stale: a refresh was due and didn't land
 M.REFRESH_LOCK_STALE_S = 120
-M.PR_EVERY_S = 300            -- an unmerged branch's PR is looked up again at most this often
-M.PR_SETTLED_EVERY_S = 3600   -- a merged PR off the tip, or a closed PR, while the tip hasn't moved
+M.PR_EVERY_S = 300            -- a branch's PR is looked up again at most this often, unless final or settled
+M.PR_SETTLED_EVERY_S = 3600   -- a merged PR off the tip, or a closed PR whose head is the tip, while the tip
+                              -- hasn't moved since the lookup
 M.PR_MAX = 20                 -- PR lookups per refresh
 M.SYNC_WAIT_S = 5             -- `queue sync` waits this long for a refresh a read started
 
@@ -351,11 +352,13 @@ function M.refresh(cfg, wait_s)
         -- A merged PR is final only while its head is the branch's tip: a branch name reused for new work gets
         -- its PR looked up again, on the usual 300 s rule. A closed PR is never final: it can be reopened, or a
         -- new PR opened from the same commit.
-        -- A merged PR with another head, or a closed PR, while the tip is the one it was looked up at, is checked
-        -- hourly (closed PRs only pile up, so each one can't cost a lookup every 300 s); a moved tip is the
-        -- 300 s rule again.
+        -- Settled, checked hourly while the tip is the one it was looked up at: a merged PR with another head, or
+        -- a closed PR whose head is the tip (closed PRs only pile up, so each one can't cost a lookup every
+        -- 300 s). A closed PR with another head is a branch being reworked, whose new PR is due any time: the
+        -- 300 s rule, as is any PR once the tip moves.
         local final = c and c.state == "merged" and c.head_sha == b.tip
-        local settled = c and (c.state == "merged" or c.state == "closed") and c.tip == b.tip
+        local settled = c and c.tip == b.tip
+                        and (c.state == "merged" or (c.state == "closed" and c.head_sha == b.tip))
         local every = settled and M.PR_SETTLED_EVERY_S or M.PR_EVERY_S
         local due = not c or (not final and os.time() - (tonumber(c.fetched_at) or 0) >= every)
         if due then
