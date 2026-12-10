@@ -1,7 +1,7 @@
 """The harbor, composed: agents -> boats -> Rich Text. The parts draw onto one (char, style) grid in a fixed order,
 each later one winning a shared cell unless it draws on blank cells only: the water (sky), the coal pile (quay), the
-boats with their signals and the captain (vessels), the dock (quay), the cannon's shots and flash (effects), and the
-overflow count."""
+boats with their signals and the captain (vessels), the dock (quay), the cannon's shots and flash (effects), the
+overflow count, and last the weather (weather), on blank cells only."""
 from rich.text import Text
 
 from agent_panel.effects import gunport, overlay
@@ -11,12 +11,13 @@ from agent_panel.quay import draw_coal, draw_dock
 from agent_panel.sailing import Boat, docked, flagship_boat
 from agent_panel.sky import draw_water
 from agent_panel.vessels import draw_boats
+from agent_panel.weather import Weather, draw_weather
 
 
-def render_harbor(agents: list[Agent], boats: dict[str, Boat], width: int, height: int, frame: int,
-                  shots=(), flash: bool = False, captain: bool = True, coal: int | None = None) -> Text:
-    """The harbor in `width` x `height` cells. `coal`: the queue's unstarted items, for the coal pile on the quay
-    (None or 0: no pile, as before the queue)."""
+def compose_harbor(agents: list[Agent], boats: dict[str, Boat], width: int, height: int, frame: int,
+                   shots=(), flash: bool = False, captain: bool = True, coal: int | None = None, *,
+                   weather: Weather | None = None) -> list[list[tuple[str, str]]]:
+    """The harbor's (char, style) grid; render_harbor's arguments."""
     width, height = max(width, 1), max(height, 1)
     grid = [[(" ", "")] * width for _ in range(height)]
     draw_water(grid)
@@ -32,10 +33,22 @@ def render_harbor(agents: list[Agent], boats: dict[str, Boat], width: int, heigh
         overlay(grid, list(shots), gunport(main) if flash and main else None)
     for i, ch in enumerate(more):
         grid[0][width - len(more) + i] = (ch, "bold yellow")
+    if weather is not None:
+        draw_weather(grid, agents, boats, lab, weather, frame)
+    return grid
+
+
+def render_harbor(agents: list[Agent], boats: dict[str, Boat], width: int, height: int, frame: int,
+                  shots=(), flash: bool = False, captain: bool = True, coal: int | None = None, *,
+                  weather: Weather | None = None) -> Text:
+    """The harbor in `width` x `height` cells. `coal`: the queue's unstarted items, for the coal pile on the quay
+    (None or 0: no pile, as before the queue). `weather`: what the sky shows (agent_panel/weather.py); None, the
+    default, shows no weather at all, not even a cloud over a blocked ship."""
+    grid = compose_harbor(agents, boats, width, height, frame, shots, flash, captain, coal, weather=weather)
     out = Text(no_wrap=True)
     for y, row in enumerate(grid):
         for ch, style in row:
             out.append(ch, style=style or None)
-        if y < height - 1:
+        if y < len(grid) - 1:
             out.append("\n")
     return out

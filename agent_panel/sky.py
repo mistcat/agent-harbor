@@ -1,6 +1,6 @@
-"""The water and the sky over it: the water row and the boats' wakes. Weather, gulls and the lighthouse's beam
-belong here too, drawn by the composer after the boats onto blank cells only, so they never hide a boat's signal.
-Imports no drawing module (never vessels), so it can be imported by them."""
+"""The water and the sky over it: the water row and the boats' wakes. Weather (agent_panel/weather.py), gulls and the
+lighthouse's beam belong to the sky too, drawn by the composer after the boats onto blank cells only, so they never
+hide a boat's signal. Imports no drawing module (never vessels), so it can be imported by them."""
 
 WAKE = "~-."  # nearest to farthest behind the hull
 
