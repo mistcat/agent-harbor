@@ -39,9 +39,10 @@ def _captain_lines(pose: str, direction: int) -> list[str]:
 
 
 def draw_boats(grid, agents: list[Agent], boats: dict[str, Boat], frame: int, flash: bool, captain: bool,
-               lab: bool) -> None:
+               lab: bool, lift: frozenset[str] = frozenset()) -> None:
     """Each sailing boat onto the grid: its label under the hull, its sprite (bobbing), the captain on the flagship's
-    deck, its wake while it runs, and its signal (zzz, or a blocked ship's flag)."""
+    deck, its wake while it runs, and its signal (zzz, or a blocked ship's flag). `lift`: ids of blocked ships whose
+    flag or call-out goes one row higher, to make room for a storm cloud's bottom row under it (weather.raised_ids)."""
     height, width = len(grid), len(grid[0])
     by_id = {a.id: a for a in agents}
     active = active_ids(agents)
@@ -69,17 +70,20 @@ def draw_boats(grid, agents: list[Agent], boats: dict[str, Boat], frame: int, fl
         # A blocked ship flies its flag even while a subagent of its runs; an anchored one otherwise snoozes.
         signal = f"{FLAG}{a.blocked_kind or 'blocked'}" if a.status == "blocked" else "zzz" if a.id not in active else ""
         seated = captain and b.flagship and _seat_captain(
-            grid, b, x0, hull_y, len(sprite[0]), height, CALL_OUT if flash else signal, captain_pose(agents, flash))
+            grid, b, x0, hull_y, len(sprite[0]), height, CALL_OUT if flash else signal, captain_pose(agents, flash),
+            a.id in lift)
         if a.id in active:
             draw_wake(grid, b, x0, hull_y, len(sprite[0]))
         if signal and not seated:  # zzz over an anchored boat's sail, or a blocked ship's flag from its bow
             zx = x0 if a.status == "blocked" else x0 + len(sprite[0]) // 2 + 1
+            sy = top - 1 - (a.id in lift)
             for i, ch in enumerate(signal):
-                if 0 <= top - 1 < height - 1 and 0 <= zx + i < width and grid[top - 1][zx + i][0] == " ":
-                    grid[top - 1][zx + i] = (ch, FLAG_STYLE if a.status == "blocked" else "grey50")
+                if 0 <= sy < height - 1 and 0 <= zx + i < width and grid[sy][zx + i][0] == " ":
+                    grid[sy][zx + i] = (ch, FLAG_STYLE if a.status == "blocked" else "grey50")
 
 
-def _seat_captain(grid, b: Boat, x0: int, hull_y: int, w: int, height: int, say: str, pose: str) -> bool:
+def _seat_captain(grid, b: Boat, x0: int, hull_y: int, w: int, height: int, say: str, pose: str,
+                  lift: bool = False) -> bool:
     """Stand the captain on the clear stern deck of the main ship, with `say` above his hat. Returns False
     (nothing drawn) if he would leave the harbor; a call-out that doesn't fit is dropped, not the captain."""
     width = len(grid[0])
@@ -94,7 +98,7 @@ def _seat_captain(grid, b: Boat, x0: int, hull_y: int, w: int, height: int, say:
                 hat = dy < 2
                 style = f"bold {CAPTAIN_COLOR}" if ch == SKULL else HAT_STYLE if hat else "bright_white"
                 grid[top + dy][cx + dx] = (ch, style)
-    y = top - 1
+    y = top - 1 - lift  # lift: one row higher, over a storm cloud's bottom row
     if say.startswith(FLAG) and cx + len(say) > width:
         say = FLAG  # a blocked flagship's kind that doesn't fit: the flag alone
     if say and y >= 0 and cx + len(say) <= width and all(grid[y][cx + i][0] == " " for i in range(len(say))):

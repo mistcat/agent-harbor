@@ -11,7 +11,7 @@ from agent_panel.quay import draw_coal, draw_dock
 from agent_panel.sailing import Boat, docked, flagship_boat
 from agent_panel.sky import draw_water
 from agent_panel.vessels import draw_boats
-from agent_panel.weather import Weather, draw_weather
+from agent_panel.weather import WEATHER_MIN_ROWS, Weather, draw_weather, raised_ids
 
 
 def compose_harbor(agents: list[Agent], boats: dict[str, Boat], width: int, height: int, frame: int,
@@ -19,12 +19,26 @@ def compose_harbor(agents: list[Agent], boats: dict[str, Boat], width: int, heig
                    weather: Weather | None = None) -> list[list[tuple[str, str]]]:
     """The harbor's (char, style) grid; render_harbor's arguments."""
     width, height = max(width, 1), max(height, 1)
+    lab = labelled(agents, width, height)
+    lift = (raised_ids(agents, boats, height, lab, captain)
+            if weather is not None and weather.raised and height >= WEATHER_MIN_ROWS else frozenset())
+    grid = compose_ships(agents, boats, width, height, frame, shots, flash, captain, coal, lift)
+    if weather is not None:
+        draw_weather(grid, agents, boats, lab, weather, frame, captain, lift)
+    return grid
+
+
+def compose_ships(agents: list[Agent], boats: dict[str, Boat], width: int, height: int, frame: int,
+                  shots=(), flash: bool = False, captain: bool = True, coal: int | None = None,
+                  lift: frozenset[str] = frozenset()) -> list[list[tuple[str, str]]]:
+    """Everything but the weather; `lift`: the blocked ships whose flag goes one row up for a cloud (A+)."""
+    width, height = max(width, 1), max(height, 1)
     grid = [[(" ", "")] * width for _ in range(height)]
     draw_water(grid)
     lab = labelled(agents, width, height)
     if coal:
         draw_coal(grid, coal, lab)
-    draw_boats(grid, agents, boats, frame, flash, captain, lab)
+    draw_boats(grid, agents, boats, frame, flash, captain, lab, lift)
     over = len(agents) - len(docked(agents)) - len(boats)
     more = f"+{over} more"[:width] if over > 0 else ""
     draw_dock(grid, docked(agents), width - len(more) - 1 if more else width, lab)
@@ -33,8 +47,6 @@ def compose_harbor(agents: list[Agent], boats: dict[str, Boat], width: int, heig
         overlay(grid, list(shots), gunport(main) if flash and main else None)
     for i, ch in enumerate(more):
         grid[0][width - len(more) + i] = (ch, "bold yellow")
-    if weather is not None:
-        draw_weather(grid, agents, boats, lab, weather, frame, captain)
     return grid
 
 

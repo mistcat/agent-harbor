@@ -1,11 +1,11 @@
 """Weather (agent_panel/weather.py): drawn last, on blank cells only, and only when the composer is given one."""
 from agent_panel.effects import Shot, fire
-from agent_panel.harbor import compose_harbor, render_harbor
+from agent_panel.harbor import compose_harbor, compose_ships, render_harbor
 from agent_panel.lanes import labelled
 from agent_panel.sailing import layout
 from agent_panel.vessels import FLAG
 from agent_panel.weather import (BOLT, BOLT_STYLE, CLOUD, CLOUD_BOTTOM, CLOUD_STYLE, FOG, LIT_STYLE, MOON, SKY_ROWS,
-                                 SMALL_BOLT_STYLE, SUN, WEATHER_MIN_ROWS, Weather, cloud_at, is_day)
+                                 SMALL_BOLT_STYLE, SUN, WEATHER_MIN_ROWS, Weather, cloud_at, is_day, raised_ids)
 from tests.test_tree import ag
 
 ALL = Weather(hour=12, fog=True, lit=frozenset({"w/main", "main"}))
@@ -202,3 +202,101 @@ def test_a_cloud_is_whole_or_absent():
 def test_weather_needs_the_harbor_s_minimum_plus_the_sky_rows():
     from agent_panel.band import MIN_HARBOR_ROWS
     assert WEATHER_MIN_ROWS == MIN_HARBOR_ROWS + SKY_ROWS
+
+
+# ---- variant A+ (Weather.raised): the blocked flag one row up, the cloud's bottom row above the mast ----
+
+def a_plus_scenes():
+    """(agents, w, h, frame) across sizes where A+ fits and where it doesn't, galleons under a full lane included."""
+    solo = [ag("main", None, 0, "main", "opus 5.5", status="blocked", blocked_kind="question", burn=1000)]
+    fleets = (fleet(), fleet(flagship_blocked=True), fleet(3, done=2, flagship_blocked=True), blocked_fleet(6),
+              blocked_fleet(10), solo)
+    for agents in fleets:
+        for w in (30, 50, 72, 100):
+            for h in (WEATHER_MIN_ROWS, 11, 12, 14, 15, 16, 18, 22, 25, 30):
+                for frame in (0, 4):
+                    yield agents, w, h, frame
+
+
+def test_a_plus_lifts_only_where_its_three_rows_fit_and_some_do():
+    lifted = skipped = 0
+    for agents, w, h, frame in a_plus_scenes():
+        boats, _ = layout(agents, w, h, {})
+        ids = raised_ids(agents, boats, h, labelled(agents, w, h))
+        blocked = {a.id for a in agents if a.status == "blocked" and a.id in boats}
+        assert ids <= blocked
+        lifted += len(ids)
+        skipped += len(blocked - ids)
+    assert lifted and skipped
+
+
+def test_a_plus_weather_never_changes_a_drawn_cell():
+    """Against the harbor as drawn for A+ (flags lifted), the weather still only fills blank cells."""
+    for agents, w, h, frame in a_plus_scenes():
+        boats, _ = layout(agents, w, h, {})
+        lift = raised_ids(agents, boats, h, labelled(agents, w, h)) if h >= WEATHER_MIN_ROWS else frozenset()
+        for flash in (False, True):
+            ships = compose_ships(agents, boats, w, h, frame, (), flash, True, 3, lift)
+            wet = compose_harbor(agents, boats, w, h, frame, (), flash, True, 3,
+                                 weather=Weather(hour=12, fog=True, lit=frozenset({"main", "s1/main"}), raised=True))
+            for y, row in enumerate(ships):
+                for x, cell in enumerate(row):
+                    if cell[0] != " ":
+                        assert wet[y][x] == cell, (w, h, frame, x, y, cell, wet[y][x])
+
+
+def test_a_plus_moves_only_call_outs_and_keeps_them_whole():
+    """The lift changes nothing but the lifted ships' call-outs, and never clips one: every call-out the harbor shows
+    unlifted, it shows whole lifted. (It can show more: a flagship galleon's call-out, dropped where its mast top
+    takes the row, clears the mast one row up.)"""
+    from agent_panel.vessels import FLAG_STYLE
+    moved = 0
+    for agents, w, h, frame in a_plus_scenes():
+        boats, _ = layout(agents, w, h, {})
+        lift = raised_ids(agents, boats, h, labelled(agents, w, h))
+        flat = compose_ships(agents, boats, w, h, frame)
+        up = compose_ships(agents, boats, w, h, frame, lift=lift)
+        for y, row in enumerate(flat):
+            for x, cell in enumerate(row):
+                if cell != up[y][x]:
+                    assert {cell[1], up[y][x][1]} <= {"", FLAG_STYLE}, (w, h, frame, x, y, cell, up[y][x])
+                    moved += 1
+        for text in ("question", "permission"):
+            said = sum(line.count(f"{FLAG}{text}") for line in rows(flat))
+            assert sum(line.count(f"{FLAG}{text}") for line in rows(up)) >= said, (w, h, frame, text)
+    assert moved
+
+
+def test_a_plus_cloud_is_whole_or_absent_and_clear_of_the_rig():
+    from agent_panel.weather import CLOUD_STYLE as C, LIT_STYLE as L, BOLT_STYLE as B, SMALL_BOLT_STYLE as Y
+    drawn = 0
+    for agents, w, h, frame in a_plus_scenes():
+        boats, _ = layout(agents, w, h, {})
+        lab = labelled(agents, w, h)
+        lift = raised_ids(agents, boats, h, lab)
+        grid = compose_harbor(agents, boats, w, h, frame, weather=Weather(raised=True))
+        for a_id in lift:
+            x, y = cloud_at(boats[a_id], h, lab, frame, raised=True)
+
+            def ours(yy):
+                return [0 <= yy < h and 0 <= x + i < w and grid[yy][x + i][1] in (C, L, B, Y)
+                        for i in range(len(CLOUD))]
+            top, bottom = ours(y), ours(y + 2)
+            assert (all(top) and all(bottom)) or not any(top + bottom), (w, h, frame, a_id, top, bottom)
+            drawn += all(top)
+            if all(bottom):
+                bottom_row = "".join(grid[y + 2][x + i][0] for i in range(len(CLOUD)))
+                assert bottom_row == CLOUD_BOTTOM[:3] + BOLT + CLOUD_BOTTOM[4]  # clear of the rig: no mast in it
+    assert drawn
+
+
+def test_a_is_the_default_and_a_plus_needs_the_harbor_s_weather_rows():
+    agents = fleet()
+    boats, _ = layout(agents, 72, 12, {})
+    assert Weather().raised is False
+    assert compose_harbor(agents, boats, 72, 12, 0, weather=Weather()) != \
+        compose_harbor(agents, boats, 72, 12, 0, weather=Weather(raised=True))
+    short = fleet()
+    boats, _ = layout(short, 72, 9, {})
+    bare = compose_harbor(short, boats, 72, 9, 0)
+    assert compose_harbor(short, boats, 72, 9, 0, weather=Weather(raised=True)) == bare
