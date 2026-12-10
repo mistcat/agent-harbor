@@ -34,7 +34,7 @@ def compose_harbor(agents: list[Agent], boats: dict[str, Boat], width: int, heig
     for i, ch in enumerate(more):
         grid[0][width - len(more) + i] = (ch, "bold yellow")
     if weather is not None:
-        draw_weather(grid, agents, boats, lab, weather, frame)
+        draw_weather(grid, agents, boats, lab, weather, frame, captain)
     return grid
 
 

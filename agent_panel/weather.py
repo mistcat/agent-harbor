@@ -1,6 +1,6 @@
 """Weather that means something, drawn last by the composer onto blank cells only, so it never hides a boat, label,
-signal, dock, coal, shot or count: a storm cloud over each blocked ship (lit by lightning on the frames the caller
-says), fog in the sky rows while Rex status is stale, and a sun or moon by the clock.
+signal, dock, coal, shot or count: a storm cloud around each blocked ship's flag (lit by lightning on the frames
+the caller says), fog in the sky rows while Rex status is stale, and a sun or moon by the clock.
 
 Pure: the caller passes the hour and which clouds are lit; nothing here reads the time. Weather is decoration, so it
 is the first thing to go: below WEATHER_MIN_ROWS rows the harbor shows none of it. Imports no drawing module."""
@@ -8,8 +8,8 @@ from dataclasses import dataclass, field
 
 from rich.cells import cell_len
 
-from agent_panel.boats import SPRITES, sprite_key
-from agent_panel.lanes import LANE_H, hull_row
+from agent_panel.boats import MAIN_ROWS, SPRITES, STERN_W, sprite_key
+from agent_panel.lanes import _bob, hull_row
 from agent_panel.model import Agent
 from agent_panel.sailing import Boat
 
@@ -21,11 +21,14 @@ SUN = "☀" if cell_len("☀") == 1 else "O"
 MOON = "☾" if cell_len("☾") == 1 else "C"
 SUN_STYLE = "bold gold1"
 MOON_STYLE = "grey85"
-CLOUD = "▄▆█▆▄"
+CLOUD = "▄▆█▆▄"  # the top row, above the signal
+CLOUD_BOTTOM = "▝▜█▛▘"  # the rounded bottom row, below it (its middle is usually the mast tip)
+BOTTOM_BOLT_AT = (3, 1, 4, 0)  # where the bottom row's small bolt goes: the first blank of these (clear of the mast)
 CLOUD_STYLE = "grey50"
 BOLT = "ϟ" if cell_len("ϟ") == 1 else "/"
 LIT_STYLE = "bold bright_white"  # the cloud during its lightning flash
-BOLT_STYLE = "bold bright_yellow"
+BOLT_STYLE = "bold bright_yellow"  # a lit frame's bolts
+SMALL_BOLT_STYLE = "yellow"  # the bottom row's bolt between flashes
 FOG = "·"
 FOG_STYLE = "grey50"
 
@@ -43,11 +46,12 @@ def is_day(hour: int) -> bool:
     return DAY_START <= hour < DAY_END
 
 
-def draw_weather(grid, agents: list[Agent], boats: dict[str, Boat], lab: bool, weather: Weather, frame: int) -> None:
+def draw_weather(grid, agents: list[Agent], boats: dict[str, Boat], lab: bool, weather: Weather, frame: int,
+                 captain: bool = True) -> None:
     """All of it, in order: storm clouds, then the sun or moon, then fog (each on blank cells only)."""
     if len(grid) < WEATHER_MIN_ROWS:
         return
-    draw_storms(grid, agents, boats, lab, weather.lit)
+    draw_storms(grid, agents, boats, lab, weather.lit, frame, captain)
     if weather.hour is not None:
         draw_sky_light(grid, weather.hour)
     if weather.fog:
@@ -64,36 +68,42 @@ def _blank(grid, x: int, y: int) -> bool:
     return 0 <= y < len(grid) - 1 and 0 <= x < len(grid[0]) and grid[y][x][0] == " "
 
 
-def cloud_at(b: Boat, height: int, lab: bool) -> tuple[int, int]:
-    """(x, row) of the cloud's left cell over boat `b`: centred on its sprite, two rows above its sprite's top (the
-    row between is its signal's: the flag, or the captain's call-out), one more for a sprite that bobs, so the cloud
-    holds still while the boat bobs under it."""
+def cloud_at(b: Boat, height: int, lab: bool, frame: int = 0, captain: bool = True) -> tuple[int, int]:
+    """(x, row) of the left cell of the cloud's top row over boat `b`, centred on its sprite. The cloud sandwiches
+    the boat's signal row (its flag, or the captain's call-out above his hat): its top row just above, its bottom row
+    just below. It bobs with the boat, as the signal does. A flagship's cloud sits over the captain instead."""
     sprite = SPRITES[sprite_key(b.flagship, b.tier)]
-    top = hull_row(height, b.lane, lab) - len(sprite) + 1
-    bobs = len(sprite) <= LANE_H - 2  # lanes._bob's rule
-    return int(round(b.x)) + len(sprite[0]) // 2 - len(CLOUD) // 2, top - 2 - bobs
+    top = hull_row(height, b.lane, lab) - len(sprite) + 1 - _bob(b.agent_id, frame, sprite)
+    hull_y = top + len(sprite) - 1
+    x0, w = int(round(b.x)), len(sprite[0])
+    if captain and b.flagship:  # over the captain on the stern deck, whose call-out is the signal (vessels' rows)
+        return (x0 if b.direction > 0 else x0 + w - STERN_W) + STERN_W // 2 - len(CLOUD) // 2, hull_y - MAIN_ROWS - 1
+    return x0 + w // 2 - len(CLOUD) // 2, top - 2
 
 
-def draw_storms(grid, agents: list[Agent], boats: dict[str, Boat], lab: bool,
-                lit: frozenset[str] = frozenset()) -> None:
-    """A cloud over each blocked ship that has a boat afloat; on a lit frame it turns white around a bolt. A cloud is
-    drawn whole or not at all: where any of its cells is off the grid or taken (an upper lane's boat or label), the
-    ship's flag alone says it is blocked."""
+def draw_storms(grid, agents: list[Agent], boats: dict[str, Boat], lab: bool, lit: frozenset[str] = frozenset(),
+                frame: int = 0, captain: bool = True) -> None:
+    """A cloud around each blocked ship's signal, for each one with a boat afloat: its top row above the flag, its
+    rounded bottom row (with a small yellow bolt) below it, the mast poking through. On a lit frame the cloud turns
+    white and a bright bolt strikes from its top row's middle as well. The top row is drawn whole or not at all: where
+    any of its cells is off the grid or taken (an upper lane's boat or label), there is no cloud and the flag alone
+    says blocked. The bottom row lies in the boat's own top row, so it fills only the blank cells around its rig."""
     height = len(grid)
     for a in agents:
         b = boats.get(a.id)
         if a.status != "blocked" or b is None:
             continue
-        x, y = cloud_at(b, height, lab)
+        x, y = cloud_at(b, height, lab, frame, captain)
         if not all(_blank(grid, x + i, y) for i in range(len(CLOUD))):
             continue
         flash = a.id in lit
-        mid = len(CLOUD) // 2
+        style = LIT_STYLE if flash else CLOUD_STYLE
         for i, ch in enumerate(CLOUD):
-            if flash and i == mid:
-                _put(grid, x + i, y, BOLT, BOLT_STYLE)
-            else:
-                _put(grid, x + i, y, ch, LIT_STYLE if flash else CLOUD_STYLE)
+            _put(grid, x + i, y, *((BOLT, BOLT_STYLE) if flash and i == len(CLOUD) // 2 else (ch, style)))
+        # The small bolt: the first blank cell of the bottom row, from just right of the middle outward.
+        bolt = next((i for i in BOTTOM_BOLT_AT if _blank(grid, x + i, y + 2)), None)
+        for i, ch in enumerate(CLOUD_BOTTOM):
+            _put(grid, x + i, y + 2, *((BOLT, BOLT_STYLE if flash else SMALL_BOLT_STYLE) if i == bolt else (ch, style)))
 
 
 def draw_sky_light(grid, hour: int) -> None:

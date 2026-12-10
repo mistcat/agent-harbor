@@ -4,8 +4,8 @@ from agent_panel.harbor import compose_harbor, render_harbor
 from agent_panel.lanes import labelled
 from agent_panel.sailing import layout
 from agent_panel.vessels import FLAG
-from agent_panel.weather import (BOLT, BOLT_STYLE, CLOUD, CLOUD_STYLE, FOG, LIT_STYLE, MOON, SKY_ROWS, SUN,
-                                 WEATHER_MIN_ROWS, Weather, cloud_at, is_day)
+from agent_panel.weather import (BOLT, BOLT_STYLE, CLOUD, CLOUD_BOTTOM, CLOUD_STYLE, FOG, LIT_STYLE, MOON, SKY_ROWS,
+                                 SMALL_BOLT_STYLE, SUN, WEATHER_MIN_ROWS, Weather, cloud_at, is_day)
 from tests.test_tree import ag
 
 ALL = Weather(hour=12, fog=True, lit=frozenset({"w/main", "main"}))
@@ -20,6 +20,14 @@ def fleet(n_subs: int = 1, done: int = 0, flagship_blocked: bool = False):
     out += [ag("w/main", None, 0, "feat-27", burn=80_000, status="blocked", blocked_kind="question", ship="w"),
             ag("v/main", None, 0, "def-41", burn=1000, status="idle", ship="v")]
     return out
+
+
+def blocked_fleet(n: int):
+    """A running flagship and `n` blocked ships, sloops and galleons in turn: a galleon's flag is in its lane's clear
+    row, so its cloud's top row can land on the lane above's hulls."""
+    return [ag("main", None, 0, "main", "opus 5.5", burn=400_000)] + [
+        ag(f"s{i}/main", None, 0, f"s{i}", burn=400_000 if i % 2 else 80_000, status="blocked", blocked_kind="question",
+           ship=f"s{i}") for i in range(n)]
 
 
 def cells(agents, w, h, frame=0, weather=None, **kw):
@@ -64,39 +72,60 @@ def test_no_weather_by_default():
     assert CLOUD not in plain.plain and SUN not in plain.plain and FOG not in plain.plain
 
 
-def test_a_blocked_ship_gets_a_cloud_above_its_flag():
+def rows(grid):
+    return ["".join(c for c, _ in row) for row in grid]
+
+
+def test_a_blocked_ship_s_flag_sits_inside_its_cloud():
+    """The sandwich: the cloud's top row just above the flag, its rounded bottom row (with a small yellow bolt) just
+    below, the mast tip poking through the middle."""
     agents = fleet()
     grid, boats = cells(agents, 72, 14, weather=Weather())
-    text = ["".join(c for c, _ in row) for row in grid]
-    cloud_y = next(y for y, line in enumerate(text) if CLOUD in line)
+    text = rows(grid)
     flag_y = next(y for y, line in enumerate(text) if f"{FLAG}question" in line)
-    assert cloud_y < flag_y
-    x = text[cloud_y].index(CLOUD)
+    x = text[flag_y - 1].index(CLOUD)
     b = boats["w/main"]
     assert round(b.x) <= x + len(CLOUD) // 2 < round(b.x) + 7  # over the boat
-    assert all(grid[cloud_y][x + i][1] == CLOUD_STYLE for i in range(len(CLOUD)))
+    assert all(grid[flag_y - 1][x + i][1] == CLOUD_STYLE for i in range(len(CLOUD)))
+    bottom = text[flag_y + 1][x:x + len(CLOUD)]
+    assert bottom == CLOUD_BOTTOM[:2] + "▲" + BOLT + CLOUD_BOTTOM[4], bottom  # the mast tip pokes through
+    assert grid[flag_y + 1][x + 3] == (BOLT, SMALL_BOLT_STYLE)
     assert sum(line.count(CLOUD) for line in text) == 1  # the idle ship and the running flagship get none
 
 
-def test_a_blocked_flagship_gets_a_cloud_too():
-    agents = fleet(flagship_blocked=True)
-    grid, _ = cells(agents, 72, 14, weather=Weather())
-    assert sum("".join(c for c, _ in row).count(CLOUD) for row in grid) == 2
+def test_a_blocked_flagship_s_cloud_sits_over_the_captain():
+    agents = [ag("main", None, 0, "main", "opus 5.5", status="blocked", blocked_kind="question", burn=1000)]
+    grid, boats = cells(agents, 40, 12, weather=Weather())
+    text = rows(grid)
+    say_y = next(y for y, line in enumerate(text) if f"{FLAG}question" in line)
+    x = text[say_y].index(FLAG)
+    assert text[say_y - 1][x:x + len(CLOUD)] == CLOUD
+    assert text[say_y + 1][x:x + len(CLOUD)] == CLOUD_BOTTOM[0] + "▄▄▄" + BOLT  # hat pokes through
+    grid, _ = cells(fleet(flagship_blocked=True), 72, 14, weather=Weather())
+    assert sum(line.count(CLOUD) for line in rows(grid)) == 2
 
 
-def test_the_cloud_holds_still_while_the_boat_bobs():
+def test_the_cloud_bobs_with_its_flag():
     agents = fleet()
-    spots = {tuple(where(cells(agents, 72, 14, frame=f, weather=Weather())[0], CLOUD[2])) for f in range(16)}
-    assert len(spots) == 1
+    tops = set()
+    for f in range(16):
+        text = rows(cells(agents, 72, 14, frame=f, weather=Weather())[0])
+        flag_y = next(y for y, line in enumerate(text) if f"{FLAG}question" in line)
+        assert CLOUD in text[flag_y - 1] and BOLT in text[flag_y + 1], f
+        tops.add(flag_y - 1)
+    assert len(tops) == 2  # it did bob
 
 
 def test_lightning_lights_only_the_named_cloud():
     agents = fleet(flagship_blocked=True)
     grid, boats = cells(agents, 72, 14, weather=Weather(lit=frozenset({"w/main"})))
     x, y = cloud_at(boats["w/main"], 14, labelled(agents, 72, 14))
-    assert grid[y][x + len(CLOUD) // 2] == (BOLT, BOLT_STYLE)
-    assert grid[y][x][1] == LIT_STYLE
-    assert len(where(grid, BOLT)) == 1  # the flagship's cloud stays dark
+    assert grid[y][x + len(CLOUD) // 2] == (BOLT, BOLT_STYLE)  # the flash's bolt, from the top row
+    assert grid[y][x][1] == LIT_STYLE and grid[y + 2][x][1] == LIT_STYLE
+    assert grid[y + 2][x + 3] == (BOLT, BOLT_STYLE)  # the small bolt brightens
+    styles = {s for c, s in (cell for row in grid for cell in row) if c == BOLT}
+    assert styles == {BOLT_STYLE, SMALL_BOLT_STYLE}  # the flagship's cloud stays dark, its small bolt yellow
+    assert len(where(grid, BOLT)) == 3
     assert any(c == CLOUD[0] and s == CLOUD_STYLE for row in grid for c, s in row)
 
 
@@ -141,10 +170,11 @@ def test_a_short_harbor_drops_the_weather():
 
 
 def test_a_cloud_is_whole_or_absent():
-    """Where an upper lane's boat or label takes a cell of a cloud, none of it is drawn (and no bolt hangs alone)."""
-    from agent_panel.weather import CLOUD_STYLE as C, LIT_STYLE as L, BOLT_STYLE as B
+    """Where an upper lane's boat or label takes a cell of a cloud's top row, none of the cloud is drawn (no stub, no
+    bolt hanging alone); a drawn cloud's bottom row always shows its small bolt."""
+    from agent_panel.weather import CLOUD_STYLE as C, LIT_STYLE as L, BOLT_STYLE as B, SMALL_BOLT_STYLE as Y
     whole = absent = 0
-    for agents in (fleet(), fleet(flagship_blocked=True), fleet(3, done=2, flagship_blocked=True)):
+    for agents in (fleet(), fleet(flagship_blocked=True), fleet(3, done=2, flagship_blocked=True), blocked_fleet(6)):
         for w in (30, 50, 72, 100):
             for h in range(WEATHER_MIN_ROWS, 31):
                 boats, _ = layout(agents, w, h, {})
@@ -155,12 +185,17 @@ def test_a_cloud_is_whole_or_absent():
                         for a in agents:
                             if a.status != "blocked" or a.id not in boats:
                                 continue
-                            x, y = cloud_at(boats[a.id], h, lab)
-                            drawn = [0 <= y < h and 0 <= x + i < w and grid[y][x + i][1] in (C, L, B)
-                                     for i in range(len(CLOUD))]
-                            assert all(drawn) or not any(drawn), (w, h, frame, a.id, drawn)
-                            whole += all(drawn)
-                            absent += not any(drawn)
+                            x, y = cloud_at(boats[a.id], h, lab, frame)
+
+                            def ours(yy):
+                                return [0 <= yy < h and 0 <= x + i < w and grid[yy][x + i][1] in (C, L, B, Y)
+                                        for i in range(len(CLOUD))]
+                            top, bottom = ours(y), ours(y + 2)
+                            assert all(top) or not any(top + bottom), (w, h, frame, a.id, top, bottom)
+                            if all(top):
+                                assert BOLT in "".join(grid[y + 2][x + i][0] for i in range(len(CLOUD)))
+                            whole += all(top)
+                            absent += not any(top)
     assert whole and absent  # the matrix has both cases
 
 
