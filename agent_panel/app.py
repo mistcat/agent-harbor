@@ -244,7 +244,7 @@ class AgentPanelApp(App):
         if self.snapshot:
             self.play_fleet(self.fleet_calls.update(self.snapshot))
             self.lightning.update(self.snapshot, time.monotonic())
-        self.set_fps(10 if self.shots or self.flash or self.lightning.busy(time.monotonic())
+        self.set_fps(10 if self.shots or self.flash or self.lightning.busy(time.monotonic(), 1 / self._fps)
                      else fps_for(self.snapshot.agents) if self.snapshot else 2)
 
     def set_fps(self, fps: float) -> None:
@@ -282,8 +282,8 @@ class AgentPanelApp(App):
         self._lit = self.lightning.frame(now)
         self.paint()
         self.flash = max(self.flash - 1, 0)
-        if self.lightning.busy(now):
-            self.set_fps(10)  # a flash under way or due: at full speed; the next poll sets the pace again
+        if self.lightning.busy(now, 1 / self._fps):
+            self.set_fps(10)  # a flash under way or due by the next tick: full speed; the next poll sets the pace
         self._dt = 0.0
 
     def paint(self) -> None:

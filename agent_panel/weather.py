@@ -92,9 +92,10 @@ class Lightning:
             s.left = max(s.left - 1, 0)
         return lit
 
-    def busy(self, now: float) -> bool:
-        """A flash is under way or due: the panel ticks fast, so a flash starts on time and plays at full speed."""
-        return any(s.left > 0 or s.due <= now for s in self._storms.values())
+    def busy(self, now: float, within: float = 0.0) -> bool:
+        """A flash is under way, or due within `within` seconds (the panel's next tick): the panel ticks fast, so a
+        flash starts on time and plays at full speed."""
+        return any(s.left > 0 or s.due <= now + within for s in self._storms.values())
 
 
 def is_day(hour: int) -> bool:

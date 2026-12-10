@@ -425,6 +425,7 @@ def test_lightning_repeats_on_a_clock_for_the_episode_and_stops_when_it_ends():
     assert ln.busy(0.0)  # due before its first lit frame: the panel ticks fast for it
     assert lit_frames(0.0, 40.0) == [0.0, 0.1, 0.2, 15.0, 15.1, 15.2, 30.0, 30.1, 30.2]
     assert not ln.busy(40.0) and ln.busy(45.0)
+    assert ln.busy(44.6, 0.5) and not ln.busy(44.4, 0.5)  # due by the next slow tick: speed up now
     ln.update(fleet_snap(a=("blocked", False, "t1")), 40.0)  # b missing from one snapshot (reproduced bug)...
     ln.update(both, 41.0)  # ...and back with the same episode: it keeps flashing
     assert lit_frames(40.0, 61.0) == [45.0, 45.1, 45.2, 60.0, 60.1, 60.2][:2 * FLASH_FRAMES]
