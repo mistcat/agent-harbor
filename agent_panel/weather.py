@@ -70,7 +70,8 @@ def cloud_at(b: Boat, height: int, lab: bool) -> tuple[int, int]:
     return int(round(b.x)) + len(sprite[0]) // 2 - len(CLOUD) // 2, top - 2 - bobs
 
 
-def draw_storms(grid, agents: list[Agent], boats: dict[str, Boat], lab: bool, lit: frozenset[str] = frozenset()) -> None:
+def draw_storms(grid, agents: list[Agent], boats: dict[str, Boat], lab: bool,
+                lit: frozenset[str] = frozenset()) -> None:
     """A cloud over each blocked ship that has a boat afloat; on a lit frame it turns white around a bolt."""
     height = len(grid)
     for a in agents:
