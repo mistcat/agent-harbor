@@ -151,7 +151,7 @@ def test_a_closed_pr_then_a_new_open_one_is_seen(world):
     fakegh.install(world, prs={"agent/a1": [fakegh.pr(7, "CLOSED", tip)]})     # real gh always sends the head
     q(world, "sync")
     fakegh.install(world, prs={"agent/a1": [fakegh.pr(7, "CLOSED", tip), fakegh.pr(9, "OPEN", tip)]})
-    backdate_pr(world, "agent/a1", 301)
+    backdate_pr(world, "agent/a1", 3600)                       # a closed PR, the tip unchanged: the hourly recheck
     assert q(world, "sync").stdout == "pr: 1 branches checked\n"
     assert qjson(world)["items"][0]["meta"]["pr"]["number"] == 9
 
@@ -168,10 +168,34 @@ def test_a_closed_pr_at_the_tip_is_never_final_so_its_merge_after_a_reopen_is_se
     q(world, "sync")
     squash = squash_onto_origin(world, "a1")
     fakegh.install(world, prs={"agent/a1": [fakegh.pr(7, "MERGED", tip, mergeCommit={"oid": squash})]})
-    backdate_pr(world, "agent/a1", 301)
+    backdate_pr(world, "agent/a1", 3600)                       # a closed PR, the tip unchanged: the hourly recheck
     assert q(world, "sync").stdout == "pr: 1 branches checked\n"
     item = qjson(world)["items"][0]
     assert (item["merged"], item["meta"]["pr"]["state"]) == (True, "merged")
+
+
+def test_a_closed_pr_at_the_tip_is_rechecked_hourly_until_the_tip_moves(world):
+    conf(world, "QUEUE_META=pr\n")
+    new(world, "a1")
+    q(world, "add", "One", "--agent", "a1")
+    commit(world, "a1")
+    qjson(world)
+    refresh_settled(world)
+    (world.fakes.dir / "gh.log").unlink(missing_ok=True)
+    tip = git(world.wt("a1"), "rev-parse", "HEAD")
+    fakegh.install(world, prs={"agent/a1": [fakegh.pr(7, "CLOSED", tip)]})
+    assert q(world, "sync").stdout == "pr: 1 branches checked\n"
+    for _ in range(3):
+        backdate_pr(world, "agent/a1", 301)                    # 301 s, then 602, then 903: not yet the hour
+        assert q(world, "sync").stdout == "pr: 0 branches checked\n"
+    assert len(pr_calls(world, "agent/a1")) == 1
+    backdate_pr(world, "agent/a1", 3600)                       # past the hour: checked again
+    assert q(world, "sync").stdout == "pr: 1 branches checked\n"
+    assert q(world, "sync").stdout == "pr: 0 branches checked\n"
+    commit(world, "a1")                                        # the tip moves: the 300 s rule again
+    backdate_pr(world, "agent/a1", 301)
+    assert q(world, "sync").stdout == "pr: 1 branches checked\n"
+    assert len(pr_calls(world, "agent/a1")) == 3
 
 
 def test_on_a_reused_branch_an_open_pr_beats_an_old_merged_one(world):

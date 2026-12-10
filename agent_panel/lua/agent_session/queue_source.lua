@@ -27,7 +27,7 @@ M.THROTTLE_S = 60             -- a refresh starts at most this often, whether or
 M.STALE_S = 120               -- a cache older than this is stale: a refresh was due and didn't land
 M.REFRESH_LOCK_STALE_S = 120
 M.PR_EVERY_S = 300            -- an unmerged branch's PR is looked up again at most this often
-M.PR_MERGED_ELSEWHERE_EVERY_S = 3600  -- a merged PR whose head isn't the tip, while the tip hasn't moved
+M.PR_SETTLED_EVERY_S = 3600   -- a merged PR off the tip, or a closed PR, while the tip hasn't moved
 M.PR_MAX = 20                 -- PR lookups per refresh
 M.SYNC_WAIT_S = 5             -- `queue sync` waits this long for a refresh a read started
 
@@ -351,10 +351,12 @@ function M.refresh(cfg, wait_s)
         -- A merged PR is final only while its head is the branch's tip: a branch name reused for new work gets
         -- its PR looked up again, on the usual 300 s rule. A closed PR is never final: it can be reopened, or a
         -- new PR opened from the same commit.
-        -- A merged PR with another head, while the tip is the one it was looked up at, is checked hourly.
+        -- A merged PR with another head, or a closed PR, while the tip is the one it was looked up at, is checked
+        -- hourly (closed PRs only pile up, so each one can't cost a lookup every 300 s); a moved tip is the
+        -- 300 s rule again.
         local final = c and c.state == "merged" and c.head_sha == b.tip
-        local every = (c and c.state == "merged" and c.tip == b.tip) and M.PR_MERGED_ELSEWHERE_EVERY_S
-                      or M.PR_EVERY_S
+        local settled = c and (c.state == "merged" or c.state == "closed") and c.tip == b.tip
+        local every = settled and M.PR_SETTLED_EVERY_S or M.PR_EVERY_S
         local due = not c or (not final and os.time() - (tonumber(c.fetched_at) or 0) >= every)
         if due then
           n = n + 1
