@@ -355,13 +355,12 @@ class Scripted:
         return s
 
 
-def test_the_panel_lights_a_cloud_once_per_live_block():
-    """Through the panel's own poll: nothing at the first read with a ship already blocked, a flash when another
-    blocks, then nothing more on a failed poll (the kept snapshot) or a re-read of the same episode."""
+def test_the_panel_starts_a_storm_once_per_live_block():
+    """Through the panel's own poll: no storm at the first read with a ship already blocked, one when another
+    blocks, and not restarted by a failed poll (the kept snapshot) or a re-read of the same episode."""
     import asyncio
     from pathlib import Path
     from agent_panel.app import AgentPanelApp
-    from agent_panel.effects import FLASH_FRAMES
     from tests.test_fleet_sounds import fleet_snap
     first = fleet_snap(a=("blocked", False, "t1"), b=("running", False))
     blocks = fleet_snap(a=("blocked", False, "t1"), b=("blocked", False, "t5"))
@@ -371,12 +370,61 @@ def test_the_panel_lights_a_cloud_once_per_live_block():
         app = AgentPanelApp(Scripted(first, first, blocks, None, blocks, blocks), Path("/proj/demo"))
         async with app.run_test(size=(80, 30)):
             for _ in range(5):
-                app.lightning.clear()
                 app.poll()
-                seen.append(dict(app.lightning))
+                seen.append(app.lightning.storms())
     asyncio.run(go())
     # on_mount polled `first` already; these are first again, blocks, a failed poll, blocks, blocks.
-    assert seen == [{}, {"b/main": FLASH_FRAMES}, {}, {}, {}]
+    assert [set(s) for s in seen] == [set(), {"b/main"}, {"b/main"}, {"b/main"}, {"b/main"}]
+    assert seen[1] == seen[2] == seen[3] == seen[4]  # the same storm, never restarted
+
+
+def test_an_agent_s_panel_gets_lightning_too():
+    import asyncio
+    from pathlib import Path
+    from agent_panel.app import AgentPanelApp
+    from tests.test_fleet_sounds import fleet_snap
+    seen = []
+
+    async def go():
+        app = AgentPanelApp(Scripted(fleet_snap(controller=False, a=("running", False)),
+                                     fleet_snap(controller=False, a=("blocked", False, "t1"))), Path("/proj/demo"))
+        async with app.run_test(size=(80, 30)):
+            app.poll()
+            seen.append(set(app.lightning.storms()))
+    asyncio.run(go())
+    assert seen == [{"a/main"}]
+
+
+def test_lightning_repeats_on_a_clock_for_the_episode_and_stops_when_it_ends():
+    from agent_panel.effects import FLASH_FRAMES
+    from agent_panel.weather import LIGHTNING_EVERY_S, Lightning
+    assert LIGHTNING_EVERY_S == 15.0
+    blocked = [ag("b/main", None, 0, "b", status="blocked", blocked_at="t5", ship="b"),
+               ag("a/main", None, 0, "a", status="blocked", blocked_at="t1", ship="a")]  # a: blocked before we looked
+    ln = Lightning()
+
+    def lit_frames(t0, t1):
+        """The frame times (10 fps) from t0 up to t1 with a lit cloud; only b's cloud is ever lit."""
+        out = []
+        for t in (round(t0 + k / 10, 1) for k in range(round((t1 - t0) * 10))):
+            lit = ln.frame(t)
+            assert lit <= {"b/main"}, (t, lit)  # never a: it was blocked before the panel looked
+            if lit:
+                out.append(t)
+        return out
+    ln.update(blocked, {"b/main"}, 0.0)
+    assert lit_frames(0.0, 40.0) == [0.0, 0.1, 0.2, 15.0, 15.1, 15.2, 30.0, 30.1, 30.2]
+    ln.update(blocked, set(), 40.0)  # a re-read of the same episode (or a kept one): the clock carries on
+    assert lit_frames(40.0, 61.0) == [45.0, 45.1, 45.2, 60.0, 60.1, 60.2][:2 * FLASH_FRAMES]
+    ln.update([blocked[1], ag("b/main", None, 0, "b", status="running", ship="b")], set(), 62.0)  # b unblocks
+    assert lit_frames(62.0, 100.0) == [] and not ln.storms()
+    ln.update(blocked, set(), 100.0)  # blocked again, but nobody said it began: no storm
+    assert not ln.storms()
+    again = [ag("b/main", None, 0, "b", status="blocked", blocked_at="t9", ship="b")]
+    ln.update(again, {"b/main"}, 101.0)  # a new episode: flashes as new
+    assert lit_frames(101.0, 101.5) == [101.0, 101.1, 101.2]
+    ln.update([ag("b/main", None, 0, "b", status="blocked", blocked_at="t10", ship="b")], set(), 102.0)
+    assert not ln.storms()  # another episode the caller hasn't announced ends the old storm
 
 
 def test_fog_is_the_header_s_rex_stale_and_not_no_rex():

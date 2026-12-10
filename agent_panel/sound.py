@@ -142,6 +142,7 @@ class FleetCalls:
         self._missing: dict[str, int] = {}  # seen ships absent from the latest snapshots: how many in a row
         # The root agent ids whose blocked episode began with the latest update (the harbor's lightning): exactly the
         # episodes the deep cannon is asked to announce, so never one on screen at the baseline or kept across a gap.
+        # (The panel runs a second FleetCalls for its lightning, on every panel, and asks it for nothing else.)
         self.new_blocked: set[str] = set()
 
     def blocked_rang(self) -> None:

@@ -1,5 +1,5 @@
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from rich.text import Text
@@ -16,7 +16,7 @@ from agent_panel.upnext import (available, budget, coal_cue, render_up_next, roo
 
 from agent_panel.effects import FLASH_FRAMES, Shot, advance, fire
 from agent_panel.harbor import render_harbor
-from agent_panel.weather import Weather
+from agent_panel.weather import Lightning, Weather
 from agent_panel.sailing import KEEP_DONE_S, Boat, flagship_boat, layout, retire, step
 from agent_panel.model import Agent
 from agent_panel.fleet import Fleet
@@ -180,7 +180,11 @@ class AgentPanelApp(App):
         self.boomer = boomer if boomer is not None else Boomer(True)
         self.shots: list[Shot] = []
         self.flash = 0
-        self.lightning: dict[str, int] = {}  # a newly blocked ship's root id -> frames its storm cloud stays lit
+        # The storm clouds' lightning: episodes from a FleetCalls of its own, run for every panel (an agent's too)
+        # and asked for nothing but which blocks began; the sound one stays the controller's.
+        self.storm_calls = FleetCalls()
+        self.lightning = Lightning()
+        self._lit: frozenset[str] = frozenset()  # the clouds lit this frame
         self.watcher = watcher
         self.waiting_dir = waiting_dir
         self.snapshot: Snapshot | None = None
@@ -242,9 +246,9 @@ class AgentPanelApp(App):
             self.attention_player.boom(time.monotonic())
         if self.snapshot:
             self.play_fleet(self.fleet_calls.update(self.snapshot))
-            # Lightning over each ship whose blocked episode the deep cannon was just asked to announce.
-            self.lightning.update(dict.fromkeys(self.fleet_calls.new_blocked, FLASH_FRAMES))
-        self.set_fps(10 if self.shots or self.flash or self.lightning
+            self.storm_calls.update(replace(self.snapshot, controller=True))
+            self.lightning.update(self.snapshot.agents, self.storm_calls.new_blocked, time.monotonic())
+        self.set_fps(10 if self.shots or self.flash or self.lightning.flashing()
                      else fps_for(self.snapshot.agents) if self.snapshot else 2)
 
     def set_fps(self, fps: float) -> None:
@@ -279,9 +283,11 @@ class AgentPanelApp(App):
         self._dt, self._last_tick = now - self._last_tick, now
         self.frame += 1
         self.shots = advance(self.shots)
+        self._lit = self.lightning.frame(now)
         self.paint()
         self.flash = max(self.flash - 1, 0)
-        self.lightning = {k: n - 1 for k, n in self.lightning.items() if n > 1}
+        if self.lightning.flashing():
+            self.set_fps(10)  # the rest of the flash at full speed; the next poll sets the pace again
         self._dt = 0.0
 
     def paint(self) -> None:
@@ -394,7 +400,7 @@ class AgentPanelApp(App):
         self.boats, _ = layout(agents, width, rows, self.boats)
         step(self.boats, agents, self._dt, width)
         snap = self.snapshot
-        weather = Weather(hour=local_hour(), fog=snap is not None and rex_stale(snap), lit=frozenset(self.lightning))
+        weather = Weather(hour=local_hour(), fog=snap is not None and rex_stale(snap), lit=self._lit)
         self._show(harbor, render_harbor(agents, self.boats, width, rows, self.frame, self.shots, self.flash > 0,
                                          self.captain, coal, weather=weather))
 

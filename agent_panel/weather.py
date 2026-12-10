@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from rich.cells import cell_len
 
 from agent_panel.band import MIN_HARBOR_ROWS
+from agent_panel.effects import FLASH_FRAMES
 from agent_panel.lanes import LANE_H, hull_row, lane_count
 from agent_panel.model import Agent
 from agent_panel.sailing import Boat, lane_clear
@@ -19,6 +20,7 @@ from agent_panel.vessels import signal_at
 
 SKY_ROWS = 2  # the top rows of the harbor that fog fills
 WEATHER_MIN_ROWS = MIN_HARBOR_ROWS + SKY_ROWS  # a shorter harbor drops all weather (the composer's one gate)
+LIGHTNING_EVERY_S = 15.0  # a storm flashes again this often, as long as its ship stays blocked
 BOB_FRAMES = (0, 4)  # two frames a bob apart (lanes._bob flips every 4): a boat at both heights
 BLANK = (" ", "")  # a grid cell as it starts
 DAY_START, DAY_END = 7, 19  # local hours: the sun from DAY_START up to (not including) DAY_END, else the moon
@@ -46,6 +48,45 @@ class Weather:
     hour: int | None = None
     fog: bool = False
     lit: frozenset[str] = field(default_factory=frozenset)
+
+
+class Lightning:
+    """Each storm's lightning, by the clock: a flash (FLASH_FRAMES lit frames) when a ship's blocked episode begins
+    while the panel watches, then another every `every` seconds (LIGHTNING_EVERY_S) for as long as that episode lasts,
+    since nobody may be looking the first time. Which episodes begin is the caller's to say (FleetCalls.new_blocked:
+    never one already blocked at the first Rex read, never again after a failed read); the storm ends when its ship
+    unblocks or reports a new episode, which flashes as new. Pure: the caller passes the time."""
+
+    def __init__(self, every: float | None = None, frames: int = FLASH_FRAMES):
+        self.every = LIGHTNING_EVERY_S if every is None else every
+        self.frames = frames
+        self._storms: dict[str, list] = {}  # root id -> [its episode (blocked_at), next flash at, lit frames left]
+
+    def update(self, agents: list[Agent], new: set[str], now: float) -> None:
+        """A poll: start a storm for each id in `new` (flashing at the next frame), end those no longer blocked in
+        the same episode."""
+        blocked = {a.id: a.blocked_at for a in agents if a.status == "blocked"}
+        for i in new & blocked.keys():
+            self._storms[i] = [blocked[i], now, 0]
+        self._storms = {i: s for i, s in self._storms.items() if i in blocked and blocked[i] == s[0]}
+
+    def frame(self, now: float) -> frozenset[str]:
+        """A frame: the ids lit in it. A due storm starts a flash and is next due `every` seconds on."""
+        for s in self._storms.values():
+            if now >= s[1]:
+                s[1], s[2] = now + self.every, self.frames
+        lit = frozenset(i for i, s in self._storms.items() if s[2] > 0)
+        for s in self._storms.values():
+            s[2] = max(s[2] - 1, 0)
+        return lit
+
+    def flashing(self) -> bool:
+        """A flash is under way (the panel ticks fast for it)."""
+        return any(s[2] > 0 for s in self._storms.values())
+
+    def storms(self) -> dict[str, float]:
+        """Each storm's ship and when it next flashes."""
+        return {i: s[1] for i, s in self._storms.items()}
 
 
 def is_day(hour: int) -> bool:
