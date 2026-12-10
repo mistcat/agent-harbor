@@ -5,7 +5,8 @@ from agent_panel.lanes import labelled
 from agent_panel.sailing import layout
 from agent_panel.vessels import FLAG
 from agent_panel.weather import (BOLT, BOLT_STYLE, CLOUD, CLOUD_BOTTOM, CLOUD_STYLE, FOG, LIT_STYLE, MOON, SKY_ROWS,
-                                 SMALL_BOLT_STYLE, SUN, WEATHER_MIN_ROWS, Weather, cloud_at, is_day, raised_ids)
+                                 SMALL_BOLT_STYLE, SUN, WEATHER_MIN_ROWS, Weather, cloud_at, draw_weather, is_day,
+                                 raised_ids)
 from tests.test_tree import ag
 
 ALL = Weather(hour=12, fog=True, lit=frozenset({"w/main", "main"}))
@@ -35,13 +36,23 @@ def cells(agents, w, h, frame=0, weather=None, **kw):
     return compose_harbor(agents, boats, w, h, frame, weather=weather, **kw), boats
 
 
+def fallback(agents, w, h, frame=0, weather=None):
+    """The harbor as a ship with no room for a lifted flag draws it: every flag where it is, each cloud around the
+    mast. Drawn through the same functions compose_harbor uses, with nothing lifted."""
+    boats, _ = layout(agents, w, h, {})
+    grid = compose_ships(agents, boats, w, h, frame)
+    draw_weather(grid, agents, boats, labelled(agents, w, h), weather or Weather(), frame)
+    return grid, boats
+
+
 def where(grid, ch):
     return [(x, y) for y, row in enumerate(grid) for x, (c, _) in enumerate(row) if c == ch]
 
 
 def test_weather_never_changes_a_drawn_cell():
-    """Every non-blank cell of the harbor without weather is the same char and style with all of it on: boats,
-    labels, signals, the captain, the dock, coal, shots, the cannon flash and the overflow count."""
+    """Every non-blank cell of the harbor as drawn for the weather (its blocked flags lifted where there is room) is
+    the same char and style with all of the weather on: boats, labels, signals, the captain, the dock, coal, shots,
+    the cannon flash and the overflow count."""
     scenes = [(fleet(), {}), (fleet(3, done=4), {"coal": 6}), (fleet(1, flagship_blocked=True), {}),
               (fleet(12, done=2), {"coal": 2})]  # 12 subagents overflow a short harbor: "+N more"
     sizes = [(30, 10), (50, 10), (72, 10), (72, 12), (72, 14), (72, 15), (72, 16), (100, 22), (120, 30)]
@@ -54,7 +65,7 @@ def test_weather_never_changes_a_drawn_cell():
                 shots = [fire(main), Shot(x=w / 2, y=0, vx=1, splash=2)] if main else []
                 for flash in (False, True):
                     args = (agents, boats, w, h, frame, shots, flash, True, kw.get("coal"))
-                    bare = compose_harbor(*args)
+                    bare = compose_ships(*args, raised_ids(agents, boats, h, labelled(agents, w, h)))
                     wet = compose_harbor(*args, weather=ALL)
                     saw_more |= "more" in "".join(c for c, _ in bare[0])
                     for y, row in enumerate(bare):
@@ -76,11 +87,11 @@ def rows(grid):
     return ["".join(c for c, _ in row) for row in grid]
 
 
-def test_a_blocked_ship_s_flag_sits_inside_its_cloud():
-    """The sandwich: the cloud's top row just above the flag, its rounded bottom row (with a small yellow bolt) just
-    below, the mast tip poking through the middle."""
+def test_without_room_the_flag_stays_and_the_cloud_wraps_the_mast():
+    """The fallback sandwich: the cloud's top row just above the flag, its rounded bottom row (with a small yellow
+    bolt) just below, the mast tip poking through the middle."""
     agents = fleet()
-    grid, boats = cells(agents, 72, 14, weather=Weather())
+    grid, boats = fallback(agents, 72, 14)
     text = rows(grid)
     flag_y = next(y for y, line in enumerate(text) if f"{FLAG}question" in line)
     x = text[flag_y - 1].index(CLOUD)
@@ -93,15 +104,15 @@ def test_a_blocked_ship_s_flag_sits_inside_its_cloud():
     assert sum(line.count(CLOUD) for line in text) == 1  # the idle ship and the running flagship get none
 
 
-def test_a_blocked_flagship_s_cloud_sits_over_the_captain():
+def test_without_room_a_blocked_flagship_s_cloud_wraps_the_captain_s_hat():
     agents = [ag("main", None, 0, "main", "opus 5.5", status="blocked", blocked_kind="question", burn=1000)]
-    grid, boats = cells(agents, 40, 12, weather=Weather())
+    grid, boats = fallback(agents, 40, 12)
     text = rows(grid)
     say_y = next(y for y, line in enumerate(text) if f"{FLAG}question" in line)
     x = text[say_y].index(FLAG)
     assert text[say_y - 1][x:x + len(CLOUD)] == CLOUD
     assert text[say_y + 1][x:x + len(CLOUD)] == CLOUD_BOTTOM[0] + "▄▄▄" + BOLT  # hat pokes through
-    grid, _ = cells(fleet(flagship_blocked=True), 72, 14, weather=Weather())
+    grid, _ = fallback(fleet(flagship_blocked=True), 72, 14)
     assert sum(line.count(CLOUD) for line in rows(grid)) == 2
 
 
@@ -109,7 +120,7 @@ def test_the_cloud_bobs_with_its_flag():
     agents = fleet()
     tops = set()
     for f in range(16):
-        text = rows(cells(agents, 72, 14, frame=f, weather=Weather())[0])
+        text = rows(cells(agents, 72, 14, frame=f, weather=Weather())[0])  # lifted: the flag still sits inside
         flag_y = next(y for y, line in enumerate(text) if f"{FLAG}question" in line)
         assert CLOUD in text[flag_y - 1] and BOLT in text[flag_y + 1], f
         tops.add(flag_y - 1)
@@ -119,7 +130,8 @@ def test_the_cloud_bobs_with_its_flag():
 def test_lightning_lights_only_the_named_cloud():
     agents = fleet(flagship_blocked=True)
     grid, boats = cells(agents, 72, 14, weather=Weather(lit=frozenset({"w/main"})))
-    x, y = cloud_at(boats["w/main"], 14, labelled(agents, 72, 14))
+    lab = labelled(agents, 72, 14)
+    x, y = cloud_at(boats["w/main"], 14, lab, raised="w/main" in raised_ids(agents, boats, 14, lab))
     assert grid[y][x + len(CLOUD) // 2] == (BOLT, BOLT_STYLE)  # the flash's bolt, from the top row
     assert grid[y][x][1] == LIT_STYLE and grid[y + 2][x][1] == LIT_STYLE
     assert grid[y + 2][x + 3] == (BOLT, BOLT_STYLE)  # the small bolt brightens
@@ -179,13 +191,14 @@ def test_a_cloud_is_whole_or_absent():
             for h in range(WEATHER_MIN_ROWS, 31):
                 boats, _ = layout(agents, w, h, {})
                 lab = labelled(agents, w, h)
+                lift = raised_ids(agents, boats, h, lab)
                 for frame in (0, 4):
                     for lit in (frozenset(), frozenset({"main", "w/main"})):
                         grid = compose_harbor(agents, boats, w, h, frame, weather=Weather(lit=lit))
                         for a in agents:
                             if a.status != "blocked" or a.id not in boats:
                                 continue
-                            x, y = cloud_at(boats[a.id], h, lab, frame)
+                            x, y = cloud_at(boats[a.id], h, lab, frame, raised=a.id in lift)
 
                             def ours(yy):
                                 return [0 <= yy < h and 0 <= x + i < w and grid[yy][x + i][1] in (C, L, B, Y)
@@ -204,10 +217,10 @@ def test_weather_needs_the_harbor_s_minimum_plus_the_sky_rows():
     assert WEATHER_MIN_ROWS == MIN_HARBOR_ROWS + SKY_ROWS
 
 
-# ---- variant A+ (Weather.raised): the blocked flag one row up, the cloud's bottom row above the mast ----
+# ---- the lift: a blocked flag one row up where there is room, the cloud's bottom row above the mast ----
 
-def a_plus_scenes():
-    """(agents, w, h, frame) across sizes where A+ fits and where it doesn't, galleons under a full lane included."""
+def lift_scenes():
+    """(agents, w, h, frame) across sizes where a lift fits and where not, galleons under a full lane included."""
     solo = [ag("main", None, 0, "main", "opus 5.5", status="blocked", blocked_kind="question", burn=1000)]
     fleets = (fleet(), fleet(flagship_blocked=True), fleet(3, done=2, flagship_blocked=True), blocked_fleet(6),
               blocked_fleet(10), solo)
@@ -218,9 +231,9 @@ def a_plus_scenes():
                     yield agents, w, h, frame
 
 
-def test_a_plus_lifts_only_where_its_three_rows_fit_and_some_do():
+def test_the_lift_goes_only_where_its_three_rows_fit_and_some_do():
     lifted = skipped = 0
-    for agents, w, h, frame in a_plus_scenes():
+    for agents, w, h, frame in lift_scenes():
         boats, _ = layout(agents, w, h, {})
         ids = raised_ids(agents, boats, h, labelled(agents, w, h))
         blocked = {a.id for a in agents if a.status == "blocked" and a.id in boats}
@@ -230,28 +243,28 @@ def test_a_plus_lifts_only_where_its_three_rows_fit_and_some_do():
     assert lifted and skipped
 
 
-def test_a_plus_weather_never_changes_a_drawn_cell():
-    """Against the harbor as drawn for A+ (flags lifted), the weather still only fills blank cells."""
-    for agents, w, h, frame in a_plus_scenes():
+def test_weather_never_changes_a_drawn_cell_of_a_lifted_harbor():
+    """Against the harbor as drawn with flags lifted, the weather still only fills blank cells."""
+    for agents, w, h, frame in lift_scenes():
         boats, _ = layout(agents, w, h, {})
         lift = raised_ids(agents, boats, h, labelled(agents, w, h)) if h >= WEATHER_MIN_ROWS else frozenset()
         for flash in (False, True):
             ships = compose_ships(agents, boats, w, h, frame, (), flash, True, 3, lift)
             wet = compose_harbor(agents, boats, w, h, frame, (), flash, True, 3,
-                                 weather=Weather(hour=12, fog=True, lit=frozenset({"main", "s1/main"}), raised=True))
+                                 weather=Weather(hour=12, fog=True, lit=frozenset({"main", "s1/main"})))
             for y, row in enumerate(ships):
                 for x, cell in enumerate(row):
                     if cell[0] != " ":
                         assert wet[y][x] == cell, (w, h, frame, x, y, cell, wet[y][x])
 
 
-def test_a_plus_moves_only_call_outs_and_keeps_them_whole():
+def test_the_lift_moves_only_call_outs_and_keeps_them_whole():
     """The lift changes nothing but the lifted ships' call-outs, and never clips one: every call-out the harbor shows
     unlifted, it shows whole lifted. (It can show more: a flagship galleon's call-out, dropped where its mast top
     takes the row, clears the mast one row up.)"""
     from agent_panel.vessels import FLAG_STYLE
     moved = 0
-    for agents, w, h, frame in a_plus_scenes():
+    for agents, w, h, frame in lift_scenes():
         boats, _ = layout(agents, w, h, {})
         lift = raised_ids(agents, boats, h, labelled(agents, w, h))
         flat = compose_ships(agents, boats, w, h, frame)
@@ -267,14 +280,14 @@ def test_a_plus_moves_only_call_outs_and_keeps_them_whole():
     assert moved
 
 
-def test_a_plus_cloud_is_whole_or_absent_and_clear_of_the_rig():
+def test_a_lifted_cloud_is_whole_or_absent_and_clear_of_the_rig():
     from agent_panel.weather import CLOUD_STYLE as C, LIT_STYLE as L, BOLT_STYLE as B, SMALL_BOLT_STYLE as Y
     drawn = 0
-    for agents, w, h, frame in a_plus_scenes():
+    for agents, w, h, frame in lift_scenes():
         boats, _ = layout(agents, w, h, {})
         lab = labelled(agents, w, h)
         lift = raised_ids(agents, boats, h, lab)
-        grid = compose_harbor(agents, boats, w, h, frame, weather=Weather(raised=True))
+        grid = compose_harbor(agents, boats, w, h, frame, weather=Weather())
         for a_id in lift:
             x, y = cloud_at(boats[a_id], h, lab, frame, raised=True)
 
@@ -290,13 +303,16 @@ def test_a_plus_cloud_is_whole_or_absent_and_clear_of_the_rig():
     assert drawn
 
 
-def test_a_is_the_default_and_a_plus_needs_the_harbor_s_weather_rows():
+def test_weather_lifts_a_flag_with_room_and_no_weather_lifts_none():
+    """Any weather lifts a blocked flag that has room: the flag is a row higher than without weather. With no
+    weather, or below the weather's rows, the harbor is today's, cell for cell."""
     agents = fleet()
     boats, _ = layout(agents, 72, 12, {})
-    assert Weather().raised is False
-    assert compose_harbor(agents, boats, 72, 12, 0, weather=Weather()) != \
-        compose_harbor(agents, boats, 72, 12, 0, weather=Weather(raised=True))
-    short = fleet()
-    boats, _ = layout(short, 72, 9, {})
-    bare = compose_harbor(short, boats, 72, 9, 0)
-    assert compose_harbor(short, boats, 72, 9, 0, weather=Weather(raised=True)) == bare
+    assert raised_ids(agents, boats, 12, labelled(agents, 72, 12)) == {"w/main"}
+    flag_row = {name: next(y for y, line in enumerate(rows(g)) if f"{FLAG}question" in line)
+                for name, g in (("bare", compose_harbor(agents, boats, 72, 12, 0)),
+                                ("wet", compose_harbor(agents, boats, 72, 12, 0, weather=Weather())))}
+    assert flag_row["wet"] == flag_row["bare"] - 1
+    assert compose_harbor(agents, boats, 72, 12, 0) == compose_ships(agents, boats, 72, 12, 0)
+    boats, _ = layout(agents, 72, 9, {})
+    assert compose_harbor(agents, boats, 72, 9, 0, weather=ALL) == compose_harbor(agents, boats, 72, 9, 0)

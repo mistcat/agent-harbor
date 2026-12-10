@@ -20,8 +20,9 @@ def compose_harbor(agents: list[Agent], boats: dict[str, Boat], width: int, heig
     """The harbor's (char, style) grid; render_harbor's arguments."""
     width, height = max(width, 1), max(height, 1)
     lab = labelled(agents, width, height)
+    # With weather, a blocked ship with room flies its flag one row up, inside its storm cloud (weather.raised_ids).
     lift = (raised_ids(agents, boats, height, lab, captain)
-            if weather is not None and weather.raised and height >= WEATHER_MIN_ROWS else frozenset())
+            if weather is not None and height >= WEATHER_MIN_ROWS else frozenset())
     grid = compose_ships(agents, boats, width, height, frame, shots, flash, captain, coal, lift)
     if weather is not None:
         draw_weather(grid, agents, boats, lab, weather, frame, captain, lift)
@@ -31,7 +32,7 @@ def compose_harbor(agents: list[Agent], boats: dict[str, Boat], width: int, heig
 def compose_ships(agents: list[Agent], boats: dict[str, Boat], width: int, height: int, frame: int,
                   shots=(), flash: bool = False, captain: bool = True, coal: int | None = None,
                   lift: frozenset[str] = frozenset()) -> list[list[tuple[str, str]]]:
-    """Everything but the weather; `lift`: the blocked ships whose flag goes one row up for a cloud (A+)."""
+    """Everything but the weather; `lift`: the blocked ships whose flag goes one row up for a cloud."""
     width, height = max(width, 1), max(height, 1)
     grid = [[(" ", "")] * width for _ in range(height)]
     draw_water(grid)

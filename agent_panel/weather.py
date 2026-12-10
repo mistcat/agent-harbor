@@ -1,6 +1,6 @@
 """Weather that means something, drawn last by the composer onto blank cells only, so it never hides a boat, label,
-signal, dock, coal, shot or count: a storm cloud around each blocked ship's flag (lit by lightning on the frames
-the caller says), fog in the sky rows while Rex status is stale, and a sun or moon by the clock.
+signal, dock, coal, shot or count: a storm cloud around each blocked ship's flag, its flag lifted a row where there
+is room (lit by lightning on the frames the caller says), fog in the sky rows while Rex status is stale, and a sun or moon by the clock.
 
 Pure: the caller passes the hour and which clouds are lit; nothing here reads the time. Weather is decoration, so it
 is the first thing to go: below WEATHER_MIN_ROWS rows the harbor shows none of it. Imports no drawing module."""
@@ -37,13 +37,10 @@ FOG_STYLE = "grey50"
 @dataclass(frozen=True)
 class Weather:
     """What the sky shows this frame. `hour`: the local hour (0-23) for the sun or moon; None shows neither.
-    `fog`: Rex status is stale. `lit`: ids of the blocked ships whose cloud flashes this frame. `raised` (variant
-    A+): where there is room, a blocked ship's flag goes one row higher, so the cloud's bottom row sits above its mast
-    rather than around it (raised_ids); False (variant A) keeps the flag where it is."""
+    `fog`: Rex status is stale. `lit`: ids of the blocked ships whose cloud flashes this frame."""
     hour: int | None = None
     fog: bool = False
     lit: frozenset[str] = field(default_factory=frozenset)
-    raised: bool = False
 
 
 def is_day(hour: int) -> bool:
@@ -81,11 +78,12 @@ def _signal_row(b: Boat, sprite: list[str], top: int, captain: bool) -> int:
 
 def raised_ids(agents: list[Agent], boats: dict[str, Boat], height: int, lab: bool, captain: bool = True
                ) -> frozenset[str]:
-    """The blocked ships with room for variant A+: their flag one row up and the cloud around it, all three rows
+    """The blocked ships with room to fly their flag one row up with the cloud around it, all three rows
     (cloud top, flag, cloud bottom) on the grid at the boat's highest bob, and either inside its own lane, or above
     it where no boat of the lane above (nor its label or wake) is over the flag and the cloud; the top lane has only
     sky above it. Worked out from the layout alone, never from what is drawn, so a ship gets the same answer on every
-    bob, and a lifted flag never lands on another boat. The others keep A."""
+    bob, and a lifted flag never lands on another boat. The others keep their flag where it is, and their cloud
+    around the mast (draw_storms), or none."""
     lanes = max(0, (height - 1) // lane_h(lab))
     out = set()
     for a in agents:
@@ -116,7 +114,7 @@ def cloud_at(b: Boat, height: int, lab: bool, frame: int = 0, captain: bool = Tr
     """(x, row) of the left cell of the cloud's top row over boat `b`, centred on its sprite. The cloud sandwiches
     the boat's signal row (its flag, or the captain's call-out above his hat): its top row just above, its bottom row
     just below. It bobs with the boat, as the signal does. A flagship's cloud sits over the captain instead.
-    `raised` (A+): the signal is one row up, so the cloud is too, and its bottom row takes the signal's old row."""
+    `raised`: the signal is one row up, so the cloud is too, and its bottom row takes the signal's usual row."""
     sprite = SPRITES[sprite_key(b.flagship, b.tier)]
     top = hull_row(height, b.lane, lab) - len(sprite) + 1 - _bob(b.agent_id, frame, sprite)
     hull_y = top + len(sprite) - 1
@@ -131,11 +129,12 @@ def cloud_at(b: Boat, height: int, lab: bool, frame: int = 0, captain: bool = Tr
 def draw_storms(grid, agents: list[Agent], boats: dict[str, Boat], lab: bool, lit: frozenset[str] = frozenset(),
                 frame: int = 0, captain: bool = True, raised: frozenset[str] = frozenset()) -> None:
     """A cloud around each blocked ship's signal, for each one with a boat afloat: its top row above the flag, its
-    rounded bottom row (with a small yellow bolt) below it, the mast poking through. On a lit frame the cloud turns
+    rounded bottom row (with a small yellow bolt) below it. For a ship in `raised` the flag flies one row up, so the
+    bottom row takes the flag's usual row, above the rig; for the others (no room) it lies in the boat's own top row
+    and fills only the blank cells around its rig, the mast poking through. On a lit frame the cloud turns
     white and a bright bolt strikes from its top row's middle as well. The top row is drawn whole or not at all: where
     any of its cells is off the grid or taken (an upper lane's boat or label), there is no cloud and the flag alone
-    says blocked. The bottom row lies in the boat's own top row, so it fills only the blank cells around its rig; for
-    a ship in `raised` (A+) it lies in the row its flag left, above the rig."""
+    says blocked."""
     height = len(grid)
     for a in agents:
         b = boats.get(a.id)
