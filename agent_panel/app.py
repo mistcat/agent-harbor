@@ -16,6 +16,7 @@ from agent_panel.upnext import (available, budget, coal_cue, render_up_next, roo
 
 from agent_panel.effects import FLASH_FRAMES, Shot, advance, fire
 from agent_panel.harbor import render_harbor
+from agent_panel.weather import Weather
 from agent_panel.sailing import KEEP_DONE_S, Boat, flagship_boat, layout, retire, step
 from agent_panel.model import Agent
 from agent_panel.fleet import Fleet
@@ -38,12 +39,24 @@ def tree_max_lines(height: int) -> int | None:
     return int(height * TREE_MAX_FRAC) if height > 0 else None
 
 
-def rex_mark(snap: Snapshot) -> str:
-    """The header's Rex health: stale once the last good read no longer decides state (Snapshot.rex_fresh_s, else
-    REX_LATE_S), "no rex" when one is expected and missing."""
+def rex_stale(snap: Snapshot) -> bool:
+    """The last good Rex read no longer decides state (older than Snapshot.rex_fresh_s, else REX_LATE_S) but still
+    stands in (up to STALE_S): the header's "rex stale", and the harbor's fog. Older, or none, is "no rex": no fog."""
     age = snap.rex_age
     late = snap.rex_fresh_s if snap.rex_fresh_s is not None else REX_LATE_S
-    if age is not None and late < age <= STALE_S:
+    return age is not None and late < age <= STALE_S
+
+
+def local_hour() -> int:
+    """The local clock's hour, for the harbor's sun or moon: the one place the panel reads it."""
+    return time.localtime().tm_hour
+
+
+def rex_mark(snap: Snapshot) -> str:
+    """The header's Rex health: stale once the last good read no longer decides state (rex_stale), "no rex" when
+    one is expected and missing."""
+    age = snap.rex_age
+    if rex_stale(snap):
         return f" · rex stale {fmt_age(age)}"
     if snap.rex_expected and (age is None or age > STALE_S):
         return " · no rex"
@@ -167,6 +180,7 @@ class AgentPanelApp(App):
         self.boomer = boomer if boomer is not None else Boomer(True)
         self.shots: list[Shot] = []
         self.flash = 0
+        self.lightning: dict[str, int] = {}  # a newly blocked ship's root id -> frames its storm cloud stays lit
         self.watcher = watcher
         self.waiting_dir = waiting_dir
         self.snapshot: Snapshot | None = None
@@ -228,7 +242,10 @@ class AgentPanelApp(App):
             self.attention_player.boom(time.monotonic())
         if self.snapshot:
             self.play_fleet(self.fleet_calls.update(self.snapshot))
-        self.set_fps(10 if self.shots or self.flash else fps_for(self.snapshot.agents) if self.snapshot else 2)
+            # Lightning over each ship whose blocked episode the deep cannon was just asked to announce.
+            self.lightning.update(dict.fromkeys(self.fleet_calls.new_blocked, FLASH_FRAMES))
+        self.set_fps(10 if self.shots or self.flash or self.lightning
+                     else fps_for(self.snapshot.agents) if self.snapshot else 2)
 
     def set_fps(self, fps: float) -> None:
         if fps != self._fps and self._timer is not None:
@@ -264,6 +281,7 @@ class AgentPanelApp(App):
         self.shots = advance(self.shots)
         self.paint()
         self.flash = max(self.flash - 1, 0)
+        self.lightning = {k: n - 1 for k, n in self.lightning.items() if n > 1}
         self._dt = 0.0
 
     def paint(self) -> None:
@@ -375,8 +393,10 @@ class AgentPanelApp(App):
         width = self.size.width
         self.boats, _ = layout(agents, width, rows, self.boats)
         step(self.boats, agents, self._dt, width)
-        self._show(harbor, render_harbor(agents, self.boats, width, rows, self.frame, self.shots, self.flash > 0, self.captain,
-                                                   coal))
+        snap = self.snapshot
+        weather = Weather(hour=local_hour(), fog=snap is not None and rex_stale(snap), lit=frozenset(self.lightning))
+        self._show(harbor, render_harbor(agents, self.boats, width, rows, self.frame, self.shots, self.flash > 0,
+                                         self.captain, coal, weather=weather))
 
     def _show(self, widget: Static, text: Text) -> None:
         if self._shown.get(widget.id) != text:

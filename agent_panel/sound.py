@@ -140,6 +140,9 @@ class FleetCalls:
         self._started = False  # the baseline (the first snapshot with a Rex read) has been seen
         self._seen: set[str] = set()  # every ship key seen so far: one that drops out and returns hasn't joined
         self._missing: dict[str, int] = {}  # seen ships absent from the latest snapshots: how many in a row
+        # The root agent ids whose blocked episode began with the latest update (the harbor's lightning): exactly the
+        # episodes the deep cannon is asked to announce, so never one on screen at the baseline or kept across a gap.
+        self.new_blocked: set[str] = set()
 
     def blocked_rang(self) -> None:
         self._unrung.clear()
@@ -148,6 +151,7 @@ class FleetCalls:
         return key in self._episode and a.blocked_at == self._episode[key]
 
     def update(self, snap) -> set[str]:
+        self.new_blocked = set()
         if not snap.controller:
             self._ended, self._episode, self._unrung, self._started, self._seen = {}, {}, set(), False, set()
             self._missing = {}
@@ -162,6 +166,7 @@ class FleetCalls:
             if key in self._ended or joined:
                 if a.status == "blocked" and not baseline and not self._same_episode(key, a):
                     self._unrung.add(key)
+                    self.new_blocked.add(a.id)
                 if key and a.turn_ended and not self._ended.get(key, False):
                     out.add("checkin")
             self._ended[key] = a.turn_ended

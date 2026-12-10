@@ -316,3 +316,96 @@ def test_weather_lifts_a_flag_with_room_and_no_weather_lifts_none():
     assert compose_harbor(agents, boats, 72, 12, 0) == compose_ships(agents, boats, 72, 12, 0)
     boats, _ = layout(agents, 72, 9, {})
     assert compose_harbor(agents, boats, 72, 9, 0, weather=ALL) == compose_harbor(agents, boats, 72, 9, 0)
+
+
+# ---- live wiring (app.py): lightning on a block seen live, fog when Rex is stale, the sun or moon by the clock ----
+
+def test_lightning_only_for_a_block_that_begins_live():
+    """FleetCalls.new_blocked: the episodes the deep cannon announces. A ship already blocked at the panel's first
+    Rex read is the baseline (trap a); the same read kept across failed reads is the same episode (trap b)."""
+    from agent_panel.sound import FleetCalls
+    from tests.test_fleet_sounds import fleet_snap
+    fc = FleetCalls()
+    fc.update(fleet_snap(rex_age=None, a=("running", False)))  # before the first Rex read
+    assert fc.new_blocked == set()
+    fc.update(fleet_snap(a=("blocked", False, "t1"), b=("running", False)))  # the first read: a was already blocked
+    assert fc.new_blocked == set()
+    fc.update(fleet_snap(a=("blocked", False, "t1"), b=("blocked", False, "t5")))  # b blocks while we watch
+    assert fc.new_blocked == {"b/main"}
+    for age in (20.0, 40.0, 59.0):  # failed reads: Rex's last good read stands in, older each time
+        fc.update(fleet_snap(rex_age=age, a=("blocked", False, "t1"), b=("blocked", False, "t5")))
+        assert fc.new_blocked == set(), age
+    fc.update(fleet_snap(a=("blocked", False, "t1"), b=("blocked", False, "t6")))  # b reports blocked again
+    assert fc.new_blocked == {"b/main"}
+    fc.update(fleet_snap(controller=False, a=("blocked", False, "t9")))  # an agent's panel: no fleet calls
+    assert fc.new_blocked == set()
+
+
+class Scripted:
+    """A watcher that returns the next snapshot on each poll, or raises (a poll that failed) on None."""
+    def __init__(self, *snaps):
+        self.snaps = list(snaps)
+
+    def poll(self):
+        s = self.snaps.pop(0) if len(self.snaps) > 1 else self.snaps[0]
+        if s is None:
+            raise RuntimeError("unreadable transcript")
+        return s
+
+
+def test_the_panel_lights_a_cloud_once_per_live_block():
+    """Through the panel's own poll: nothing at the first read with a ship already blocked, a flash when another
+    blocks, then nothing more on a failed poll (the kept snapshot) or a re-read of the same episode."""
+    import asyncio
+    from pathlib import Path
+    from agent_panel.app import AgentPanelApp
+    from agent_panel.effects import FLASH_FRAMES
+    from tests.test_fleet_sounds import fleet_snap
+    first = fleet_snap(a=("blocked", False, "t1"), b=("running", False))
+    blocks = fleet_snap(a=("blocked", False, "t1"), b=("blocked", False, "t5"))
+    seen = []
+
+    async def go():
+        app = AgentPanelApp(Scripted(first, first, blocks, None, blocks, blocks), Path("/proj/demo"))
+        async with app.run_test(size=(80, 30)):
+            for _ in range(5):
+                app.lightning.clear()
+                app.poll()
+                seen.append(dict(app.lightning))
+    asyncio.run(go())
+    # on_mount polled `first` already; these are first again, blocks, a failed poll, blocks, blocks.
+    assert seen == [{}, {"b/main": FLASH_FRAMES}, {}, {}, {}]
+
+
+def test_fog_is_the_header_s_rex_stale_and_not_no_rex():
+    from agent_panel.app import rex_mark, rex_stale
+    from agent_panel.rexstatus import REX_LATE_S, STALE_S
+    from tests.test_fleet_sounds import fleet_snap
+    for age, stale in ((None, False), (0.0, False), (REX_LATE_S, False), (REX_LATE_S + 1, True), (STALE_S, True),
+                       (STALE_S + 1, False)):
+        snap = fleet_snap(rex_age=age)
+        assert rex_stale(snap) is stale, age
+        assert ("rex stale" in rex_mark(snap)) is stale, age
+    assert "no rex" in rex_mark(fleet_snap(rex_age=STALE_S + 1))  # no rex: no fog
+
+
+def test_the_panel_draws_its_weather_from_the_clock_and_rex(monkeypatch):
+    import asyncio
+    from pathlib import Path
+    import agent_panel.app as app_mod
+    from agent_panel.rexstatus import REX_LATE_S
+    from tests.test_fleet_sounds import fleet_snap
+    got = {}
+
+    async def look(hour, age):
+        monkeypatch.setattr(app_mod, "local_hour", lambda: hour)
+        app = app_mod.AgentPanelApp(Scripted(fleet_snap(controller=False, rex_age=age)), Path("/proj/demo"))
+        async with app.run_test(size=(80, 30)) as pilot:
+            await pilot.pause(0.3)
+            got[(hour, age)] = str(app.query_one("#harbor").content)
+    for hour, age in ((12, 0.0), (23, 0.0), (12, REX_LATE_S + 5)):
+        asyncio.run(look(hour, age))
+    day, night, fog = got[(12, 0.0)], got[(23, 0.0)], got[(12, REX_LATE_S + 5)]
+    assert SUN in day and MOON not in day and FOG not in day
+    assert MOON in night and SUN not in night
+    assert FOG in fog and SUN in fog
