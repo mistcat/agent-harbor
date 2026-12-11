@@ -82,8 +82,8 @@ def ranked(ranks) -> dict[str, Rank]:
 
 def pennant_cells(b: Boat, frame: int, height: int, lab: bool, look: str | None = None) -> list[tuple[int, int, str]]:
     """(x, row, glyph) of each of boat `b`'s pennant cells this frame: for a stern look, by the tip of its stern's
-    upcurve, the row above its hull (or two); for a mast look, astern of its mast tip in its sprite's top drawn row; for HULL_PEAK, its hull's
-    two ends. It bobs with the boat."""
+    upcurve, the row above its hull (or two); for a mast look, astern of its mast tip in its sprite's top drawn row;
+    for HULL_PEAK, its hull's two ends. It bobs with the boat."""
     sprite, x0, top = placed(b, frame, height, lab)
     name = look or LOOK
     w = len(sprite[0])
