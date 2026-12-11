@@ -258,6 +258,7 @@ def test_signal_during_setup_kills_a_setup_that_ignores_term(world):
     assert_gone(world)
 
 
+@pytest.mark.load_sensitive
 def test_signal_during_setup_stops_it_without_pgrep_or_pkill(world):
     """The rollback finds setup's processes without pgrep/pkill: Homebrew's procps pgrep on macOS lists a zombie
     as its own child, which once looped the rollback for 100 s (and would have TERMed every process)."""

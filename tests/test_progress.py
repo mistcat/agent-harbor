@@ -5,6 +5,8 @@ import threading
 import time
 from pathlib import Path
 
+import pytest
+
 from agent_panel.progress import PROGRESS_S, GitInfo, Progress, last_checkin
 
 
@@ -76,6 +78,7 @@ def test_a_timeout_or_failure_leaves_the_field_empty():
     assert got[Path("/w/a1")] == GitInfo(ahead=None, dirty=3, commit_at=None)
 
 
+@pytest.mark.load_sensitive
 def test_one_pass_per_five_seconds_off_the_callers_thread():
     """The caller gets the last result at once; a pass runs in the background at most every PROGRESS_S."""
     gate = threading.Event()

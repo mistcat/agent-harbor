@@ -141,6 +141,7 @@ def test_fresh_cache_starts_no_refresh(world):
     assert len(fakegh.calls(world)) == n
 
 
+@pytest.mark.load_sensitive
 def test_hung_gh_never_delays_queue_json(world):
     source(world)
     fakegh.install(world, pages=two_pages(CARDS))

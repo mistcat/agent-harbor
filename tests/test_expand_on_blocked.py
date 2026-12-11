@@ -6,6 +6,8 @@ actions go through the fake app of tests/test_collapse.py, which records them.
 """
 import time
 
+import pytest
+
 from tests.test_collapse import APP, actions, fake_app
 from tests.test_outcomes import controller, follower, new, read_report, write_config, status  # noqa: F401
 from tests.test_outcomes import followers  # noqa: F401  (fixture)
@@ -101,6 +103,7 @@ def test_controller_is_never_touched(world, status, followers):
     assert f.stop() == 0
 
 
+@pytest.mark.load_sensitive
 def test_a_failing_or_hanging_app_changes_nothing_the_follower_does(world, status, followers):
     log = fake_app(world, "hang")
     wrapper = world.tmp / "fake-app" / "rex"

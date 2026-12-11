@@ -23,3 +23,12 @@ agent_panel = ["assets/*.wav", "assets/*.md", "lua/*.lua", "lua/**/*.lua"]
 [build-system]
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
+
+[tool.pytest.ini_options]
+# The whole suite as the merge check runs it is scripts/run-tests: everything but `load_sensitive` on 4 workers
+# (pytest-xdist, --dist worksteal), then the `load_sensitive` tests serially. Plain `pytest` (no -n) runs it all
+# serially, with or without pytest-xdist installed.
+markers = [
+  "slow: takes several seconds or more; still part of the default run",
+  "load_sensitive: asserts a wall-clock bound (it happens within N s); run serially, after the rest",
+]

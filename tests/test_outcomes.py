@@ -1892,6 +1892,7 @@ def test_follow_survives_rex_being_unreachable_and_never_autostarts_it(world, st
     assert f.proc.stderr.read() == ""
 
 
+@pytest.mark.load_sensitive
 @pytest.mark.slow
 def test_follow_skips_a_hung_status_check_and_still_stops_promptly(world, status, followers):
     """A __ships call that never answers is given up after 10 seconds (the interval here is 0.2), so
@@ -1927,6 +1928,7 @@ def test_follow_stopped_during_a_hung_status_check_claims_nothing(world, status,
     assert not (world.inbox / "read" / "z-300").exists()
 
 
+@pytest.mark.load_sensitive
 def test_follow_stops_a_hung_status_check_without_pgrep_or_pkill(world, status, followers):
     """Ending a hung __ships call never goes through pgrep/pkill (Homebrew's procps ones match every process
     while a zombie exists), and the follower still exits at once."""

@@ -3,10 +3,6 @@ import pytest
 from tests.rexserver import fakes, rex_server  # noqa: F401  (expose fixtures)
 
 
-def pytest_configure(config):
-    config.addinivalue_line("markers", "slow: takes several seconds or more; still part of the default run")
-
-
 @pytest.fixture
 def world(tmp_path, rex_server, fakes):  # noqa: F811
     """The outcome tests' world (temp repo, private Rex server, fakes), with the server's sessions

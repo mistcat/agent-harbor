@@ -91,6 +91,7 @@ def test_every_connected_app_gets_it(world):
     assert sorted(a[1] for a in actions(log)) == [APP, "client:app-2"]  # side by side: any order
 
 
+@pytest.mark.load_sensitive
 @pytest.mark.parametrize("mode", ["fail", "hang"])
 def test_a_failing_or_hanging_app_changes_nothing(world, mode):
     log = fake_app(world, mode)

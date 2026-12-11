@@ -4,6 +4,8 @@ the ship roots it links to. Fleet queue Phase B, Task 14 Step 5."""
 import json
 import time
 
+import pytest
+
 from tests import fakegh
 from tests.queuehelp import conf, q, setup_done, state_file, wait_for  # noqa: F401  (autouse fixture)
 from tests.test_outcomes import SESSION, new
@@ -32,6 +34,7 @@ def test_a_controllers_panel_reads_the_queue_through_the_real_launcher(world):
     assert root.rex_open is True and it["id"] == "feat-23" and it["agent"] == root.worktree
 
 
+@pytest.mark.load_sensitive
 def test_a_stale_gh_project_cache_answers_at_once_and_refreshes_on_its_own(world):
     conf(world, "QUEUE_SOURCE=gh-project acme/7 List=Focus\n")
     cards = [fakegh.card("PVTI_test_1", "FEAT-23 : CSV export", fields={"List": "Focus"})]

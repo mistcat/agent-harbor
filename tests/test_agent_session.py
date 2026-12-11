@@ -505,6 +505,7 @@ def test_follow_ignores_dotfile_temp_until_renamed(follow):
     f.stop()
 
 
+@pytest.mark.load_sensitive
 @pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGINT])
 def test_follow_exits_promptly_on_signal(follow, sig):
     inbox, start = follow

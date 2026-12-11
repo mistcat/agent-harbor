@@ -517,6 +517,7 @@ def test_fallback_keeps_the_patched_view_until_a_newer_read(tmp_path):
 
 # ---- the real child (private server only) ----
 
+@pytest.mark.load_sensitive
 def test_stream_child_exits_when_its_reader_goes(rex_server):
     s = Stream(watch_argv(str(rex_server.bin / "rex")))
     s.start()

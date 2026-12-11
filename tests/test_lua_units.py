@@ -93,6 +93,7 @@ def test_wheel_ships_only_the_listed_scripts(wheel_names):
     assert scripts == listed
 
 
+@pytest.mark.load_sensitive
 def test_watch_lua_runs_under_rex_do_all(rex_server):
     """The real watch.lua, as the panel starts it: it finds its modules, says hello, then beats."""
     import json

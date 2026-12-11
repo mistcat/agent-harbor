@@ -89,6 +89,7 @@ def test_any_failure_is_none(tmp_path):
     assert RexStatus(runner=FakeRunner(), exe=None, background=False).read(tmp_path) is None
 
 
+@pytest.mark.load_sensitive
 def test_background_refresh_never_blocks_the_caller(tmp_path):
     def slow(argv, **kw):
         time.sleep(0.3)
@@ -159,6 +160,7 @@ def test_agent_panel_sees_its_own_flagship_blocked(tmp_path):
     assert run.calls[0][1]["cwd"] == str(root)  # asked from the main checkout
 
 
+@pytest.mark.load_sensitive
 def test_run_bounded_stops_the_whole_group_on_timeout(tmp_path):
     from agent_panel.launcher import run_bounded
     marker = tmp_path / "child-survived"
