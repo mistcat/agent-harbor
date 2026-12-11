@@ -33,7 +33,7 @@ from pathlib import Path
 from agent_panel.launcher import find_agent_session, run_bounded
 from agent_panel.queuedata import UpNextView, parse_queue
 from agent_panel.rexrecord import _parse
-from agent_panel.statefiles import heartbeat_path, pid_alive, read_heartbeat, read_todo, todo_path
+from agent_panel.statefiles import heartbeat_path, pid_alive, read_heartbeat, read_todo, same_inbox, todo_path
 
 TIMEOUT_S = 2.0  # one __ships call may take this long
 REFRESH_S = 2.0  # how often a controller's panel re-reads the statuses
@@ -113,20 +113,27 @@ class RexStatus:
                 self._wide = False
         return result
 
-    def _named(self, root: Path, result: dict | None, key: str):
-        """`key` of this read, else of the last good read for `root` (a failed __ships call still names its files)."""
+    def _last(self, root: Path, result: dict | None = None) -> dict:
+        """This read, else the last good read for `root` (a failed __ships call still names its files); {} when
+        there is neither."""
         with self._lock:
             last = result if result is not None else self._results.get(root)
-        return (last or {}).get(key)
+        return last or {}
+
+    def _named(self, root: Path, result: dict | None, key: str):
+        """`key` of this read, else of the last good read for `root`."""
+        return self._last(root, result).get(key)
 
     def _beat(self, root: Path, result: dict | None) -> dict | None:
         """The heartbeat this read names (else the last good read), its pid checked; None on any error, so a strange
-        path or file can never end the refresh."""
+        path or file can never end the refresh, and None for a beat that names another inbox than this read's (a
+        follower on a scratch inbox isn't watching this one; an older follower's beat names none)."""
         try:
-            with self._lock:
-                last = result if result is not None else self._results.get(root)
+            last = self._last(root, result)
             hb = heartbeat_path(last)
             beat = read_heartbeat(hb) if hb is not None else None
+            if beat is not None and "inbox" in beat and not same_inbox(beat["inbox"], last.get("inbox")):
+                return None
             if beat is not None:
                 beat["alive"] = pid_alive(beat["pid"])
             return beat
@@ -284,9 +291,8 @@ class RexStatus:
 
     def inbox(self, root: Path) -> str | None:
         """The inbox path from the last good read for `root` (however old), when it has a heartbeat path."""
-        with self._lock:
-            last = self._results.get(root)
-        return (last or {}).get("inbox") if heartbeat_path(last) is not None else None
+        last = self._last(root)
+        return last.get("inbox") if heartbeat_path(last) is not None else None
 
     def heartbeat(self, root: Path) -> dict | None:
         """The follower's heartbeat as the last refresh for `root` read it ({"pid", "at", "interval", "alive"}),

@@ -191,17 +191,20 @@ printf '%s' "$json" >"$tmp" || die "can't write $tmp"
 
 if [[ "${1:-}" == inbox ]]; then
   inbox="$("${REX[@]}" do "$LUA" --args "@$tmp")" || exit
-  # --follow also needs COLLAPSE_AGENTS and the heartbeat path: steps of their own, so the inbox step's stdout
-  # stays the path. Anything but 0 or 1 leaves the follower to its default (1, as the key's). No absolute heartbeat
-  # path (a failed step): the follower writes no beat.
+  # --follow also needs COLLAPSE_AGENTS and the heartbeat path: one step of its own (__follow_env, a line each,
+  # the path last), so the inbox step's stdout stays the path. Anything but 0 or 1 leaves the follower to its
+  # default (1, as the key's). No absolute heartbeat path (a failed step): the follower writes no beat.
   collapse=""
   beat=""
   if [[ " ${*:2} " == *" --follow "* ]]; then
-    printf '%s' '{"argv":["__collapse_agents"'"${json:argv_end}" >"$tmp" &&
-      collapse="$("${REX[@]}" do "$LUA" --args "@$tmp" 2>/dev/null)" || collapse=""
+    env_out=""
+    printf '%s' '{"argv":["__follow_env"'"${json:argv_end}" >"$tmp" &&
+      env_out="$("${REX[@]}" do "$LUA" --args "@$tmp" 2>/dev/null)" || env_out=""
+    if [[ "$env_out" == *$'\n'* ]]; then
+      collapse="${env_out%%$'\n'*}"
+      beat="${env_out#*$'\n'}"
+    fi
     [[ "$collapse" == 0 || "$collapse" == 1 ]] || collapse=""
-    printf '%s' '{"argv":["__heartbeat"'"${json:argv_end}" >"$tmp" &&
-      beat="$("${REX[@]}" do "$LUA" --args "@$tmp" 2>/dev/null)" || beat=""
     [[ "$beat" == /* ]] || beat=""
   fi
   rm -f "$tmp" "$tmp.err" "$journal"

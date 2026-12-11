@@ -45,13 +45,16 @@
 # `--follow` also writes a heartbeat, so the controller's panel can show whether a follower is running.
 # At the start of each pass, before the __ships call, it writes the file named in AGENT_SESSION_HEARTBEAT:
 # <state>/inbox.heartbeat, whatever the inbox. bin/agent-session gets that path from the Lua config (the
-# panel gets the same one from `__ships --json --wide`), so the rule lives in one place; without it (an
-# absolute path) the follower writes no beat. It holds three lines: pid=<the follower's pid>, at=<epoch
-# seconds>, interval=<--interval>. The write is a temp file, <heartbeat>.<pid>.tmp, then mv. A write that
-# fails is skipped silently and changes nothing else. The file stays when the follower exits: the panel
-# judges the pid in it and the beat's age, so a follower killed with `kill -9` reads as stopped too. Such a
-# kill between the write and the mv leaves its temp file: the next follower removes, once at start, every
-# <heartbeat>.<pid>.tmp whose pid has gone.
+# panel gets the same one from `__ships --json`), so the rule lives in one place; without it (an absolute
+# path) the follower writes no beat. It holds four lines: pid=<the follower's pid>, at=<epoch seconds>,
+# interval=<--interval>, inbox=<the inbox it watches, absolute, trailing slashes dropped>. Every follower of
+# a state dir writes the same file, so the panel reads it as watching only when that inbox is its own. The
+# write is a temp file, <heartbeat>.<pid>.tmp, then mv. A write that fails is skipped silently and changes
+# nothing else. The file stays when the follower exits: the panel judges the pid in it and the beat's age,
+# so a follower killed with `kill -9` reads as stopped too. Such a kill between the write and the mv leaves
+# its temp file: the next follower removes, once at start, every <heartbeat>.<pid>.tmp whose pid has gone.
+# Followers before this wrote <inbox>.heartbeat beside the inbox: once at start, the follower also removes
+# that file and its <inbox>.heartbeat.<pid>.tmp files when the pid in them has gone.
 set -euo pipefail
 
 die() { echo "agent-session: $*" >&2; exit 1; }
@@ -364,24 +367,41 @@ BEAT="${AGENT_SESSION_HEARTBEAT:-}" # the heartbeat file, from bin/agent-session
 [[ "$BEAT" == /?* ]] || BEAT=""
 BEAT_DIR="${BEAT%/*}" # its directory, made once by follow_inbox
 BEAT_DIR="${BEAT_DIR:-/}"
+WATCHED="$INBOX" # the inbox as the beat names it: absolute, without trailing slashes
+[[ "$WATCHED" == /* ]] || WATCHED="$PWD/$WATCHED"
+while [[ "$WATCHED" == */ && "$WATCHED" != / ]]; do WATCHED="${WATCHED%/}"; done
 
 beat() { # beat <interval>: write the heartbeat (see the header), atomically; never fails, never prints
   [[ -n "$BEAT" ]] || return 0
   local tmp="$BEAT.$$.tmp"
-  { printf 'pid=%s\nat=%s\ninterval=%s\n' "$$" "$(date +%s)" "$1" >"$tmp" &&
+  { printf 'pid=%s\nat=%s\ninterval=%s\ninbox=%s\n' "$$" "$(date +%s)" "$1" "$WATCHED" >"$tmp" &&
       mv -f "$tmp" "$BEAT" || rm -f "$tmp"; } 2>/dev/null || true
 }
 
-sweep_beat_temps() { # remove <heartbeat>.<pid>.tmp files whose follower is gone (killed mid-write); never fails
-  [[ -n "$BEAT" ]] || return 0
+gone() { # gone <pid>: whether no such process runs (the system's ps: another user's pid counts as running)
+  [[ "$1" =~ ^[0-9]+$ && "$1" != "$$" ]] && ! command -p ps -p "$1" >/dev/null 2>&1
+}
+
+# sweep_beat_temps <heartbeat>: remove its <pid>.tmp files whose follower is gone (killed mid-write); never fails
+sweep_beat_temps() {
   local f pid
-  for f in "$BEAT".*.tmp; do
+  for f in "$1".*.tmp; do
     [[ -f "$f" ]] || continue
-    pid="${f#"$BEAT".}"
+    pid="${f#"$1".}"
     pid="${pid%.tmp}"
-    [[ "$pid" =~ ^[0-9]+$ && "$pid" != "$$" ]] || continue
-    ps -p "$pid" >/dev/null 2>&1 || rm -f "$f" 2>/dev/null || true # ps: another user's pid counts as alive
+    if gone "$pid"; then rm -f "$f" 2>/dev/null || true; fi
   done
+}
+
+sweep_old_beat() { # remove an older follower's <inbox>.heartbeat (and its temp files) once its pid is gone
+  local old="$WATCHED.heartbeat" line pid=""
+  [[ "$old" != "$BEAT" ]] || return 0
+  sweep_beat_temps "$old"
+  [[ -f "$old" ]] || return 0
+  while IFS= read -r line; do
+    if [[ "$line" == pid=* ]]; then pid="${line#pid=}"; fi
+  done <"$old" 2>/dev/null || return 0
+  if gone "$pid"; then rm -f "$old" 2>/dev/null || true; fi
 }
 
 follow_inbox() { # follow_inbox <interval>: print reports as they land until SIGINT/SIGTERM
@@ -394,7 +414,8 @@ follow_inbox() { # follow_inbox <interval>: print reports as they land until SIG
   trap 'stop=1; [[ -z "$sleeper" ]] || kill "$sleeper" 2>/dev/null || true' INT TERM
   if [[ -n "$BEAT" ]]; then
     mkdir -p "$BEAT_DIR" 2>/dev/null || true # for the heartbeat; a failure only means no beats
-    sweep_beat_temps
+    sweep_beat_temps "$BEAT"
+    sweep_old_beat
   fi
   if [[ "$COLLAPSE" == 1 ]]; then
     jobdir="$(mktemp -d "${TMPDIR:-/tmp}/agent-session-app.XXXXXX")" || COLLAPSE=0

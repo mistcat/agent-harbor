@@ -171,12 +171,14 @@ monitor expires after 30 minutes at most, so the controller starts it again each
 
 `--follow` also writes a heartbeat, so the controller's panel can show whether a follower is running. At the
 start of each pass it writes `<state>/inbox.heartbeat`. The file stays in the state dir when `INBOX` or
-`AGENT_SESSION_INBOX` moves the inbox, so a panel started without that override still finds it. It holds the
-follower's pid, the time of the beat in epoch seconds and its `--interval`, one `key=value` per line. The follower
-writes it through a temp file and `mv`. A write that fails changes nothing else the follower does. The file stays
-after the follower exits. The panel checks the pid in it and the age of the beat, so a follower killed with
-`kill -9` reads as stopped too. A follower killed between the temp file and the `mv` leaves the temp file, and the
-next follower removes it when it starts.
+`AGENT_SESSION_INBOX` moves the inbox, so no heartbeat lands inside a repo. It holds the follower's pid, the time of
+the beat in epoch seconds, its `--interval` and the inbox it watches, one `key=value` per line. The panel counts the
+follower as watching only when that inbox is the panel's own. The follower writes the file through a temp file and
+`mv`. A write that fails changes nothing else the follower does. The file stays after the follower exits. The panel
+checks the pid in it and the age of the beat, so a follower killed with `kill -9` reads as stopped too. A follower
+killed between the temp file and the `mv` leaves the temp file, and the next follower removes it when it starts.
+Older followers wrote `<inbox>.heartbeat` beside the inbox. A follower removes that file, and its temp files, when it
+starts, once the follower that wrote them has gone.
 
 A report holds the agent's last message, from the hook input or, failing that, the last assistant text in
 its transcript (so a stop that ends on a tool call repeats the last thing the agent said). A stop with no

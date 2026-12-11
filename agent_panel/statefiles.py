@@ -24,12 +24,14 @@ TODO_MAX_BYTES = 1 << 20  # a todo.json past this (its details are free text) is
 
 def heartbeat_path(ships: dict | None) -> Path | None:
     """The follower's heartbeat file for a `__ships` read: its `heartbeat` key, which agent-session names (the one
-    source of the path). An older agent-session has no such key; its follower wrote beside the inbox, so then the
-    inbox path, trailing slashes dropped, plus ".heartbeat". None unless the path is absolute."""
-    named = (ships or {}).get("heartbeat")
-    if isinstance(named, str) and named.startswith("/") and named.strip("/"):
-        return Path(named)
-    inbox = (ships or {}).get("inbox")
+    source of the path); None when that key is there but isn't an absolute file path. An older agent-session has no
+    such key; its follower wrote beside the inbox, so then the inbox path, trailing slashes dropped, plus
+    ".heartbeat" (None unless that inbox is absolute)."""
+    ships = ships or {}
+    if "heartbeat" in ships:
+        named = ships["heartbeat"]
+        return Path(named) if isinstance(named, str) and named.startswith("/") and named.strip("/") else None
+    inbox = ships.get("inbox")
     if not isinstance(inbox, str) or not inbox.startswith("/") or not inbox.strip("/"):
         return None
     return Path(inbox.rstrip("/") + ".heartbeat")
@@ -55,7 +57,8 @@ def read_bounded(path: Path, limit: int) -> bytes | None:
 
 
 def read_heartbeat(path: Path) -> dict | None:
-    """{"pid", "at", "interval"} from a heartbeat file, or None when it is missing, unreadable or malformed."""
+    """{"pid", "at", "interval"} from a heartbeat file, plus "inbox" (the inbox its follower watches) when the file
+    names one (an older follower's doesn't), or None when it is missing, unreadable or malformed."""
     try:
         raw = read_bounded(path, BEAT_MAX_BYTES)
     except FileNotFoundError:
@@ -70,7 +73,14 @@ def read_heartbeat(path: Path) -> dict | None:
         return None
     if not (math.isfinite(beat["at"]) and math.isfinite(beat["interval"]) and beat["interval"] > 0):
         return None
+    if "inbox" in fields:
+        beat["inbox"] = fields["inbox"]
     return beat
+
+
+def same_inbox(a, b) -> bool:
+    """Whether two inbox paths name the same inbox, trailing slashes aside."""
+    return isinstance(a, str) and isinstance(b, str) and (a.rstrip("/") or "/") == (b.rstrip("/") or "/")
 
 
 def todo_path(state) -> Path | None:

@@ -359,6 +359,7 @@ function M.load(root)
   -- For the default inbox it is the file beside it. The one place the path is made: the launcher hands it to the
   -- follower, and `__ships --json --wide` names it for the panel.
   cfg.heartbeat = cfg.state .. "/inbox.heartbeat"
+  if cfg.heartbeat:sub(1, 1) ~= "/" then cfg.heartbeat = (util.args.cwd or ".") .. "/" .. cfg.heartbeat end
   cfg.controller_id_file = cfg.state .. "/controller-rex-id"
   cfg.worktrees = util.dirname(root) .. "/" .. util.basename(root) .. "-worktrees"
   cfg.base = base_branch(root)

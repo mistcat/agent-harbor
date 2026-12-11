@@ -75,17 +75,12 @@ function COMMANDS.inbox(args, root)
   return 0
 end
 
--- Hidden (not in usage): COLLAPSE_AGENTS, for `inbox --follow` (bin/agent-session passes it to the
--- follower, which unfurls a blocked agent's session only with 1).
-COMMANDS.__collapse_agents = function(args, root)
-  io.stdout:write(config.load(root).collapse_agents, "\n")
-  return 0
-end
-
--- Hidden (not in usage): the follower's heartbeat path (config's cfg.heartbeat), for `inbox --follow`
--- (bin/agent-session hands it to the follower in AGENT_SESSION_HEARTBEAT).
-COMMANDS.__heartbeat = function(args, root)
-  io.stdout:write(config.load(root).heartbeat, "\n")
+-- Hidden (not in usage): `inbox --follow`'s settings, one per line, for bin/agent-session to pass to the follower:
+-- COLLAPSE_AGENTS (it unfurls a blocked agent's session only with 1), then the heartbeat path (config's
+-- cfg.heartbeat), last so the path is the whole rest of the output.
+COMMANDS.__follow_env = function(args, root)
+  local cfg = config.load(root)
+  io.stdout:write(cfg.collapse_agents, "\n", cfg.heartbeat, "\n")
   return 0
 end
 
