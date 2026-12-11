@@ -8,6 +8,12 @@ from pathlib import Path
 
 TS = "2026-11-13T12:00:00.000Z"
 
+# The ceiling of a wait that ends as soon as its condition holds (a fake recorded, a follower printed, a server came
+# up): it only costs time when something is wrong, so it is generous. Under load (a parallel run, other suites) a
+# tight one was the first thing to fail. A wait whose length is the point (nothing must happen for N s) or a bound
+# being tested (the follower stops within 3 s) is not one of these.
+WAIT_S = 20
+
 
 def assistant(msg_id, model, usage, effort="medium", blocks=(), sidechain=False, ts=TS, advisor_model=None):
     u = {"input_tokens": 0, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "output_tokens": 0}

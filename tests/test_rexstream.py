@@ -18,6 +18,7 @@ from agent_panel.shipslog import ShipsLog
 from agent_panel.sound import FleetCalls
 from tests.test_fleet import flotilla, repo_with_worktrees
 from tests.test_rexstatus import EXE, FakeRunner, ships_json
+from tests.helpers import WAIT_S
 
 T0 = "2026-12-08T20:00:00.000000-07:00"
 
@@ -589,7 +590,7 @@ def live_fleet(world, rex_bin):
     return Fleet(world.repo, cfg, rex=live), live, calls
 
 
-def wait_for(fn, timeout=10, step=0.2):
+def wait_for(fn, timeout=WAIT_S, step=0.2):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         got = fn()

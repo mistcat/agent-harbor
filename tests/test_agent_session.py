@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 from tests.test_outcomes import make_world, tool_links
+from tests.helpers import WAIT_S
 
 BIN = Path(__file__).resolve().parent.parent / "bin"
 SESSION = BIN / "agent-session"
@@ -337,7 +338,7 @@ class Follower:
         for line in self.proc.stdout:
             self.lines.put(line)
 
-    def read(self, n, timeout=5):
+    def read(self, n, timeout=WAIT_S):
         out = []
         for _ in range(n):
             out.append(self.lines.get(timeout=timeout))
@@ -348,7 +349,7 @@ class Follower:
         return self.lines.empty()
 
     @staticmethod
-    def eventually(check, timeout=5):
+    def eventually(check, timeout=WAIT_S):
         end = time.monotonic() + timeout
         while not check():
             assert time.monotonic() < end, "timed out"
@@ -358,7 +359,7 @@ class Follower:
     def stop(self, sig=signal.SIGTERM):
         if self.proc.poll() is None:
             self.proc.send_signal(sig)
-        return self.proc.wait(timeout=5)
+        return self.proc.wait(timeout=WAIT_S)
 
 
 @pytest.fixture

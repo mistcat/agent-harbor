@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from tests.test_follower_app import Rig
+from tests.helpers import WAIT_S
 
 HELD_LAUNCHER = r"""#!/bin/sh
 d="$(cd "$(dirname "$0")" && pwd)"
@@ -26,7 +27,7 @@ def beat_of(path: Path) -> dict:
     return dict(line.split("=", 1) for line in path.read_text().splitlines())
 
 
-def wait_for(check, timeout=10):
+def wait_for(check, timeout=WAIT_S):
     end = time.monotonic() + timeout
     while not check():
         assert time.monotonic() < end, "timed out"

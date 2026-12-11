@@ -15,6 +15,7 @@ import time
 from pathlib import Path
 
 import pytest
+from tests.helpers import WAIT_S
 
 _HELPER = "Contents/Helpers/Rex Server.rex/Contents/MacOS/rex"
 _RECORD_ENV = ("AGENT_SESSION_NAME", "AGENT_SESSION_INBOX", "CLAUDE_CONFIG_DIR", "TEST_MARKER", "REX_BLOCK",
@@ -143,12 +144,12 @@ def rex_server():
     shim.write_text(f'#!/bin/sh\nexec "{real}" -S "{sock}" --autostart=false "$@"\n')
     shim.chmod(0o755)
     try:
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + WAIT_S
         while not os.path.exists(sock):
             if time.monotonic() > deadline or proc.poll() is not None:
                 raise RuntimeError(f"private Rex server did not come up: {(Path(root) / 'server.log').read_text()}")
             time.sleep(0.05)
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + WAIT_S
         while server.rex("ls", "--json").returncode != 0:
             if time.monotonic() > deadline:
                 raise RuntimeError("private Rex server not answering")
@@ -199,7 +200,7 @@ class Fakes:
             return []
         return [json.loads(line) for line in log.read_text().splitlines() if line.strip()]
 
-    def shell_cwds(self, count=1, timeout=5):
+    def shell_cwds(self, count=1, timeout=WAIT_S):
         """The cwd of each run of the fake $SHELL, waiting up to `timeout` for `count` of them."""
         log = self.dir / "shell.log"
         deadline = time.monotonic() + timeout
@@ -209,7 +210,7 @@ class Fakes:
                 return cwds
             time.sleep(0.1)
 
-    def wait_recorded(self, name, count=1, timeout=5):
+    def wait_recorded(self, name, count=1, timeout=WAIT_S):
         deadline = time.monotonic() + timeout
         while True:
             rec = self.recorded(name)
