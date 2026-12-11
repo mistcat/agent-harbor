@@ -1,6 +1,7 @@
 """Outcome tests for the per-repo hooks (.agent-session/setup and teardown in the main checkout): their
 env and cwd, the values file they share, streamed setup output, and teardown on done, on rollback and
 on a signal. The hooks are small /bin/sh scripts that record what they saw."""
+import itertools
 import os
 import signal
 import subprocess
@@ -19,7 +20,13 @@ RECORD = ('{{ echo "cwd=$(pwd -P)"; env | grep -E "^(AGENT_SESSION_[A-Z_]*|PORT_
           ' [ -d "$AGENT_SESSION_WORKTREE" ] && echo wt_exists=1 || echo wt_exists=0;'
           ' [ -e "{claude_log}" ] && echo claude_ran=1 || echo claude_ran=0;'
           ' echo end; }} >> "{log}"\n')
-SLEEPER = "sleep 30.123"  # a marker argv that no other process has
+_MARKS = itertools.count(1)
+
+
+def new_marker():
+    """`sleep 30.<pid><n>`: an argv no other process has, not even a test in another suite or xdist worker running
+    now (sleepers() scans every process on the machine, and kill_sleepers() kills what it finds)."""
+    return f"sleep 30.{os.getpid()}{next(_MARKS):03d}"
 
 
 def opt_in(world):
@@ -55,13 +62,13 @@ def runs(world, name):
     return out
 
 
-def sleepers(marker=SLEEPER):
+def sleepers(marker):
     ps = subprocess.run(["ps", "-axo", "pid=,command="], capture_output=True, text=True).stdout
     return [int(line.split(None, 1)[0]) for line in ps.splitlines()
             if line.split(None, 1)[1:] == [marker]]
 
 
-def kill_sleepers(marker=SLEEPER):
+def kill_sleepers(marker):
     for pid in sleepers(marker):
         try:
             os.kill(pid, signal.SIGKILL)
@@ -198,14 +205,15 @@ def interrupt_setup(world, setup_body, marker, sig=signal.SIGINT):
 
 
 def test_signal_during_setup_runs_teardown(world):
+    sleeper = new_marker()
     # Ignores SIGINT (so does its sleep, which inherits that), so only the launcher's TERM ends them.
     # Teardown records whether TERM still ends what it runs, and whether its stdin is /dev/null.
     hook(world, "teardown", 'sh -c \'kill -TERM $$; sleep 1\'; echo "child_term=$?" >> "{}"\n'
                             '[ /dev/fd/0 -ef /dev/null ] && echo stdin_null=1 >> "{}"\nexit 0\n'
                             .format(world.tmp / "teardown.extra", world.tmp / "teardown.extra"))
     rc, out, err, left = interrupt_setup(
-        world, f"trap '' INT\necho PORT_X=3101 >> \"$AGENT_SESSION_VALUES\"\ntouch \"STARTED\"\n{SLEEPER}\nexit 0\n",
-        SLEEPER)
+        world, f"trap '' INT\necho PORT_X=3101 >> \"$AGENT_SESSION_VALUES\"\ntouch \"STARTED\"\n{sleeper}\nexit 0\n",
+        sleeper)
     assert rc == 130, err
     assert left == [], "setup's processes outlived the rollback"
     (t,) = runs(world, "teardown")
@@ -219,6 +227,7 @@ def test_signal_during_setup_runs_teardown(world):
 def test_replayed_teardown_puts_values_after_the_wrapper(world):
     """The launcher's replay builds teardown in hooks.command's order, wrapper first and the saved values
     after it, so a value setup saved beats one the wrapper exports (as on `done`)."""
+    sleeper = new_marker()
     d = world.tmp / "portwrapbin"
     d.mkdir()
     wrapper = d / "portwrap"
@@ -229,8 +238,8 @@ def test_replayed_teardown_puts_values_after_the_wrapper(world):
     (world.repo / ".agent-session" / "config").write_text("LAUNCH_WRAPPER=portwrap --\n")
     hook(world, "teardown", "exit 0\n")
     rc, out, err, left = interrupt_setup(
-        world, f"trap '' INT\necho PORT_X=3101 >> \"$AGENT_SESSION_VALUES\"\ntouch \"STARTED\"\n{SLEEPER}\nexit 0\n",
-        SLEEPER)
+        world, f"trap '' INT\necho PORT_X=3101 >> \"$AGENT_SESSION_VALUES\"\ntouch \"STARTED\"\n{sleeper}\nexit 0\n",
+        sleeper)
     assert rc == 130, err
     (t,) = runs(world, "teardown")
     assert t["PORT_X"] == "3101"
@@ -239,7 +248,7 @@ def test_replayed_teardown_puts_values_after_the_wrapper(world):
 
 
 def test_signal_during_setup_kills_a_setup_that_ignores_term(world):
-    marker = "sleep 30.456"
+    marker = new_marker()
     hook(world, "teardown", "exit 0\n")
     rc, out, err, left = interrupt_setup(
         world, f"trap '' INT TERM\ntouch \"STARTED\"\n{marker}\nexit 0\n", marker)
@@ -252,12 +261,13 @@ def test_signal_during_setup_kills_a_setup_that_ignores_term(world):
 def test_signal_during_setup_stops_it_without_pgrep_or_pkill(world):
     """The rollback finds setup's processes without pgrep/pkill: Homebrew's procps pgrep on macOS lists a zombie
     as its own child, which once looped the rollback for 100 s (and would have TERMed every process)."""
+    sleeper = new_marker()
     calls = broken_procps_bin(world.tmp / "procpsbin")
     world.env["PATH"] = f"{calls.parent}:{world.env['PATH']}"
     hook(world, "teardown", "exit 0\n")
     t0 = time.monotonic()
     rc, out, err, left = interrupt_setup(
-        world, f"trap '' INT\ntouch \"STARTED\"\n{SLEEPER}\nexit 0\n", SLEEPER)
+        world, f"trap '' INT\ntouch \"STARTED\"\n{sleeper}\nexit 0\n", sleeper)
     assert rc == 130, err
     assert time.monotonic() - t0 < 20
     assert left == [], "setup's processes outlived the rollback"
@@ -269,20 +279,22 @@ def test_signal_during_setup_stops_it_without_pgrep_or_pkill(world):
 def test_signal_during_setup_stops_a_child_that_left_its_group(world):
     """A setup child in a process group of its own (a job-control shell's background job) isn't reached by the
     TERM to setup's group, only by the rollback's walk of setup's descendants."""
-    marker = "sleep 30.321"
+    sleeper = new_marker()
+    marker = new_marker()
     hook(world, "teardown", "exit 0\n")
     rc, out, err, left = interrupt_setup(
-        world, f"trap '' INT\nset -m\n{marker} &\nset +m\ntouch \"STARTED\"\n{SLEEPER}\nexit 0\n", marker)
+        world, f"trap '' INT\nset -m\n{marker} &\nset +m\ntouch \"STARTED\"\n{sleeper}\nexit 0\n", marker)
     assert rc == 130, err
     assert left == [], "a setup child outside setup's group outlived the rollback"
     assert_gone(world)
 
 
 def test_hangup_during_setup_rolls_back(world):
+    sleeper = new_marker()
     # Closing the terminal that runs `new` sends SIGHUP: the launcher still replays the journal.
     hook(world, "teardown", "exit 0\n")
     rc, out, err, left = interrupt_setup(
-        world, f"trap '' INT\ntouch \"STARTED\"\n{SLEEPER}\nexit 0\n", SLEEPER, signal.SIGHUP)
+        world, f"trap '' INT\ntouch \"STARTED\"\n{sleeper}\nexit 0\n", sleeper, signal.SIGHUP)
     assert rc == 129, err
     assert left == [], "setup's processes outlived the rollback"
     assert len(runs(world, "teardown")) == 1
@@ -293,7 +305,7 @@ def test_new_killed_during_setup_leaves_a_worktree_done_force_removes(world):
     """A `new` killed outright during setup (SIGKILL, a crash: no journal replay) leaves a half-made worktree.
     It is marked from the moment it exists, so `done --force` finishes the job, teardown included."""
     started = world.tmp / "setup-started"
-    marker = "sleep 30.789"
+    marker = new_marker()
     hook(world, "setup", f'touch "{started}"\n{marker}\nexit 0\n')
     hook(world, "teardown", "exit 0\n")
     opt_in(world)
