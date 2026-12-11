@@ -1,6 +1,6 @@
 """Who rings, and with what (spec decision 6). Only a panel whose flagship is the controller (the main checkout)
-plays fleet sounds: the deep cannon when another ship turns blocked (and, as before, when the controller's own turn
-ends), the cannon when another ship checks in, and "Ahoy, matey" when an agent's merged worktree goes away."""
+plays fleet sounds: thunder when another ship turns blocked (and the deep cannon, as before, when the controller's
+own turn ends), the cannon when another ship checks in, and "Ahoy, matey" when an agent's merged worktree goes away."""
 import subprocess
 from pathlib import Path
 
@@ -9,8 +9,8 @@ import pytest
 from agent_panel.cli import parse_args
 from agent_panel.fleet import Fleet
 from agent_panel.session import Snapshot, slug_dir
-from agent_panel.sound import (AHOY_GAP_S, AHOY_WAV, ATTENTION_GAP_S, ATTENTION_WAV, CANNON_GAP_S, WAV, Attention,
-                               FleetCalls, players)
+from agent_panel.sound import (AHOY_GAP_S, AHOY_WAV, ATTENTION_GAP_S, ATTENTION_WAV, CANNON_GAP_S, THUNDER_WAV, WAV,
+                               Attention, FleetCalls, players)
 from tests.test_fleet import git
 from tests.test_session import make_session
 from tests.test_tree import ag
@@ -31,7 +31,7 @@ def fleet_snap(controller=True, turn_ended=False, landed=(), rex_age=0.0, **ship
 
 
 def calls(fc, *snaps):
-    """Each snapshot's calls, with every deep cannon sounding as asked."""
+    """Each snapshot's calls, with every thunder sounding as asked."""
     out = []
     for s in snaps:
         out.append(fc.update(s))
@@ -55,7 +55,7 @@ def test_a_blocked_call_held_by_the_gap_is_asked_again_not_dropped():
 def test_a_blocked_ring_makes_the_attention_call_wait_out_the_gap():
     from agent_panel.sound import SETTLE_S
     a, out = Attention(), []
-    a.rang(0.0)  # the deep cannon just sounded for a blocked ship
+    a.rang(0.0)  # thunder just sounded for a blocked ship
     t = 0.0
     for sn in [fleet_snap(turn_ended=False)] + [fleet_snap(turn_ended=True)] * 100:
         if a.update(sn, t):
@@ -65,7 +65,7 @@ def test_a_blocked_ring_makes_the_attention_call_wait_out_the_gap():
     assert 0.5 + SETTLE_S < ATTENTION_GAP_S
 
 
-def test_controller_panel_deep_cannon_when_another_ship_blocks():
+def test_controller_panel_thunder_when_another_ship_blocks():
     fc = FleetCalls()
     got = calls(fc, fleet_snap(a=("running", False)), fleet_snap(a=("blocked", False)), fleet_snap(a=("blocked", False)))
     assert got == [set(), {"blocked"}, set()]  # once per episode
@@ -186,7 +186,7 @@ def test_the_baseline_starts_again_after_a_reset():
     assert got == [set(), set(), set()]
 
 
-def test_controller_panel_deep_cannon_when_the_controller_itself_blocks():
+def test_controller_panel_thunder_when_the_controller_itself_blocks():
     def me(status, ended=False, at="c1"):
         s = fleet_snap(turn_ended=ended, a=("running", False))
         s.agents[0].status = status
@@ -204,7 +204,7 @@ def test_controller_panel_deep_cannon_when_the_controller_itself_blocks():
 
 def test_a_ship_blocked_in_rex_does_not_hold_the_controllers_attention_call():
     from agent_panel.sound import waiting_on_user
-    # Its open tool call (the prompt) used to read running and hold the call; blocked rings its own deep cannon.
+    # Its open tool call (the prompt) used to read running and hold the call; blocked sounds its own thunder.
     assert not waiting_on_user(fleet_snap(turn_ended=True, a=("running", False)))
     assert waiting_on_user(fleet_snap(turn_ended=True, a=("blocked", False)))
 
@@ -239,18 +239,28 @@ def test_controller_turn_end_still_deep_cannon_after_settle():
     assert players(True)["deep"].wav == ATTENTION_WAV  # and it plays the deep cannon
 
 
-def test_each_sound_has_its_wav_and_its_own_gap():
+def test_each_sound_has_its_wav_and_its_gap():
     p = players(True, player="true")
-    assert (p["cannon"].wav, p["deep"].wav, p["ahoy"].wav) == (WAV, ATTENTION_WAV, AHOY_WAV)
-    assert (p["cannon"].min_gap_s, p["deep"].min_gap_s, p["ahoy"].min_gap_s) == (CANNON_GAP_S, ATTENTION_GAP_S, AHOY_GAP_S)
+    assert [p[k].wav for k in ("cannon", "deep", "thunder", "ahoy")] == [WAV, ATTENTION_WAV, THUNDER_WAV, AHOY_WAV]
+    assert THUNDER_WAV.exists()
+    assert [p[k].min_gap_s for k in ("cannon", "deep", "thunder", "ahoy")] == \
+        [CANNON_GAP_S, ATTENTION_GAP_S, ATTENTION_GAP_S, AHOY_GAP_S]
 
 
 def test_each_sound_respects_its_gap():
     p = players(True, player="true")
-    assert p["cannon"].boom(0) and p["deep"].boom(0) and p["ahoy"].boom(0)  # one sound never holds another
+    assert p["cannon"].boom(0) and p["deep"].boom(0) and p["ahoy"].boom(0)  # these never hold one another
     assert not p["cannon"].boom(CANNON_GAP_S - 0.1) and p["cannon"].boom(CANNON_GAP_S)
     assert not p["deep"].boom(ATTENTION_GAP_S - 0.1) and p["deep"].boom(ATTENTION_GAP_S)
     assert not p["ahoy"].boom(AHOY_GAP_S - 0.1) and p["ahoy"].boom(AHOY_GAP_S)
+
+
+@pytest.mark.parametrize("first, second", [("thunder", "deep"), ("deep", "thunder")])
+def test_thunder_and_the_deep_cannon_share_one_gap(first, second):
+    p = players(True, player="true")
+    assert p[first].boom(0)
+    assert not p[second].boom(ATTENTION_GAP_S - 0.1)  # the two loud calls never land within the gap
+    assert p[second].boom(ATTENTION_GAP_S) and p["cannon"].boom(1)
 
 
 def test_no_sound_silences_all():
@@ -352,7 +362,7 @@ def test_the_controller_panel_plays_each_fleet_sound_on_its_player():
     from tests.test_effects import CountingBoomer, Stub
 
     def run(controller):
-        cannon, deep, ahoy = CountingBoomer(), CountingBoomer(), CountingBoomer()
+        cannon, deep, thunder, ahoy = CountingBoomer(), CountingBoomer(), CountingBoomer(), CountingBoomer()
         watcher = Stub(fleet_snap(controller, a=("running", False), b=("running", False)),
                        fleet_snap(controller, a=("blocked", False), b=("running", False)),
                        fleet_snap(controller, a=("blocked", False), b=("idle", True)),
@@ -360,15 +370,15 @@ def test_the_controller_panel_plays_each_fleet_sound_on_its_player():
                        fleet_snap(controller, a=("blocked", False), b=("idle", True)))
 
         async def go():
-            app = AgentPanelApp(watcher, Path("/p/demo"), boomer=cannon, attention=deep, ahoy=ahoy)
+            app = AgentPanelApp(watcher, Path("/p/demo"), boomer=cannon, attention=deep, ahoy=ahoy, thunder=thunder)
             async with app.run_test(size=(60, 20)) as pilot:
                 while watcher.n < 6:
                     await pilot.pause(0.1)
         asyncio.run(go())
-        return cannon.calls, deep.calls, ahoy.calls
+        return cannon.calls, deep.calls, thunder.calls, ahoy.calls
 
-    assert run(True) == (1, 1, 1)
-    assert run(False) == (0, 0, 0)  # beside an agent: its own flagship only
+    assert run(True) == (1, 0, 1, 1)  # the blocked ship thunders; the deep cannon stays the attention call's
+    assert run(False) == (0, 0, 0, 0)  # beside an agent: its own flagship only
 
 
 def test_one_worktree_listing_per_rescan(tmp_path, monkeypatch):

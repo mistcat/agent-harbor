@@ -2,8 +2,9 @@
 
 Every panel booms the cannon for its flagship's advisor calls and the deep cannon when its flagship's turn ends
 and it waits on the user (Attention). A controller's panel (its flagship in the main checkout) also plays the
-fleet's sounds (spec decision 6, see FleetCalls): the deep cannon when any ship turns blocked, the controller
-included, the cannon when another ship checks in, and "Ahoy, matey" when an agent's merged work lands."""
+fleet's sounds (spec decision 6, see FleetCalls): thunder when any ship turns blocked, the controller included
+(it sounds like the ship's storm cloud, weather.py), the cannon when another ship checks in, and "Ahoy, matey"
+when an agent's merged work lands."""
 import shutil
 import subprocess
 from pathlib import Path
@@ -13,9 +14,11 @@ from agent_panel.episodes import FORGET_AFTER, BlockedEpisodes  # FORGET_AFTER: 
 ASSETS = Path(__file__).parent / "assets"
 WAV = ASSETS / "cannon.wav"
 ATTENTION_WAV = ASSETS / "attention.wav"  # a deeper cannon with a longer tail
+THUNDER_WAV = ASSETS / "thunder.wav"  # a high crack and a rolling rumble (scripts/make_thunder.py)
 AHOY_WAV = ASSETS / "ahoy.wav"  # a gravelly "Ah-hoy ... may-tee" in the Daniel voice (scripts/make_ahoy.sh)
 CANNON_GAP_S = 2.0  # the cannon (advisor shots and check-ins) never repeats sooner than this
-ATTENTION_GAP_S = 30.0  # the deep cannon (the attention call and blocked ships) never repeats sooner than this
+ATTENTION_GAP_S = 30.0  # the deep cannon (the attention call) and thunder (blocked ships) share this gap: neither
+# sounds sooner than this after either
 AHOY_GAP_S = 10.0  # "Ahoy, matey" never repeats sooner than this
 SETTLE_S = 6.0  # the call waits this long with nothing running, so a controller about to resume stays quiet
 
@@ -31,12 +34,14 @@ class Boomer:
         self.wav = wav
         self.args = args
         self._last: float | None = None
+        self.shares_gap: Boomer | None = None  # another player whose last sound also holds this one for min_gap_s
         self._procs: list[subprocess.Popen] = []
 
     def boom(self, now: float) -> bool:
         if not self.enabled or self.args is None and not self.wav.exists():
             return False
-        if self._last is not None and now - self._last < self.min_gap_s:
+        if any(b is not None and b._last is not None and now - b._last < self.min_gap_s
+               for b in (self, self.shares_gap)):
             return False
         exe = shutil.which(self.player)
         if exe is None:
@@ -52,10 +57,13 @@ class Boomer:
 
 
 def players(enabled: bool, player: str = "afplay") -> dict[str, Boomer]:
-    """The panel's three sounds, each with its own gap so a burst plays once: "cannon", "deep" and "ahoy".
-    --no-sound (enabled=False) silences them all."""
-    return {"cannon": Boomer(enabled, CANNON_GAP_S, player, WAV),
-            "deep": Boomer(enabled, ATTENTION_GAP_S, player, ATTENTION_WAV),
+    """The panel's four sounds, each with its own gap so a burst plays once: "cannon", "deep", "thunder" and "ahoy".
+    The deep cannon and thunder share theirs (as when one deep cannon played both), so the two loud calls never
+    land within ATTENTION_GAP_S of each other. --no-sound (enabled=False) silences them all."""
+    deep = Boomer(enabled, ATTENTION_GAP_S, player, ATTENTION_WAV)
+    thunder = Boomer(enabled, ATTENTION_GAP_S, player, THUNDER_WAV)
+    deep.shares_gap, thunder.shares_gap = thunder, deep
+    return {"cannon": Boomer(enabled, CANNON_GAP_S, player, WAV), "deep": deep, "thunder": thunder,
             "ahoy": Boomer(enabled, AHOY_GAP_S, player, AHOY_WAV)}
 
 
@@ -85,7 +93,7 @@ class Attention:
         self._last: float | None = None
 
     def rang(self, now: float) -> None:
-        """The deep cannon sounded for something else (a blocked ship): a pending ring waits out the gap from it."""
+        """Thunder sounded for a blocked ship: a pending ring waits out the shared gap from it."""
         self._last = now
 
     def update(self, snap, now: float) -> bool:
@@ -114,26 +122,26 @@ class Attention:
 
 class FleetCalls:
     """What the fleet asks of a controller's panel, per snapshot: a set of "blocked" (any ship's Rex status turned
-    blocked, the controller included: the deep cannon), "checkin" (another ship's turn ended: the cannon) and "landed" (an agent's
+    blocked, the controller included: thunder), "checkin" (another ship's turn ended: the cannon) and "landed" (an agent's
     merged worktree went away: "Ahoy, matey"). Pure: feed it snapshots.
 
     A panel beside an agent (snap.controller False) gets nothing. The baseline is the first snapshot that carries a
     Rex read (snap.rex_age set; the read lands in the background, after the panel's first snapshot): every ship
     seen up to then, and every blocked episode it shows, is quiet, so a panel opening on a fleet already blocked or
     idle stays quiet. Until then a known ship's check-in still rings, so a panel without Rex keeps its cannon. A
-    ship that joins after the baseline already blocked rings the deep cannon, and one that joins with its turn
+    ship that joins after the baseline already blocked sounds thunder, and one that joins with its turn
     already ended checks in, once each. A ship that drops out of a snapshot and returns (a failed worktree listing,
     a stale Rex read) hasn't joined, unless it landed or stayed away FORGET_AFTER snapshots: then a ship with its
     name is a new one (a worktree name reused). Which blocked episodes began is episodes.BlockedEpisodes' to say
     (the same updated_at is the same episode, across a failed Rex read or a ship missing from a snapshot).
     "blocked" is asked for on every snapshot until
-    `blocked_rang()` says the deep cannon sounded (its gap can hold it), or until no unannounced episode is still
+    `blocked_rang()` says thunder sounded (the shared gap can hold it), or until no unannounced episode is still
     blocked."""
 
     def __init__(self):
         self._ended: dict[str, bool] = {}
         self._episodes = BlockedEpisodes()
-        self._unrung: set[str] = set()  # ships with a blocked episode the deep cannon hasn't announced yet
+        self._unrung: set[str] = set()  # ships with a blocked episode thunder hasn't announced yet
         self._started = False  # the baseline (the first snapshot with a Rex read) has been seen
         self._seen: set[str] = set()  # every ship key seen so far: one that drops out and returns hasn't joined
         self._missing: dict[str, int] = {}  # seen ships absent from the latest snapshots: how many in a row

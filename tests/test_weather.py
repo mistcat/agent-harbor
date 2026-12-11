@@ -324,7 +324,7 @@ def test_weather_lifts_a_flag_with_room_and_no_weather_lifts_none():
 # ---- live wiring (app.py): lightning on a block seen live, fog when Rex is stale, the sun or moon by the clock ----
 
 def test_a_block_is_new_only_when_it_begins_live():
-    """episodes.BlockedEpisodes, which the deep cannon and the lightning both use. A ship already blocked at the
+    """episodes.BlockedEpisodes, which thunder and the lightning both use. A ship already blocked at the
     panel's first Rex read is the baseline (trap a); a kept read across failed reads is the same episode (trap b); so
     is one across a snapshot that misses the ship, until it has been gone FORGET_AFTER snapshots."""
     from agent_panel.episodes import FORGET_AFTER, BlockedEpisodes

@@ -461,7 +461,7 @@ def test_one_checkin_per_turn_end_whatever_the_order(tmp_path, order):
 
 
 def test_a_reconnect_or_a_fallback_rings_nothing_again(tmp_path):
-    """beta is blocked when the panel starts (quiet), alpha blocks after: one deep cannon. Then the stream dies, the
+    """beta is blocked when the panel starts (quiet), alpha blocks after: one thunder. Then the stream dies, the
     panel polls, and the stream comes back: no sound and no log line again."""
     root, cfg, run, clock, live, poll, rang, logged = consumers(
         tmp_path, {"beta": ship_status("blocked", at(0), "question", "Old?")})

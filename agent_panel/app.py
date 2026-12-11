@@ -168,13 +168,14 @@ class AgentPanelApp(App):
 
     def __init__(self, watcher: Watcher | Fleet | None, waiting_dir: Path, boomer: Boomer | None = None, captain: bool = True,
                  keep_done: float = KEEP_DONE_S, attention: Boomer | None = None, pinned: str | None = None,
-                 ahoy: Boomer | None = None):
+                 ahoy: Boomer | None = None, thunder: Boomer | None = None):
         super().__init__()
         self.pinned = pinned
         self.attention = Attention()
         self.attention_player = attention if attention is not None else Boomer(False)  # the deep cannon
         self.fleet_calls = FleetCalls()
         self.ahoy_player = ahoy if ahoy is not None else Boomer(False)
+        self.thunder_player = thunder if thunder is not None else Boomer(False)  # blocked ships
         self.keep_done = keep_done
         self.captain = captain
         self.boomer = boomer if boomer is not None else Boomer(True)
@@ -262,11 +263,11 @@ class AgentPanelApp(App):
         self.boomer.boom(time.monotonic())
 
     def play_fleet(self, calls: set[str]) -> None:
-        """A controller's fleet sounds (spec decision 6): blocked -> deep cannon, check-in -> cannon, landed -> ahoy.
-        A blocked call the deep cannon's gap holds back is asked for again next poll, and one that sounds makes
-        the attention call wait out the gap too, so neither drops the other."""
+        """A controller's fleet sounds (spec decision 6): blocked -> thunder, check-in -> cannon, landed -> ahoy.
+        A blocked call the shared gap holds back (sound.players) is asked for again next poll, and one that sounds
+        makes the attention call wait out the gap too, so neither drops the other."""
         now = time.monotonic()
-        if "blocked" in calls and self.attention_player.boom(now):
+        if "blocked" in calls and self.thunder_player.boom(now):
             self.fleet_calls.blocked_rang()
             self.attention.rang(now)
         if "checkin" in calls:

@@ -49,7 +49,8 @@ def main(argv: list[str] | None = None) -> int:
     sounds = players(not args.no_sound)
     try:
         AgentPanelApp(watcher, cwd, sounds["cannon"], captain=not args.no_captain, keep_done=args.keep_done,
-                     attention=sounds["deep"], ahoy=sounds["ahoy"], pinned=args.session).run()
+                     attention=sounds["deep"], ahoy=sounds["ahoy"], thunder=sounds["thunder"],
+                     pinned=args.session).run()
     finally:
         watcher.rex.stop()  # the stream child goes with the panel (the app stops it too, on unmount)
     return 0

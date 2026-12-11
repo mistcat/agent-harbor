@@ -273,7 +273,7 @@ def test_a_failed_read_mid_episode_neither_drops_the_flag_nor_rings_again(tmp_pa
             rang.append(step)
             calls.blocked_rang()
         clock[0] += BACKOFF_S
-    assert rang == [0]  # one deep cannon for the one episode
+    assert rang == [0]  # one thunder for the one episode
 
 
 # ---- Every ship __ships lists has a row (Task 4) ----
@@ -633,7 +633,7 @@ def test_child_records_do_not_drive_state(tmp_path):
 
 def test_a_ship_blocked_when_the_panel_starts_stays_silent_through_a_late_read(tmp_path):
     """Startup as in the real panel: the first poll has no Rex read yet, the next one finds alpha blocked and beta
-    (no transcript) blocked at its trust prompt. Both were blocked before the panel started: no deep cannon."""
+    (no transcript) blocked at its trust prompt. Both were blocked before the panel started: no thunder."""
     root, (alpha, beta) = repo_with_worktrees(tmp_path)
     cfg = tmp_path / "cfg"
     for p, sid in ((root, "ctrl"), (alpha, "sa")):
