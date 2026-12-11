@@ -1,0 +1,112 @@
+"""Synthesize the blocked-ship thunderclap, stdlib only. Run: python3 scripts/make_thunder.py
+
+A sharp crack (bright noise with a few crackling re-strikes, gone in about a tenth of a second), then a low rumble
+that rolls: low-passed noise under a handful of swells that come later and softer, fading to silence by the end.
+The rumble keeps a band around 100-300 Hz as well as its deep body, so a laptop speaker still carries it.
+
+  python3 scripts/make_thunder.py                  # writes agent_panel/assets/thunder.wav (the chosen variant)
+  python3 scripts/make_thunder.py --candidates DIR # writes DIR/thunder-a.wav, -b and -c to compare by ear
+"""
+import argparse
+import math
+import random
+import struct
+import wave
+from pathlib import Path
+
+RATE = 22050
+ASSETS = Path(__file__).resolve().parent.parent / "agent_panel" / "assets"
+
+# Each variant: total length; the crack (its decay, and how many crackles follow it over how long); the rumble (its
+# weight under the crack, its low-pass in Hz for the body and the upper band, and its swells as (start, rise, fall,
+# weight)).
+VARIANTS = {
+    "a": dict(seconds=2.6, seed=3, crack_tau=0.018, rumble=0.55, crackles=5, crackle_span=0.12,
+              body_hz=70, band_hz=260, band=0.55,
+              swells=[(0.02, 0.04, 0.35, 1.0), (0.45, 0.10, 0.45, 0.55), (1.10, 0.15, 0.55, 0.30)]),
+    "b": dict(seconds=3.6, seed=5, crack_tau=0.025, rumble=0.6, crackles=7, crackle_span=0.18,
+              body_hz=60, band_hz=220, band=0.45,
+              swells=[(0.06, 0.08, 0.30, 0.7), (0.35, 0.20, 0.60, 1.0), (1.20, 0.25, 0.70, 0.6),
+                      (2.10, 0.30, 0.60, 0.30)]),
+    "c": dict(seconds=4.4, seed=9, crack_tau=0.035, rumble=0.7, crackles=4, crackle_span=0.25,
+              body_hz=45, band_hz=180, band=0.35,
+              swells=[(0.10, 0.15, 0.50, 0.8), (0.60, 0.30, 0.80, 1.0), (1.60, 0.35, 0.90, 0.7),
+                      (2.70, 0.40, 0.80, 0.35)]),
+}
+CHOSEN = "b"  # what main() writes to assets; set by ear from the candidates
+
+
+def lowpass(xs: list[float], hz: float, passes: int = 2) -> list[float]:
+    """A one-pole low-pass run `passes` times (a steeper slope), each pass scaled back to the input's peak."""
+    a = 1 - math.exp(-2 * math.pi * hz / RATE)
+    for _ in range(passes):
+        y, out = 0.0, []
+        for x in xs:
+            y += a * (x - y)
+            out.append(y)
+        xs = normalized(out)
+    return xs
+
+
+def normalized(xs: list[float]) -> list[float]:
+    peak = max(abs(x) for x in xs) or 1.0
+    return [x / peak for x in xs]
+
+
+def swell(t: float, start: float, rise: float, fall: float) -> float:
+    """0 before `start`, up to 1 over `rise` seconds, then an exponential fall."""
+    if t < start:
+        return 0.0
+    if t < start + rise:
+        return math.sin(0.5 * math.pi * (t - start) / rise)
+    return math.exp(-(t - start - rise) / fall)
+
+
+def thunder(v: dict) -> list[float]:
+    rng = random.Random(v["seed"])
+    n = int(RATE * v["seconds"])
+    white = [rng.uniform(-1, 1) for _ in range(n)]
+    # The crack: the noise minus its own low end (bright), decaying in tens of milliseconds, plus short crackles,
+    # each a smaller re-strike at a random moment inside the crack's span.
+    bright = [w - lo for w, lo in zip(white, lowpass(white, 900, passes=1))]
+    strikes = [(0.0, 1.0)] + [(rng.uniform(0.01, v["crackle_span"]), rng.uniform(0.2, 0.6))
+                              for _ in range(v["crackles"])]
+    rumble_noise = [rng.uniform(-1, 1) for _ in range(n)]
+    body = lowpass(rumble_noise, v["body_hz"], passes=3)
+    band = lowpass(rumble_noise, v["band_hz"], passes=2)
+    crack, roll = [], []
+    for i in range(n):
+        t = i / RATE
+        crack.append(bright[i] * sum(w * math.exp(-(t - s) / v["crack_tau"]) for s, w in strikes if t >= s))
+        roll.append((body[i] + v["band"] * band[i]) * sum(w * swell(t, s, r, f) for s, r, f, w in v["swells"]))
+    # Each part to a peak of 1, then mixed: the crack is the loudest moment and the rumble sits under it.
+    out = [c + v["rumble"] * r for c, r in zip(normalized(crack), normalized(roll))]
+    fade = int(RATE * 0.3)  # end on silence, never a click
+    for i in range(fade):
+        out[n - fade + i] *= 1 - (i + 1) / fade
+    return out
+
+
+def write(path: Path, samples: list[float]) -> None:
+    peak = max(abs(s) for s in samples)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(RATE)
+        w.writeframes(b"".join(struct.pack("<h", int(s / peak * 30000)) for s in samples))
+
+
+def main(argv: list[str] | None = None) -> None:
+    p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    p.add_argument("--candidates", type=Path, help="write every variant here as thunder-<name>.wav instead")
+    args = p.parse_args(argv)
+    if args.candidates:
+        for name, v in VARIANTS.items():
+            write(args.candidates / f"thunder-{name}.wav", thunder(v))
+    else:
+        write(ASSETS / "thunder.wav", thunder(VARIANTS[CHOSEN]))
+
+
+if __name__ == "__main__":
+    main()

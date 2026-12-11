@@ -1,0 +1,47 @@
+"""The thunderclap generator (scripts/make_thunder.py): a crack first, a rumble after it, silence at the end."""
+import importlib.util
+import math
+import wave
+from pathlib import Path
+
+import pytest
+
+SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "make_thunder.py"
+spec = importlib.util.spec_from_file_location("make_thunder", SCRIPT)
+make_thunder = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(make_thunder)
+RATE = make_thunder.RATE
+
+
+def rms(xs):
+    return math.sqrt(sum(x * x for x in xs) / len(xs))
+
+
+@pytest.fixture(scope="module")
+def rendered():
+    return {name: make_thunder.thunder(v) for name, v in make_thunder.VARIANTS.items()}
+
+
+def test_each_variant_has_its_length_and_ends_silent(rendered):
+    for name, xs in rendered.items():
+        assert len(xs) == int(RATE * make_thunder.VARIANTS[name]["seconds"])
+        assert xs[-1] == 0.0  # the fade lands on silence: no click as the player stops
+
+
+def test_the_crack_is_the_loudest_moment_and_the_rumble_rolls_on(rendered):
+    for name, xs in rendered.items():
+        peak = max(abs(x) for x in xs)
+        assert max(abs(x) for x in xs[: int(RATE * 0.3)]) == peak, name  # the crack, not a later swell, peaks
+        assert rms(xs[int(RATE * 1.0): int(RATE * 1.5)]) > 0.05 * peak, name  # still rumbling a second in
+
+
+def test_same_seed_same_sound(rendered):
+    assert make_thunder.thunder(make_thunder.VARIANTS["a"]) == rendered["a"]
+
+
+def test_candidates_write_one_wav_each(tmp_path):
+    make_thunder.main(["--candidates", str(tmp_path)])
+    for name, v in make_thunder.VARIANTS.items():
+        with wave.open(str(tmp_path / f"thunder-{name}.wav")) as w:
+            assert (w.getnchannels(), w.getsampwidth(), w.getframerate()) == (1, 2, RATE)
+            assert w.getnframes() == int(RATE * v["seconds"])
