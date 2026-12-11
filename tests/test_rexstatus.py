@@ -14,6 +14,7 @@ from agent_panel.fleet import Fleet
 from agent_panel.queuedata import UNREAD
 from agent_panel.rexstatus import BACKOFF_S, REFRESH_S, STALE_S, TIMEOUT_S, RexStatus
 from agent_panel.sound import FleetCalls
+from tests.helpers import fed
 from tests.test_fleet import flotilla, git, repo_with_worktrees
 
 EXE = "/opt/bin/agent-session"
@@ -262,7 +263,7 @@ def test_a_failed_read_mid_episode_neither_drops_the_flag_nor_rings_again(tmp_pa
     clock = [100.0]
     rex = RexStatus(runner=SeqRunner(calm, first, None, first), exe=EXE, background=False, clock=lambda: clock[0])
     fleet = Fleet(root, cfg, rex=rex)
-    calls = FleetCalls()
+    calls = fed(FleetCalls())
     calls.update(fleet.poll())  # the first snapshot with a Rex read: the baseline
     clock[0] += REFRESH_S
     rang = []
@@ -358,7 +359,7 @@ def test_ship_without_transcript_first_seen_blocked_has_row_and_flag(tmp_path):
     assert (b.status, b.blocked_kind, b.blocked_msg) == ("blocked", "question", "Trust this folder?")
     row = next(line for line in render_tree(snap.agents, 60, 0, None).plain.split("\n") if "beta" in line)
     assert BLOCKED_FLAG in row
-    assert FleetCalls().update(snap) == set()  # the panel's first snapshot is the baseline
+    assert fed(FleetCalls()).update(snap) == set()  # the panel's first snapshot is the baseline
 
 
 def test_closed_ship_without_transcript_gets_a_row(tmp_path):
@@ -641,7 +642,7 @@ def test_a_ship_blocked_when_the_panel_starts_stays_silent_through_a_late_read(t
     out = ships_json(root, {"alpha": alpha, "beta": beta}, {"alpha": blocked(), "beta": blocked("permission")})
     clock = [100.0]
     rex = RexStatus(runner=SeqRunner(None, out), exe=EXE, background=False, clock=lambda: clock[0])
-    fleet, fc = Fleet(root, cfg, rex=rex), FleetCalls()
+    fleet, fc = Fleet(root, cfg, rex=rex), fed(FleetCalls())
     assert fc.update(fleet.poll()) == set()
     clock[0] += BACKOFF_S
     snap = fleet.poll()

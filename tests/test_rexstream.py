@@ -13,6 +13,7 @@ from agent_panel.fleet import Fleet
 from agent_panel.rexstatus import REFRESH_S, STALE_S, RexStatus
 from agent_panel.rexstream import (BACKOFF_S, HELLO_WAIT_S, RESNAP_MIN_S, RESYNC_S, SILENT_S, STABLE_S, RexLive,
                                    Stream, watch_argv)
+from agent_panel.fleetevents import FleetEvents
 from agent_panel.shipslog import ShipsLog
 from agent_panel.sound import FleetCalls
 from tests.test_fleet import flotilla, repo_with_worktrees
@@ -406,13 +407,15 @@ def test_rexlive_has_every_name_fleet_uses():
 def consumers(tmp_path, statuses):
     root, cfg, run, clock, live = make(tmp_path, statuses)
     fleet = Fleet(root, cfg, rex=live)
-    calls, log = FleetCalls(), ShipsLog()
+    events, calls, log = FleetEvents(), FleetCalls(), ShipsLog()  # as the app wires them: one FleetEvents
     rang, logged = [], []
 
     def poll():
         snap = fleet.poll()
-        rang.append(calls.update(snap))
-        logged.extend(e.kind for e in log.update(snap, time.time()))
+        now = time.time()
+        ev = events.update(snap, now)
+        rang.append(calls.update(snap, ev))
+        logged.extend(e.kind for e in log.update(snap, now, ev))
         if "blocked" in rang[-1]:
             calls.blocked_rang()
         return snap
