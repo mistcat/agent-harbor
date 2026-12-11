@@ -178,6 +178,21 @@ def test_check_ins_with_no_perch_free_wait_for_one_and_launch_when_it_frees():
     assert nxt.slot == first.slot and nxt.age == 0
 
 
+def test_a_check_in_waits_out_three_gulls_from_the_far_side_of_a_wide_harbor():
+    """The longest a perch is held: three gulls from ships at the far end of a 200-column harbor. A fourth check-in
+    still flies once the first perch frees."""
+    agents, boats, ships = crowd_harbor(12, 200, 30)
+    for s in ships:
+        boats[f"{s}/main"].x = 192.0
+    flock = flying(agents, boats, ships[:PERCHES + 1], 200, 30)
+    assert len(flock.gulls) == PERCHES and len(flock.waiting) == 1
+    for f in range(1, WAIT_FRAMES + 1):
+        on(flock, agents, boats, f, 200, 30)
+        if not flock.waiting:
+            break
+    assert [g.ship for g in flock.gulls][-1] == ships[PERCHES]
+
+
 def test_a_check_in_waits_at_most_wait_frames_for_a_perch():
     agents, boats, ships = crowd_harbor()
     flock = flying(agents, boats, ships[:PERCHES + 1], 120, 30)

@@ -247,7 +247,8 @@ class AgentPanelApp(App):
         if self.snapshot:
             self.play_calls(self.snapshot, time.monotonic())
             self.lightning.update(self.snapshot, time.monotonic())
-        gulls = self.flock.busy() and self.query_one("#harbor", Static).display  # a hidden harbor's gulls: no hurry
+        # A hidden harbor's gulls: no hurry. (query, not query_one: a timer can fire during shutdown.)
+        gulls = self.flock.busy() and any(w.display for w in self.query("#harbor"))
         self.set_fps(10 if self.shots or self.flash or gulls
                      or self.lightning.busy(time.monotonic(), 1 / self._fps)
                      else fps_for(self.snapshot.agents) if self.snapshot else 2)
@@ -410,12 +411,13 @@ class AgentPanelApp(App):
         width = self.size.width
         self.boats, _ = layout(agents, width, rows, self.boats)
         step(self.boats, agents, self._dt, width)
+        lab = labelled(agents, width, rows)
         if self.flock.busy():  # after the boats move: launched from, and perched on, the masts as this frame draws them
-            self.flock.repoint(agents, self.boats, width, rows, labelled(agents, width, rows), self.frame, self.captain)
+            self.flock.repoint(agents, self.boats, width, rows, lab, self.frame, self.captain)
         snap = self.snapshot
         weather = Weather(hour=local_hour(), fog=snap is not None and rex_stale(snap), lit=self._lit)
         self._show(harbor, render_harbor(agents, self.boats, width, rows, self.frame, self.shots, self.flash > 0,
-                                         self.captain, coal, weather=weather, gulls=self.flock.gulls))
+                                         self.captain, coal, weather=weather, gulls=self.flock.gulls, lab=lab))
 
     def _show(self, widget: Static, text: Text) -> None:
         if self._shown.get(widget.id) != text:

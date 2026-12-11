@@ -25,7 +25,8 @@ GULL_W = 3  # cells
 PERCHES = 3  # the most gulls by the flagship's mast at once
 PERCH_STEP = GULL_W + 1  # columns between perches: a cell apart
 WAIT_CAP = 3  # check-ins waiting for a free perch; more are dropped
-WAIT_FRAMES = 30  # frames a check-in waits for one (3 s at 10 fps) before it is dropped: never a gull long after
+WAIT_FRAMES = 120  # frames a check-in waits for one (12 s at 10 fps; a gull from 200 columns off holds its perch
+#                    about 110) before it is dropped: never a gull long after its news
 FLAP_FRAMES = 2  # frames per wing beat
 WINGS_UP = "\\,/"  # each GULL_W cells, with no blanks
 WINGS_DOWN = "/'\\"
@@ -103,7 +104,8 @@ def perches(main: Boat, a: Agent | None, active: set[str], height: int, width: i
 
 def _fits(x: int, y: int, height: int, width: int, taken: set[int]) -> bool:
     left = x - GULL_W // 2
-    return 1 <= y <= height - 1 and 0 <= left and left + GULL_W <= width and taken.isdisjoint(range(left, left + GULL_W))
+    cols = range(left, left + GULL_W)
+    return 1 <= y <= height - 1 and 0 <= left and cols.stop <= width and taken.isdisjoint(cols)
 
 
 def takeoff(src: Boat, a: Agent | None, active: set[str], height: int, width: int, lab: bool,
