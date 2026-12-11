@@ -9,6 +9,7 @@ from agent_panel.band import (MORE_HINT, YOUR_TURN_CAP, band_rows, render_your_t
                               your_turn_min_rows, your_turn_rows)
 from agent_panel.session import Snapshot
 from tests.test_app import OneSnapshot
+from tests.helpers import polled
 from tests.test_tree import ag
 
 NOW = 1_796_668_800.0  # 2026-12-07T18:40:00Z
@@ -116,16 +117,29 @@ def test_the_budget():
 
 # ---- the app ----
 
+def read_app(app):
+    band, turn, harbor, tree = (app.query_one(q) for q in ("#band", "#yourturn", "#harbor", "#tree"))
+    return {"band": band.display, "band_h": band.size.height, "turn": str(turn.content),
+            "harbor": harbor.display, "harbor_h": harbor.size.height, "tree": str(tree.content),
+            "upnext": app.query_one("#upnext").display, "log": app.query_one("#log").display,
+            "turn_w": turn.size.width, "width": app.size.width}
+
+
 def run_app(s, size):
+    return sweep_app(s, size[0], [size[1]])[0]
+
+
+def sweep_app(s, width, heights):
+    """read_app at each height in turn: one app, resized to each and polled again there."""
     async def go():
         app = AgentPanelApp(OneSnapshot(s), Path("/proj/demo"))
-        async with app.run_test(size=size) as pilot:
-            await pilot.pause(0.7)
-            band, turn, harbor, tree = (app.query_one(q) for q in ("#band", "#yourturn", "#harbor", "#tree"))
-            return {"band": band.display, "band_h": band.size.height, "turn": str(turn.content),
-                    "harbor": harbor.display, "harbor_h": harbor.size.height, "tree": str(tree.content),
-                    "upnext": app.query_one("#upnext").display, "log": app.query_one("#log").display,
-                    "turn_w": turn.size.width, "width": app.size.width}
+        async with app.run_test(size=(width, heights[0])) as pilot:
+            out = []
+            for h in heights:
+                await pilot.resize_terminal(width, h)
+                await polled(pilot)
+                out.append(read_app(app))
+            return out
     return asyncio.run(go())
 
 
@@ -171,7 +185,7 @@ def test_up_next_has_its_place_directly_above_the_band():
     async def go():
         app = AgentPanelApp(OneSnapshot(snap([ag("main", None, 0, "main")])), Path("/proj/demo"))
         async with app.run_test(size=(80, 24)) as pilot:
-            await pilot.pause(0.3)
+            await polled(pilot)
             ids = [w.id for w in app.screen.children]
             return ids, app.query_one("#upnext").display, str(app.query_one("#upnext").content)
     ids, shown, text = asyncio.run(go())
@@ -264,7 +278,7 @@ def test_no_height_shows_the_band_and_the_next_one_up_hides_it():
         first = shown.index(True)
         assert all(shown[first:]), (minimum, want, shown)
     heights = range(1 + 1 + 2, 1 + 1 + MIN_HARBOR_ROWS + 6)
-    states = [run_app(snap([ag("main", None, 0, "main")], [ask(1, "x", 5), ask(2, "y", 4)]), (80, h)) for h in heights]
+    states = sweep_app(snap([ag("main", None, 0, "main")], [ask(1, "x", 5), ask(2, "y", 4)]), 80, heights)
     seen = [o["band"] for o in states]
     assert all(seen[seen.index(True):]), seen
     for o in states:  # the harbor shows only with its 8 rows, beside a band that has its minimum
@@ -310,10 +324,11 @@ def test_an_empty_box_never_hides_the_harbor():
 
 def test_the_edges_in_the_app_with_and_without_items():
     H = MIN_HARBOR_ROWS
-    for left in range(1, H + 5):
-        height = 1 + 1 + left
-        empty = run_app(snap([ag("main", None, 0, "main")], []), (80, height))
-        full = run_app(snap([ag("main", None, 0, "main")], [ask(1, "x", 5), ask(2, "y", 4)]), (80, height))
+    lefts = range(1, H + 5)
+    empties = sweep_app(snap([ag("main", None, 0, "main")], []), 80, [1 + 1 + left for left in lefts])
+    fulls = sweep_app(snap([ag("main", None, 0, "main")], [ask(1, "x", 5), ask(2, "y", 4)]), 80,
+                      [1 + 1 + left for left in lefts])
+    for left, empty, full in zip(lefts, empties, fulls):
         if H <= left < H + 2:  # the harbor fits alone: an empty box hides, a full one takes the rows
             assert not empty["band"] and empty["harbor_h"] == left, left
             assert full["band"] and not full["harbor"], left
@@ -432,8 +447,8 @@ def test_wide_second_lines_never_cost_the_harbor_its_rows():
              for i in range(5)]
     agents = [ag("main", None, 0, "main", status="idle"), *ships]
     rows = len(agents)
-    for height in range(1 + rows + MIN_HARBOR_ROWS, 1 + rows + MIN_HARBOR_ROWS + 7):
-        out = run_app(snap(agents, []), (80, height))
+    heights = range(1 + rows + MIN_HARBOR_ROWS, 1 + rows + MIN_HARBOR_ROWS + 7)
+    for height, out in zip(heights, sweep_app(snap(agents, []), 80, heights)):
         assert out["harbor"] and out["harbor_h"] >= MIN_HARBOR_ROWS, (height, out["harbor_h"])
         assert out["tree"].count("\n") + 1 + out["harbor_h"] + out["band_h"] * out["band"] + 1 <= height
     assert "↳" in out["tree"]  # at the tallest, the second lines have room

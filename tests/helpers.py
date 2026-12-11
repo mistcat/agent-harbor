@@ -68,3 +68,14 @@ class Fed:
 
 def fed(consumer):
     return Fed(consumer)
+
+
+# ---- the panel app under Textual's pilot: poll it, don't wait for its timer ----
+
+async def polled(pilot, polls=1):
+    """Poll the app `polls` times, as its POLL_S timer would (each poll reads the watcher, then paints), then wait for
+    the screen to take the last paint. In place of a fixed pause for the timer: no wall time, so no load to outrun.
+    The app has already polled once by the time run_test hands over the pilot (on_mount)."""
+    for _ in range(polls):
+        pilot.app.poll()
+    await pilot.pause()

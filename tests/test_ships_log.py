@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 
 from agent_panel.session import Snapshot
 from agent_panel.shipslog import LOG_CAP, LOG_KEEP, ShipsLog, log_min_rows, log_rows, render_log
-from tests.helpers import fed
+from tests.helpers import fed, polled
 from tests.test_tree import ag
 
 NOW = 1_796_668_800.0  # 2026-12-07T18:40:00Z
@@ -292,22 +292,43 @@ def fleet(*ships, todo=(), landed=()):
                     landed=tuple(landed), rex_age=0.0, todo=tuple(todo))
 
 
-def run_app(watcher, size, resize=None, pause=1.2):
+def read_app(app):
+    q = app.query_one
+    return {"band": q("#band").display, "band_h": q("#band").size.height,
+            "turn": str(q("#yourturn").content), "turn_w": q("#yourturn").size.width,
+            "turn_y": q("#yourturn").region.y, "log": q("#log").display, "log_y": q("#log").region.y,
+            "log_text": str(q("#log").content), "log_w": q("#log").outer_size.width,
+            "log_x": q("#log").region.x, "log_h": q("#log").size.height,
+            "harbor": q("#harbor").display, "harbor_h": q("#harbor").size.height,
+            "tree": str(q("#tree").content), "width": app.size.width}
+
+
+def run_app(watcher, size, resize=None, polls=2):
+    """read_app after `polls` more polls than the one on mount (a Seq's later snapshots arrive), and after one more
+    once resized to `resize`."""
     async def go():
         app = AgentPanelApp(watcher, Path("/proj/demo"))
         async with app.run_test(size=size) as pilot:
-            await pilot.pause(pause)
+            await polled(pilot, polls)
             if resize:
                 await pilot.resize_terminal(*resize)
-                await pilot.pause(0.6)
-            q = app.query_one
-            return {"band": q("#band").display, "band_h": q("#band").size.height,
-                    "turn": str(q("#yourturn").content), "turn_w": q("#yourturn").size.width,
-                    "turn_y": q("#yourturn").region.y, "log": q("#log").display, "log_y": q("#log").region.y,
-                    "log_text": str(q("#log").content), "log_w": q("#log").outer_size.width,
-                    "log_x": q("#log").region.x, "log_h": q("#log").size.height,
-                    "harbor": q("#harbor").display, "harbor_h": q("#harbor").size.height,
-                    "tree": str(q("#tree").content), "width": app.size.width}
+                await polled(pilot)
+            return read_app(app)
+    return asyncio.run(go())
+
+
+def sweep_app(watcher, width, heights, polls=2):
+    """read_app at each height in turn: one app, `polls` polls in, then resized to each and polled again there."""
+    async def go():
+        app = AgentPanelApp(watcher, Path("/proj/demo"))
+        async with app.run_test(size=(width, heights[0])) as pilot:
+            await polled(pilot, polls)
+            out = []
+            for h in heights:
+                await pilot.resize_terminal(width, h)
+                await polled(pilot)
+                out.append(read_app(app))
+            return out
     return asyncio.run(go())
 
 
@@ -360,12 +381,12 @@ def test_an_agents_panel_has_no_log():
 def test_the_log_never_costs_the_harbor_or_the_table():
     """Nate's rule: only Your turn's items take the harbor's rows; the log never does, with events or without."""
     ticks = [{"id": f"t{i}", "line": f"ask {i}", "added_at": iso(time.time() - 100 - i)} for i in range(2)]
+    heights = range(6, 24)
     for width in (80, 120):
-        for height in range(6, 24):
-            bare = run_app(Seq(fleet(ship("a1"), ship("a2"), todo=ticks)), (width, height), pause=0.7)
-            logged = run_app(Seq(fleet(ship("a1"), ship("a2"), todo=ticks),
-                                 fleet(ship("a1"), ship("a2"), todo=ticks, landed=("x1", "x2", "x3"))),
-                             (width, height), pause=0.7)
+        bares = sweep_app(Seq(fleet(ship("a1"), ship("a2"), todo=ticks)), width, heights)
+        loggeds = sweep_app(Seq(fleet(ship("a1"), ship("a2"), todo=ticks),
+                                fleet(ship("a1"), ship("a2"), todo=ticks, landed=("x1", "x2", "x3"))), width, heights)
+        for height, bare, logged in zip(heights, bares, loggeds):
             assert logged["harbor"] == bare["harbor"], (width, height)
             assert not logged["harbor"] or logged["harbor_h"] >= MIN_HARBOR_ROWS
             assert logged["tree"] == bare["tree"], (width, height)

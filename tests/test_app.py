@@ -4,7 +4,7 @@ from pathlib import Path
 
 from agent_panel.app import AgentPanelApp
 from agent_panel.session import Watcher
-from tests.helpers import agent_call, assistant, write_jsonl
+from tests.helpers import agent_call, assistant, polled, write_jsonl
 from tests.test_session import add_sub, make_session
 
 
@@ -182,19 +182,39 @@ def test_tree_line_budget_is_unlimited_before_layout():
 
 # ---- Up next (fleet queue Phase B, Task 15): a full-width row above the band, on a controller's panel ----
 
-def run_panel(snap, size, pause=0.7):
+def read_panel(app):
+    q = app.query_one
+    return {"upnext": q("#upnext").display, "upnext_h": q("#upnext").size.height,
+            "upnext_y": q("#upnext").region.y, "band": q("#band").display, "band_h": q("#band").size.height,
+            "band_y": q("#band").region.y, "text": str(q("#upnext").content), "tree": str(q("#tree").content),
+            "tree_h": q("#tree").size.height, "turn": str(q("#yourturn").content),
+            "harbor": q("#harbor").display, "harbor_h": q("#harbor").size.height}
+
+
+def run_panel(snap, size):
+    """read_panel once the app has polled its snapshot."""
     from agent_panel.queuedata import UpNextView  # noqa: F401  (the snapshot carries one)
 
     async def go():
         app = AgentPanelApp(OneSnapshot(snap), Path("/proj/demo"))
         async with app.run_test(size=size) as pilot:
-            await pilot.pause(pause)
-            q = app.query_one
-            return {"upnext": q("#upnext").display, "upnext_h": q("#upnext").size.height,
-                    "upnext_y": q("#upnext").region.y, "band": q("#band").display, "band_h": q("#band").size.height,
-                    "band_y": q("#band").region.y, "text": str(q("#upnext").content), "tree": str(q("#tree").content),
-                    "tree_h": q("#tree").size.height, "turn": str(q("#yourturn").content),
-                    "harbor": q("#harbor").display, "harbor_h": q("#harbor").size.height}
+            await polled(pilot)
+            return read_panel(app)
+    return run(go())
+
+
+def sweep_panel(snap, width, heights, read=read_panel):
+    """`read` at each height in turn: one app, resized to each and polled again there (as a fresh app at that size
+    would paint on its first poll)."""
+    async def go():
+        app = AgentPanelApp(OneSnapshot(snap), Path("/proj/demo"))
+        async with app.run_test(size=(width, heights[0])) as pilot:
+            out = []
+            for h in heights:
+                await pilot.resize_terminal(width, h)
+                await polled(pilot)
+                out.append(read(app))
+            return out
     return run(go())
 
 
@@ -240,11 +260,12 @@ def test_up_next_never_costs_the_harbor_the_table_or_the_band():
     ships = [ag(f"s{i}/main", None, 0, f"s{i}", status="idle", ship=f"s{i}", worktree=f"s{i}") for i in range(2)]
     agents = [ag("main", None, 0, "main", status="idle"), *ships]
     queue = view(items=tuple(item(f"feat-{n}", "T") for n in range(5)))
+    heights = range(6, 30)
     for width in (80, 120):
         for todo in ((), asks):
-            for height in range(6, 30):
-                bare = run_panel(controller_snap(None, todo, agents), (width, height), pause=0.4)
-                with_q = run_panel(controller_snap(queue, todo, agents), (width, height), pause=0.4)
+            bares = sweep_panel(controller_snap(None, todo, agents), width, heights)
+            with_qs = sweep_panel(controller_snap(queue, todo, agents), width, heights)
+            for height, bare, with_q in zip(heights, bares, with_qs):
                 key = (width, bool(todo), height)
                 assert with_q["tree"] == bare["tree"], key
                 assert with_q["harbor"] == bare["harbor"], key
@@ -261,18 +282,13 @@ def test_cues_show_only_while_up_next_is_hidden():
     from tests.upnexthelp import flagship, ship, view
     agents = [flagship(), ship("a1", "idle")]
 
-    def header(height):
-        async def go():
-            app = AgentPanelApp(OneSnapshot(controller_snap(view(items=()), agents=agents)), Path("/proj/demo"))
-            async with app.run_test(size=(100, height)) as pilot:
-                await pilot.pause(0.5)
-                q = app.query_one
-                return str(q("#header").content), q("#upnext").display, q("#band").display, str(q("#upnext").content)
-        return run(go())
-    text, shown, _, body = header(40)
+    def header(app):
+        q = app.query_one
+        return str(q("#header").content), q("#upnext").display, q("#band").display, str(q("#upnext").content)
+    snap = controller_snap(view(items=()), agents=agents)
+    text, shown, _, body = sweep_panel(snap, 100, [40], header)[0]
     assert shown and "Up next is empty while 1 agent is idle" in body and "coal" not in text
-    for height in range(39, 5, -1):
-        text, shown, band, _ = header(height)
+    for text, shown, band, _ in sweep_panel(snap, 100, range(39, 5, -1), header):
         if not shown:
             break
     assert band and text.endswith(" · coal: empty")  # the band still shows: Up next alone gave way
