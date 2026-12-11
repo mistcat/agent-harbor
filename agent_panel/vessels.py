@@ -99,15 +99,6 @@ def signal_at(b: Boat, a: Agent, height: int, width: int, lab: bool, frame: int,
     return _signal(b, blocked_text(a), True, height, width, lab, frame, captain, lift)
 
 
-def ship_signal(b: Boat, a: Agent, active: set[str], height: int, width: int, lab: bool, frame: int,
-                captain: bool = True, lift: bool = False, flash: bool = False) -> Signal:
-    """Ship `a`'s signal on boat `b` this frame, as draw_boats draws it (`active`: sailing.active_ids). A blocked ship
-    flies its flag even while a subagent of its runs; an anchored one otherwise snoozes (zzz)."""
-    blocked = a.status == "blocked"
-    text = blocked_text(a) if blocked else "zzz" if a.id not in active else ""
-    return _signal(b, text, blocked, height, width, lab, frame, captain, lift, flash)
-
-
 def draw_boats(grid, agents: list[Agent], boats: dict[str, Boat], frame: int, flash: bool, captain: bool,
                lab: bool, lift: frozenset[str] = frozenset()) -> None:
     """Each sailing boat onto the grid: its label under the hull, its sprite (bobbing), the captain on the flagship's
@@ -133,8 +124,10 @@ def draw_boats(grid, agents: list[Agent], boats: dict[str, Boat], frame: int, fl
                 if ch != " " and 0 <= y < height - 1 and 0 <= x < width:
                     grid[y][x] = (ch, model_color(a.model) if ch == SAIL else "bold bright_white" if ch in EMBLEM else "grey70")
         hull_y = top + len(sprite) - 1
+        # A blocked ship flies its flag even while a subagent of its runs; an anchored one otherwise snoozes.
         blocked = a.status == "blocked"
-        sig = ship_signal(b, a, active, height, width, lab, frame, captain, a.id in lift, flash)
+        text = blocked_text(a) if blocked else "zzz" if a.id not in active else ""
+        sig = _signal(b, text, blocked, height, width, lab, frame, captain, a.id in lift, flash)
         if sig.seated:
             _draw_captain(grid, b, sig.over_x, hull_y - CAPTAIN_ROWS, captain_pose(agents, flash))
         if a.id in active:

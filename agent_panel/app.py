@@ -247,9 +247,7 @@ class AgentPanelApp(App):
         if self.snapshot:
             self.play_calls(self.snapshot, time.monotonic())
             self.lightning.update(self.snapshot, time.monotonic())
-        # A hidden harbor's gulls: no hurry. (query, not query_one: a timer can fire during shutdown.)
-        gulls = self.flock.busy() and any(w.display for w in self.query("#harbor"))
-        self.set_fps(10 if self.shots or self.flash or gulls
+        self.set_fps(10 if self.shots or self.flash or self.flock.busy()
                      or self.lightning.busy(time.monotonic(), 1 / self._fps)
                      else fps_for(self.snapshot.agents) if self.snapshot else 2)
 
@@ -315,6 +313,7 @@ class AgentPanelApp(App):
             self.query_one("#harbor", Static).display = False
             self.query_one("#band").display = False
             self.query_one("#upnext", Static).display = False
+            self.flock.clear()  # no harbor: its gulls go, never to show up long after their news
             return
         agents, retired = retire(snap.agents, time.time(), self.keep_done)
         ships = len({a.ship for a in agents})
@@ -406,14 +405,14 @@ class AgentPanelApp(App):
         rows = self.size.height - 1 - tree_h - band
         harbor.display = rows >= MIN_HARBOR_ROWS
         if not harbor.display:
-            self.flock.forget_waiting()  # a check-in no one could see: no gull later
+            self.flock.clear()  # gulls and check-ins no one could see: none of them shows up later
             return
         width = self.size.width
         self.boats, _ = layout(agents, width, rows, self.boats)
         step(self.boats, agents, self._dt, width)
         lab = labelled(agents, width, rows)
-        if self.flock.busy():  # after the boats move: launched from, and perched on, the masts as this frame draws them
-            self.flock.repoint(agents, self.boats, width, rows, lab, self.frame, self.captain)
+        # After the boats move: launched from, and perched by, the masts as this frame draws them.
+        self.flock.repoint(agents, self.boats, width, rows, lab, self.frame, self.captain)
         snap = self.snapshot
         weather = Weather(hour=local_hour(), fog=snap is not None and rex_stale(snap), lit=self._lit)
         self._show(harbor, render_harbor(agents, self.boats, width, rows, self.frame, self.shots, self.flash > 0,
