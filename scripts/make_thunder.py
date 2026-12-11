@@ -1,12 +1,12 @@
 """Synthesize the blocked-ship thunderclap into agent_panel/assets/thunder.wav, stdlib only.
-Run: python3 scripts/make_thunder.py
+Run: python3 scripts/make_thunder.py [OUT.wav]   (OUT.wav instead of the asset, to compare a change by ear)
 
 A crack, then a low rumble. The crack is a short tear of noise high-passed well above the rumble, up in half a
 millisecond and gone in tens of milliseconds, pushed half again louder through a soft limiter so nothing clips. The
 rumble rolls: low-passed noise under a handful of swells that come later and softer, fading to silence by the end.
 It keeps a band around 220 Hz as well as its deep body, so a laptop speaker still carries it.
 
-The settings below are the candidate Nate picked by ear ("h50", from a round of candidates).
+The settings below are the candidate picked by ear ("h50", from a round of candidates).
 """
 import math
 import random
