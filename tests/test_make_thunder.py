@@ -55,3 +55,16 @@ def test_a_snap_is_one_short_crack(rendered):
         xs = rendered[name]
         head, later = rms(xs[: int(RATE * 0.02)]), rms(xs[int(RATE * 0.08): int(RATE * 0.10)])
         assert later < head * 10 ** (-10 / 20), name
+
+
+def test_a_tear_is_short_and_high(rendered):
+    """g, h and i tear once on b's rumble: at least 10 dB down by 40-60 ms, and the rumble is b's own, untouched."""
+    tears = [name for name, v in make_thunder.VARIANTS.items() if "tear_hz" in v]
+    assert tears == ["g", "h", "i"]
+    for name in tears:
+        xs = rendered[name]
+        head, later = rms(xs[: int(RATE * 0.02)]), rms(xs[int(RATE * 0.04): int(RATE * 0.06)])
+        assert later < head * 10 ** (-10 / 20), name
+        assert make_thunder.VARIANTS[name]["tear_hz"] >= 2000, name  # well above the rumble's 60 and 220 Hz
+        after = int(RATE * 0.6)  # past every crack: what's left is the rumble, b's sample for sample
+        assert max(abs(x - y) for x, y in zip(xs[after:], rendered["b"][after:])) < 1e-4, name

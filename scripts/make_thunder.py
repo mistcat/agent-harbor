@@ -1,7 +1,7 @@
 """Synthesize the blocked-ship thunderclap, stdlib only. Run: python3 scripts/make_thunder.py
 
-A crack, then a low rumble. The crack is one snap in d, e and f (a click and a falling whip tone, gone in tens of
-milliseconds) and bright noise with crackling re-strikes in the first candidates, a-c. The rumble rolls: low-passed
+A crack, then a low rumble. The crack is bright noise with crackling re-strikes in the first
+candidates (a-c), one pitched snap in d-f, and a short high-passed tear of noise in g-i. The rumble rolls: low-passed
 noise under a handful of swells that come later and softer, fading to silence by the end. The rumble keeps a
 band around 100-300 Hz as well as its deep body, so a laptop speaker still carries it.
 
@@ -41,6 +41,12 @@ SNAP = dict(click_tau=0.003, snap_hz=1800, snap_tau=0.022)
 VARIANTS["d"] = {**VARIANTS["b"], **SNAP}
 VARIANTS["e"] = {**VARIANTS["c"], **SNAP}
 VARIANTS["f"] = {**VARIANTS["b"], **SNAP, "click_tau": 0.005, "snap_hz": 900, "snap_tau": 0.04}
+# A tear instead (Nate, after d-f: "the original thunder was better ... the crack should be like higher pitch"): no
+# tone, just noise high-passed at `tear_hz` (well above the rumble), a fast attack and a `tear_tau` decay, plus a
+# couple of fixed tiny ticks as (start, weight, decay). g, h and i all sit on b's rumble (same seed, same noise).
+VARIANTS["g"] = {**VARIANTS["b"], "tear_hz": 2500, "tear_tau": 0.015, "ticks": []}
+VARIANTS["h"] = {**VARIANTS["g"], "tear_hz": 4500, "tear_tau": 0.012}
+VARIANTS["i"] = {**VARIANTS["g"], "tear_tau": 0.03, "ticks": [(0.07, 0.35, 0.008), (0.12, 0.2, 0.006)]}
 CHOSEN = "b"  # what main() writes to assets; set by ear from the candidates
 
 
@@ -82,6 +88,25 @@ def snap(t: float, white: float, v: dict) -> float:
     return math.tanh(2.5 * x)
 
 
+def highpass(xs: list[float], hz: float, passes: int) -> list[float]:
+    """The input minus a one-pole low-pass of it, `passes` times over (a steeper slope), unscaled."""
+    a = 1 - math.exp(-2 * math.pi * hz / RATE)
+    for _ in range(passes):
+        y, out = 0.0, []
+        for x in xs:
+            y += a * (x - y)
+            out.append(x - y)
+        xs = out
+    return xs
+
+
+def tear(t: float, hiss: float, v: dict) -> float:
+    """A close strike's tearing crack: bright noise up in half a millisecond, gone over `tear_tau`, plus ticks."""
+    env = min(1.0, t / 0.0005) * math.exp(-t / v["tear_tau"])
+    env += sum(w * math.exp(-(t - s) / d) for s, w, d in v["ticks"] if t >= s)
+    return hiss * env
+
+
 def thunder(v: dict) -> list[float]:
     rng = random.Random(v["seed"])
     n = int(RATE * v["seconds"])
@@ -91,13 +116,14 @@ def thunder(v: dict) -> list[float]:
     bright = [w - lo for w, lo in zip(white, lowpass(white, 900, passes=1))]
     strikes = [(0.0, 1.0)] + [(rng.uniform(0.01, v["crackle_span"]), rng.uniform(0.2, 0.6))
                               for _ in range(v["crackles"])]
+    hiss = highpass(white, v["tear_hz"], passes=3) if "tear_hz" in v else white
     rumble_noise = [rng.uniform(-1, 1) for _ in range(n)]
     body = lowpass(rumble_noise, v["body_hz"], passes=3)
     band = lowpass(rumble_noise, v["band_hz"], passes=2)
     crack, roll = [], []
     for i in range(n):
         t = i / RATE
-        crack.append(snap(t, bright[i], v) if "snap_hz" in v else
+        crack.append(snap(t, bright[i], v) if "snap_hz" in v else tear(t, hiss[i], v) if "tear_hz" in v else
                      bright[i] * sum(w * math.exp(-(t - s) / v["crack_tau"]) for s, w in strikes if t >= s))
         roll.append((body[i] + v["band"] * band[i]) * sum(w * swell(t, s, r, f) for s, r, f, w in v["swells"]))
     # Each part to a peak of 1, then mixed: the crack is the loudest moment and the rumble sits under it.
