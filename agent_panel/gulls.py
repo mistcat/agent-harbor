@@ -94,19 +94,29 @@ def launch(ship: str, src: Boat, main: Boat, height: int, lab: bool, frame: int,
     return Gull(ship, float(x0), float(y0), float(tx), float(ty), flight, slot)
 
 
-def advance(gulls: list[Gull], boats: dict[str, Boat], height: int, lab: bool, frame: int) -> list[Gull]:
-    """A frame on: each gull a frame older and its perch moved to where the flagship's masthead is now (kept as last
-    seen when the flagship has no boat); those done perching are gone."""
-    main = flagship_boat(boats)
-    out = []
+def age(gulls: list[Gull]) -> list[Gull]:
+    """A frame on: each gull a frame older; those done perching are gone."""
     for g in gulls:
         g.age += 1
-        if g.done:
-            continue
-        if main is not None:
-            tx, ty = masthead(main, height, lab, frame)
-            g.tx, g.ty = float(tx + PERCH_DX[g.slot]), float(ty)
-        out.append(g)
+    return [g for g in gulls if not g.done]
+
+
+def repoint(gulls: list[Gull], boats: dict[str, Boat], height: int, lab: bool, frame: int) -> None:
+    """Each gull's perch moved to where the flagship's masthead is this frame (kept as last seen when the flagship
+    has no boat). It ages nothing, so a frame drawn twice can repoint twice: the panel calls it after the boats
+    move, so a gull lands on a sailing flagship's mast in the frame it is drawn in."""
+    main = flagship_boat(boats)
+    if main is None:
+        return
+    tx, ty = masthead(main, height, lab, frame)
+    for g in gulls:
+        g.tx, g.ty = float(tx + PERCH_DX[g.slot]), float(ty)
+
+
+def advance(gulls: list[Gull], boats: dict[str, Boat], height: int, lab: bool, frame: int) -> list[Gull]:
+    """A frame on: age, then repoint."""
+    out = age(gulls)
+    repoint(out, boats, height, lab, frame)
     return out
 
 
@@ -128,10 +138,10 @@ def draw_gulls(grid, gulls) -> None:
 
 
 class Flock:
-    """The gulls in the air on one panel. `launch` sends one per ship that checked in; `advance` moves them a frame
-    on; `busy` keeps the panel at full speed while any flies or perches. A check-in sends no gull when its ship or
-    the flagship has no boat on the water (the "+N more" overflow, a harbor too short for a lane), when the ship is
-    the flagship's own, or when every perch is taken."""
+    """The gulls in the air on one panel. `launch` sends one per ship that checked in; `age` moves them a frame on
+    and `repoint` follows the flagship's mast (`advance` does both); `busy` keeps the panel at full speed while any
+    flies or perches. A check-in sends no gull when its ship or the flagship has no boat on the water (the "+N more"
+    overflow, a harbor too short for a lane), when the ship is the flagship's own, or when every perch is taken."""
 
     def __init__(self):
         self.gulls: list[Gull] = []
@@ -155,8 +165,17 @@ class Flock:
             out.append(g)
         return out
 
+    def age(self) -> None:
+        """A frame on (the panel's tick only, never a repaint)."""
+        self.gulls = age(self.gulls)
+
+    def repoint(self, agents: list[Agent], boats: dict[str, Boat], width: int, height: int, frame: int) -> None:
+        """The perches moved to the flagship's mast as the boats are this frame (after they move, before drawing)."""
+        repoint(self.gulls, boats, height, labelled(agents, width, height), frame)
+
     def advance(self, agents: list[Agent], boats: dict[str, Boat], width: int, height: int, frame: int) -> None:
-        self.gulls = advance(self.gulls, boats, height, labelled(agents, width, height), frame)
+        self.age()
+        self.repoint(agents, boats, width, height, frame)
 
     def busy(self) -> bool:
         return bool(self.gulls)

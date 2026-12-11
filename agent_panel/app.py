@@ -15,6 +15,7 @@ from agent_panel.upnext import (available, budget, coal_cue, render_up_next, roo
                                 unstarted, up_next_lines)
 
 from agent_panel.effects import FLASH_FRAMES, Shot, advance, fire
+from agent_panel.gulls import Flock
 from agent_panel.harbor import render_harbor
 from agent_panel.weather import Lightning, Weather
 from agent_panel.sailing import KEEP_DONE_S, Boat, flagship_boat, layout, retire, step
@@ -196,6 +197,8 @@ class AgentPanelApp(App):
         self._shown: dict[str, Text] = {}  # last content per widget, so unchanged frames cost nothing
         self._turn = None  # Your turn's items from the last poll (a controller's panel), else None
         self.ships_log = ShipsLog()  # the band's right half: fed each fresh snapshot
+        self.flock = Flock()  # the gulls: one from each ship the log sees check in, to the flagship's mast
+        self._checkins: list[str] = []  # this poll's check-ins, launched by the harbor paint that follows
 
     def compose(self) -> ComposeResult:
         yield Static("agent-panel", id="header")
@@ -232,19 +235,21 @@ class AgentPanelApp(App):
         except Exception:  # a transcript shape we didn't expect: keep the last view, retry next tick
             pass
         if fresh and self.snapshot is not None:  # a kept view is no news for the log
-            self.ships_log.update(self.snapshot, time.time())
+            self._checkins = [e.ship for e in self.ships_log.update(self.snapshot, time.time()) if e.kind == "checkin"]
         # Your turn's items, worked out once a poll rather than on every frame (their ages move by the second).
         snap = self.snapshot
         now = time.time()
         self._turn = (your_turn_items(snap, now, stale_off_list(snap.queue, snap.agents, now))
                       if snap is not None and snap.controller else None)
-        self.paint()  # first, so the main boat exists to fire from
+        self.paint()  # first, so the main boat exists to fire from (and this poll's gulls take off)
+        self._checkins = []  # launched, or dropped with the harbor hidden: never a late gull
         if self.snapshot and self.snapshot.new_shots:
             self.fire_shots(self.snapshot.new_shots)
         if self.snapshot:
             self.play_calls(self.snapshot, time.monotonic())
             self.lightning.update(self.snapshot, time.monotonic())
-        self.set_fps(10 if self.shots or self.flash or self.lightning.busy(time.monotonic(), 1 / self._fps)
+        self.set_fps(10 if self.shots or self.flash or self.flock.busy()
+                     or self.lightning.busy(time.monotonic(), 1 / self._fps)
                      else fps_for(self.snapshot.agents) if self.snapshot else 2)
 
     def set_fps(self, fps: float) -> None:
@@ -287,6 +292,7 @@ class AgentPanelApp(App):
         self._dt, self._last_tick = now - self._last_tick, now
         self.frame += 1
         self.shots = advance(self.shots)
+        self.flock.age()  # here only: paint also runs from poll
         self._lit = self.lightning.frame(now)
         self.paint()
         self.flash = max(self.flash - 1, 0)
@@ -403,10 +409,14 @@ class AgentPanelApp(App):
         width = self.size.width
         self.boats, _ = layout(agents, width, rows, self.boats)
         step(self.boats, agents, self._dt, width)
+        if self._checkins:  # this poll's check-ins, from where the boats are in the frame they are drawn in
+            self.flock.launch(self._checkins, agents, self.boats, width, rows, self.frame)
+            self._checkins = []
+        self.flock.repoint(agents, self.boats, width, rows, self.frame)  # after the boats move: on the mast
         snap = self.snapshot
         weather = Weather(hour=local_hour(), fog=snap is not None and rex_stale(snap), lit=self._lit)
         self._show(harbor, render_harbor(agents, self.boats, width, rows, self.frame, self.shots, self.flash > 0,
-                                         self.captain, coal, weather=weather))
+                                         self.captain, coal, weather=weather, gulls=self.flock.gulls))
 
     def _show(self, widget: Static, text: Text) -> None:
         if self._shown.get(widget.id) != text:

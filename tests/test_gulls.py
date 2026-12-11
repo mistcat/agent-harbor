@@ -259,3 +259,121 @@ def test_drawing_leaves_the_gulls_as_they_were():
     for _ in range(3):
         compose_harbor(agents, boats, W, H, 0, weather=ALL, gulls=flock.gulls)
     assert [(g.age, g.tx, g.ty) for g in flock.gulls] == before
+
+
+# ---- live wiring (app.py): a gull from each check-in the ship's log sees, on a controller's panel ----
+
+def checkin_fleet(a_ended: bool, controller: bool = True, rex_age=0.0, a_here: bool = True):
+    """The flagship, ship a (running, or its turn ended) and ship b (idle, its turn ended from the start)."""
+    from tests.test_fleet_sounds import fleet_snap
+    ships = {"b": ("idle", True)}
+    if a_here:
+        ships["a"] = ("idle", True) if a_ended else ("running", False)
+    return fleet_snap(controller=controller, rex_age=rex_age, **ships)
+
+
+def panel(snaps, size=(80, 30), then=None):
+    """Polls an AgentPanelApp (silent, its timer left alone) through `snaps` (None: a failed poll); on_mount reads the
+    first. Returns the ships each poll launched a gull for, and `then(app)`'s result, run inside the app."""
+    import asyncio
+    from pathlib import Path
+    from agent_panel.app import AgentPanelApp
+    from agent_panel.sound import Boomer
+    from tests.test_weather import Scripted
+    launched, out = [], {}
+
+    async def go():
+        app = AgentPanelApp(Scripted(*snaps), Path("/proj/demo"), boomer=Boomer(False))
+        real = app.flock.launch
+        app.flock.launch = lambda *a, **k: launched[-1].extend(g.ship for g in real(*a, **k))
+        async with app.run_test(size=size) as pilot:
+            for _ in snaps[1:]:
+                launched.append([])
+                app.poll()
+            if then:
+                out["then"] = await then(app, pilot)
+    asyncio.run(go())
+    return launched, out.get("then")
+
+
+def test_a_live_check_in_sends_one_gull_at_full_speed_until_it_goes():
+    run, end = checkin_fleet(False), checkin_fleet(True)
+
+    async def fps(app, pilot):
+        seen = [app._fps, [g.ship for g in app.flock.gulls]]
+        g = app.flock.gulls[0]
+        for _ in range(g.flight + PERCH_FRAMES + 1):
+            app.tick()
+        app.poll()
+        return seen + [app._fps, app.flock.gulls]
+    launched, seen = panel([run, run, end, end], then=fps)
+    assert launched == [[], ["a"], []]
+    assert seen == [10, ["a"], 2, []]  # the fleet is idle (2 fps) once the gull has gone
+
+
+def test_no_gull_for_a_turn_already_over_at_the_first_rex_read():
+    end = checkin_fleet(True)
+    assert panel([checkin_fleet(True, rex_age=None), end, end, end])[0] == [[], [], []]
+    assert panel([end, end, end])[0] == [[], []]
+
+
+def test_no_second_gull_from_a_failed_poll_or_a_failed_rex_read():
+    run, end = checkin_fleet(False), checkin_fleet(True)
+    assert panel([run, end, None, end, checkin_fleet(True, rex_age=None), end])[0] == [["a"], [], [], [], []]
+
+
+def test_no_second_gull_from_a_ship_missing_from_one_snapshot():
+    run, end = checkin_fleet(False), checkin_fleet(True)
+    assert panel([run, end, checkin_fleet(True, a_here=False), end])[0] == [["a"], [], []]
+
+
+def test_a_new_turn_s_check_in_sends_another_gull():
+    run, end = checkin_fleet(False), checkin_fleet(True)
+    assert panel([run, end, run, end])[0] == [["a"], [], ["a"]]
+
+
+def test_no_gull_on_an_agent_s_panel():
+    assert panel([checkin_fleet(False, controller=False), checkin_fleet(True, controller=False)])[0] == [[]]
+
+
+def test_a_check_in_with_the_harbor_hidden_sends_no_late_gull():
+    run, end = checkin_fleet(False), checkin_fleet(True)
+
+    async def show(app, pilot):
+        hidden = app.query_one("#harbor").display
+        await pilot.resize_terminal(80, 30)
+        await pilot.pause()
+        app.paint()
+        return hidden, app.query_one("#harbor").display, app.flock.gulls
+    launched, (hidden, shown, gulls) = panel([run, end], size=(80, 6), then=show)
+    assert (hidden, shown, gulls) == (False, True, [])
+
+
+def test_gulls_age_on_the_tick_only_and_perch_on_the_mast_in_the_frame_drawn():
+    import agent_panel.app as app_mod
+    run, end = checkin_fleet(False), checkin_fleet(True)
+    drawn = []
+    real = app_mod.render_harbor
+
+    def spy(*a, gulls=(), **k):
+        drawn.append([(g.age, g.tx, g.ty) for g in gulls])
+        return real(*a, gulls=gulls, **k)
+
+    async def sail(app, pilot):
+        app_mod.render_harbor = spy
+        try:
+            g = app.flock.gulls[0]
+            age, tx, ty = g.age, g.tx, g.ty
+            app.paint()
+            app.paint()
+            painted = g.age
+            app.tick()
+            ticked = g.age
+            app.boats["main"].x += 5  # the flagship sails 5 cells on
+            app.paint()
+            return age, painted, ticked, tx, ty
+        finally:
+            app_mod.render_harbor = real
+    _, (age, painted, ticked, tx, ty) = panel([run, end], then=sail)
+    assert painted == age and ticked == age + 1
+    assert drawn[-1] == [(age + 1, tx + 5, ty)]  # the perch moved with the mast before that frame was drawn
