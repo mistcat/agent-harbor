@@ -66,8 +66,7 @@ def _uncut(name: str, label: str) -> bool:
 def _candidates(name: str) -> list[str]:
     """A worktree name's possible labels, shortest first: its short label (`_ship_word`), then runs of its words from
     the start, a ticket id counting as one word, up to CLASH_LABEL_MAX. Only the last word may be cut to fit, and only
-    when CLASH_MIN_CUT of its letters fit (all of a shorter word); a cut run is the last candidate. A first word is cut
-    only when it is the whole name: a longer name keeps "agent" rather than a cut first word."""
+    when CLASH_MIN_CUT of its letters fit (all of a shorter word); a cut run is the last candidate."""
     words = _name_words(name)
     out = [_ship_word(name)]
     for k in range(1, len(words) + 1):
@@ -75,7 +74,7 @@ def _candidates(name: str) -> list[str]:
         cut = len(label) > CLASH_LABEL_MAX
         if cut:
             room = CLASH_LABEL_MAX - len(label) + len(words[k - 1])
-            if (k == 1 and len(words) > 1) or room < min(CLASH_MIN_CUT, len(words[k - 1])):
+            if k == 1 or room < min(CLASH_MIN_CUT, len(words[k - 1])):
                 break
             label = label[:CLASH_LABEL_MAX]
         if label != out[-1]:

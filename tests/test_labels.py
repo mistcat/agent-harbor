@@ -170,10 +170,10 @@ def test_a_name_that_is_another_ships_cut_label_reads_whole():
         "": "Captain", "deps-gems": "deps-gems", "deps-playwr": "deps-playwr", "deps-playwright": "deps-playwr-1"}
 
 
-def test_a_long_one_word_name_widens_to_its_cut_word_on_a_clash():
-    # def-3: a one-word name past the clash cap reads "agent" alone, but its cut word beside a real "agent" worktree
+def test_a_real_agent_worktree_keeps_its_name_beside_a_long_one_word_name():
+    # def-3: an over-long one-word name reads the fixed "agent"; beside a worktree really named "agent", that one keeps
+    # its name and only the over-long one is numbered (two over-long names stay agent-1 and agent-2, test_harbor)
     assert ship_labels(ships("observability"))["observability"] == "agent"
-    assert ship_labels(ships("agent", "observability")) == {
-        "": "Captain", "agent": "agent", "observability": "observabili"}
-    assert ship_labels(ships("observability", "orchestration")) == {
-        "": "Captain", "observability": "observabili", "orchestration": "orchestrati"}
+    assert ship_labels(ships("agent", "observability")) == {"": "Captain", "agent": "agent", "observability": "agent-1"}
+    assert ship_labels(ships("agent", "observability", "orchestration")) == {
+        "": "Captain", "agent": "agent", "observability": "agent-1", "orchestration": "agent-2"}
