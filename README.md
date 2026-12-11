@@ -148,6 +148,8 @@ You rarely type the `agent-session` commands yourself. The controller runs them,
   (with the first line of the ship's last message), blocked questions (red while they wait), merges, launches and
   advisor calls. From 90 columns it sits beside Your turn; narrower, it stacks below. It never takes the harbor's
   rows.
+- **Weather that means something:** a storm cloud over a blocked ship, lightning when it blocks (and every 15
+  seconds while it waits), fog while Rex is stale, and a sun or moon by the clock.
 - An idle agent's row ends with how long it has been idle, such as `idle 12m`.
 - Sounds: a cannon when an agent checks in, a deep cannon when one is blocked, "Ahoy, matey" when merged work lands.
   `--no-sound` turns them off.
@@ -179,8 +181,8 @@ You rarely type the `agent-session` commands yourself. The controller runs them,
 - An opt-in palette action, "Agents: Jump to Blocked Agent…" ([examples/rex/](examples/rex/README.md)).
 
 **On `main` since 0.6 (not yet in a tagged release):** Up next and the fleet queue, Your turn, the ship's log, the
-Rex event stream, agents' second lines, and the coal pile. Installing from GitHub, as above, gets them. See
-[all releases](https://github.com/mistcat/agent-harbor/releases).
+Rex event stream, agents' second lines, the coal pile, and the weather. Installing from GitHub, as above, gets them.
+See [all releases](https://github.com/mistcat/agent-harbor/releases).
 
 ## Feeding Up next
 
