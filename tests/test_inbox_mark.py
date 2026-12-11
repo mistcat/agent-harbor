@@ -102,6 +102,32 @@ def test_rexstatus_reads_the_beat_through_the_inbox_key(tmp_path):
     assert rex.heartbeat(tmp_path) == {"pid": os.getpid(), "at": 1000.0, "interval": 30.0, "alive": True}
 
 
+def test_rexstatus_reads_the_beat_where_ships_names_it(tmp_path):
+    """agent-session names the heartbeat path itself (__ships --wide's `heartbeat` key, def-4): the panel reads
+    that file, not the one beside the inbox."""
+    inbox = tmp_path / "repo" / "box"
+    named = write_beat(tmp_path / "state" / "inbox", 1000, interval=7)
+    write_beat(inbox, 2000)  # a stale file beside the inbox, from an older follower
+    data = json.loads(ships_with_inbox(tmp_path, {}, inbox))
+    data["heartbeat"] = str(named)
+    rex = RexStatus(runner=FakeRunner(json.dumps(data)), exe=EXE, background=False)
+    rex.read(tmp_path, heartbeat=True)
+    assert rex.heartbeat(tmp_path)["at"] == 1000.0 and rex.heartbeat(tmp_path)["interval"] == 7.0
+    assert rex.inbox(tmp_path) == str(inbox)
+
+
+def test_an_older_launcher_without_the_key_falls_back_to_beside_the_inbox(tmp_path):
+    inbox = tmp_path / "state" / "inbox"
+    write_beat(inbox, 1000)
+    for named in (None, "relative/inbox.heartbeat", 5):  # no key, or one the panel can't use
+        data = json.loads(ships_with_inbox(tmp_path, {}, inbox))
+        if named is not None:
+            data["heartbeat"] = named
+        rex = RexStatus(runner=FakeRunner(json.dumps(data)), exe=EXE, background=False)
+        rex.read(tmp_path, heartbeat=True)
+        assert rex.heartbeat(tmp_path)["at"] == 1000.0, named
+
+
 def test_rexstatus_reads_the_beat_only_for_roots_that_ask(tmp_path, monkeypatch):
     import agent_panel.rexstatus as rs
     inbox = tmp_path / "state" / "inbox"

@@ -213,6 +213,8 @@ function TestLoad:test_defaults()
   lu.assertEquals(cfg.collapse_agents, "1")
   lu.assertEquals(cfg.state, "/home/u/.local/state/agent-session/proj")
   lu.assertEquals(cfg.inbox, "/home/u/.local/state/agent-session/proj/inbox")
+  -- The follower's heartbeat: in the state dir; for the default inbox, the same file as beside it.
+  lu.assertEquals(cfg.heartbeat, "/home/u/.local/state/agent-session/proj/inbox.heartbeat")
   lu.assertEquals(cfg.controller_id_file, "/home/u/.local/state/agent-session/proj/controller-rex-id")
   lu.assertEquals(cfg.worktrees, parent .. "/proj-worktrees")
   lu.assertEquals(cfg.base, "trunk")
@@ -258,6 +260,8 @@ function TestLoad:test_environment_overrides_config()
   lu.assertEquals(cfg.panel, "0")
   lu.assertEquals(cfg.state, "/xdg/agent-session/proj")
   lu.assertEquals(cfg.inbox, "/box")
+  -- An inbox override doesn't move the heartbeat: a panel without the override still finds it (def-4).
+  lu.assertEquals(cfg.heartbeat, "/xdg/agent-session/proj/inbox.heartbeat")
   lu.assertEquals(cfg.controller_id_file, "/xdg/agent-session/proj/controller-rex-id")
 end
 
@@ -345,6 +349,8 @@ end
 function TestLoad:test_inbox_relative_to_root()
   H.write(root .. "/.agent-session/config", "INBOX=tmp/agent-inbox\n")
   lu.assertEquals(load().inbox, root .. "/tmp/agent-inbox")
+  -- A configured inbox inside the repo gets no heartbeat file beside it: that stays in the state dir.
+  lu.assertEquals(load().heartbeat, "/home/u/.local/state/agent-session/proj/inbox.heartbeat")
   util.args.env = { HOME = "/home/u", AGENT_SESSION_INBOX = "rel/box" }
   lu.assertEquals(load().inbox, "/nowhere/rel/box")  -- the env value stays relative to the cwd
   util.args.env = { HOME = "/home/u" }

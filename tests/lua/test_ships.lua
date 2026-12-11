@@ -51,7 +51,8 @@ function TestShips:setUp()
   self.dir = H.tmpdir()
   self.cfg = { root = self.dir .. "/proj", worktrees = self.dir .. "/wt", prefix = "proj-",
                controller = "proj-controller", controller_id_file = self.dir .. "/controller-rex-id",
-               state = self.dir .. "/state", inbox = self.dir .. "/inbox" }
+               state = self.dir .. "/state", inbox = self.dir .. "/inbox",
+               heartbeat = self.dir .. "/state/inbox.heartbeat" }
   H.write(self.cfg.controller_id_file, "sid-c\n")
   for _, n in ipairs({ "a1", "a2", "a3" }) do H.mkdir(self.cfg.worktrees .. "/" .. n) end
   H.write(self.cfg.worktrees .. "/a1/.env", "AGENT_SESSION_REX_ID=sid-a1\n")
@@ -290,6 +291,12 @@ function TestShips:test_wide_adds_tabs()
   -- A closed ship has no tabs to read.
   lu.assertStrContains(out, '"session_id":null,"open":false,"claude_block":null,"status":null,"records":[],'
     .. '"tabs":null,"values":[]')
+end
+
+function TestShips:test_wide_names_the_heartbeat()
+  -- The panel's one source for the follower's heartbeat path (def-4); plain --json stays as it was.
+  local out = self:run_ships(WIDE, WIDE_ARGV)
+  lu.assertStrContains(out, '"inbox":"' .. self.cfg.inbox .. '","heartbeat":"' .. self.cfg.heartbeat .. '",')
 end
 
 function TestShips:test_a_half_process_reply_is_not_running()

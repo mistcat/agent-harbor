@@ -508,8 +508,9 @@ def test_follow_ignores_dotfile_temp_until_renamed(follow):
 def test_follow_exits_promptly_on_signal(follow, sig):
     inbox, start = follow
     f = start("--interval", "30")
-    # The first heartbeat is written inside follow_inbox, after its trap is set: signal only then.
-    assert f.eventually(inbox.with_name(inbox.name + ".heartbeat").exists, timeout=15)
+    # The first heartbeat (in the state dir, not beside this inbox) is written inside follow_inbox, after its trap is
+    # set: signal only then.
+    assert f.eventually(lambda: any((inbox.parent / "state").rglob("inbox.heartbeat")), timeout=15)
     t0 = time.monotonic()
     assert f.stop(sig) == 0
     assert time.monotonic() - t0 < 3
