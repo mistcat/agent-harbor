@@ -1,8 +1,8 @@
 """The harbor, composed: agents -> boats -> Rich Text. The parts draw onto one (char, style) grid in a fixed order,
 each later one winning a shared cell unless it draws on blank cells only: the water (sky), the coal pile (quay), the
-boats with their signals and the captain (vessels), the rank pennants (pennants, on blank cells only), the dock
-(quay), the cannon's shots and flash (effects), the overflow count, then the weather (weather) and last the gulls
-(gulls), both on blank cells only."""
+boats with their signals and the captain (vessels), the dock (quay), the cannon's shots and flash (effects), the
+overflow count, then the weather (weather), the gulls (gulls) and last the rank pennants (pennants), all three on
+blank cells only: a pennant never covers anything, and nothing before it is decided with it."""
 from rich.text import Text
 
 from agent_panel.effects import gunport, overlay
@@ -28,22 +28,22 @@ def compose_harbor(agents: list[Agent], boats: dict[str, Boat], width: int, heig
     width, height = max(width, 1), max(height, 1)
     lab = labelled(agents, width, height) if lab is None else lab
     if weather is None or height < WEATHER_MIN_ROWS:
-        grid = compose_ships(agents, boats, width, height, frame, shots, flash, captain, coal, lab=lab,
-                             ranks=ranks)
+        grid = compose_ships(agents, boats, width, height, frame, shots, flash, captain, coal, lab=lab)
         draw_gulls(grid, gulls)
+        draw_pennants(grid, boats, ranks, frame, lab)
         return grid
-    grid, lift, shown = compose_lifted(agents, boats, width, height, frame, flash, captain, coal, lab, ranks)
+    grid, lift, shown = compose_lifted(agents, boats, width, height, frame, flash, captain, coal, lab)
     if shots or flash:  # the same harbor, with the shots and the gunport flash this time
-        grid = compose_ships(agents, boats, width, height, frame, shots, flash, captain, coal, lift, lab,
-                             ranks=ranks)
+        grid = compose_ships(agents, boats, width, height, frame, shots, flash, captain, coal, lift, lab)
     draw_weather(grid, agents, boats, lab, weather, frame, captain, lift, shown)
     draw_gulls(grid, gulls)
+    draw_pennants(grid, boats, ranks, frame, lab)
     return grid
 
 
 def compose_lifted(agents: list[Agent], boats: dict[str, Boat], width: int, height: int, frame: int,
-                   flash: bool = False, captain: bool = True, coal: int | None = None, lab: bool | None = None,
-                   ranks=None) -> tuple[list[list[tuple[str, str]]], frozenset[str], frozenset[str]]:
+                   flash: bool = False, captain: bool = True, coal: int | None = None, lab: bool | None = None
+                   ) -> tuple[list[list[tuple[str, str]]], frozenset[str], frozenset[str]]:
     """(the ships' grid without the cannon's shots and flash, the lifted ids, the ids whose cloud is shown) for a
     harbor with weather. A blocked ship with room flies its flag one row up inside its storm cloud: the ships
     raised_ids finds room for, less any whose cloud then doesn't fit the harbor as drawn (cloud_fits, the check every
@@ -59,12 +59,11 @@ def compose_lifted(agents: list[Agent], boats: dict[str, Boat], width: int, heig
     def fits(grid, i: str, f: int, raised: bool) -> bool:
         return cloud_fits(grid, *cloud_at(boats[i], by_id[i], height, width, lab, f, captain, raised), raised)
     while True:
-        grid = compose_ships(agents, boats, width, height, frame, (), flash, captain, coal, lift, lab, effects=False,
-                             ranks=ranks)
+        grid = compose_ships(agents, boats, width, height, frame, (), flash, captain, coal, lift, lab, effects=False)
         if not lift:
             break
         later = compose_ships(agents, boats, width, height, frame + BOB_PERIOD, (), flash, captain, coal, lift, lab,
-                              effects=False, ranks=ranks)
+                              effects=False)
         bare = {i for i in lift if not (fits(grid, i, frame, True) and fits(later, i, frame + BOB_PERIOD, True))}
         if not bare:
             break
@@ -76,13 +75,11 @@ def compose_lifted(agents: list[Agent], boats: dict[str, Boat], width: int, heig
 
 def compose_ships(agents: list[Agent], boats: dict[str, Boat], width: int, height: int, frame: int,
                   shots=(), flash: bool = False, captain: bool = True, coal: int | None = None,
-                  lift: frozenset[str] = frozenset(), lab: bool | None = None, effects: bool = True,
-                  ranks=None) -> list[list[tuple[str, str]]]:
+                  lift: frozenset[str] = frozenset(), lab: bool | None = None, effects: bool = True
+                  ) -> list[list[tuple[str, str]]]:
     """Everything but the weather; `lift`: the blocked ships whose flag goes one row up for a cloud. `lab`: whether
     the harbor shows labels, when the caller has already worked it out. `effects`: False leaves out the cannon's
-    shots, splashes and gunport flash (the harbor the weather is decided on). `ranks`: {agent id: Up next rank, or a
-    pennants.Rank}, the boats that show a rank, by pennant and label colour (agent_panel/pennants.py); none by
-    default."""
+    shots, splashes and gunport flash (the harbor the weather is decided on)."""
     width, height = max(width, 1), max(height, 1)
     grid = [[(" ", "")] * width for _ in range(height)]
     draw_water(grid)
@@ -91,8 +88,6 @@ def compose_ships(agents: list[Agent], boats: dict[str, Boat], width: int, heigh
     if coal:
         draw_coal(grid, coal, lab)
     draw_boats(grid, agents, boats, frame, flash, captain, lab, lift)
-    if ranks:
-        draw_pennants(grid, boats, ranks, frame, lab)
     over = len(agents) - len(docked(agents)) - len(boats)
     more = f"+{over} more"[:width] if over > 0 else ""
     draw_dock(grid, docked(agents), width - len(more) - 1 if more else width, lab)
