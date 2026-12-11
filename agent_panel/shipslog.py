@@ -22,8 +22,7 @@ import time
 from rich.cells import cell_len
 from rich.text import Text
 
-from agent_panel.episodes import Absence
-from agent_panel.fleetevents import Events, FleetEvents
+from agent_panel.fleetevents import Events
 from agent_panel.session import Snapshot, _epoch
 from agent_panel.tree import BLOCKED_FLAG, BLOCKED_STYLE, cut
 
@@ -50,12 +49,7 @@ class Event:
 class ShipsLog:
     keep: int = LOG_KEEP
     _events: deque = field(default_factory=deque)
-    _seen: set = field(default_factory=set)
-    _absent: Absence = field(default_factory=Absence)
-    _own: FleetEvents | None = None  # used only when no events are passed in
     _told: dict = field(default_factory=dict)  # each ship's last check-in event, for the transcript's late text
-    _polled: bool = False  # a first snapshot has been seen
-    _started: bool = False  # the baseline (the first snapshot with a Rex read) has been seen
     _last: object = None  # the last snapshot fed: the same one again (a failed poll repeats it) is no news
 
     def newest(self) -> list[Event]:
@@ -67,50 +61,45 @@ class ShipsLog:
             self._events.popleft()
         out.append(ev)
 
-    def update(self, snap: Snapshot, now: float, events: Events | None = None) -> list[Event]:
-        """Fold in a snapshot taken at `now`, with its fleetevents.Events (else worked out here); return the new
+    def update(self, snap: Snapshot, now: float, events: Events) -> list[Event]:
+        """Fold in a snapshot taken at `now`, with its fleetevents.Events (the app's one FleetEvents'); return the new
         events (not the startup entries)."""
-        if events is None:
-            self._own = self._own or FleetEvents()
-            events = self._own.update(snap, now)
-        if not snap.controller:  # an agent's panel has no log; one such snapshot (a failed listing) keeps it
+        if not snap.controller:  # an agent's panel has no log; one such snapshot's news waits in FleetEvents
             return []
         if snap is self._last:
             return []
         self._last = snap
         out: list[Event] = []
-        baseline = not self._started and snap.rex_age is not None
-        quiet = not self._polled or baseline  # what is on screen from the start is not news
-        ships = {a.ship: a for a in snap.agents if a.parent_id is None and a.ship and not a.controller}
-        for key, a in ships.items():
-            if key not in self._seen and not quiet:
+        news = events.news
+        # This snapshot's ships first, in order, then any a held news names that has since gone. The flagship and
+        # the controller aren't logged (their blocks are thunder's too, so the news names them).
+        mine = {**news.began, **news.quiet, **news.joined, **events.ships}
+        for key in dict.fromkeys([*events.ships, *news.joined, *news.checkins, *news.caught_up, *news.began,
+                                  *news.quiet]):
+            if not key or key in mine and mine[key].controller:
+                continue
+            if key in news.joined:
                 self._add(out, Event(now, "launched", f"{key} launched", key))
-            if key in events.checkins:
-                self._told[key] = Event(now, "checkin", _checkin(key, events.checkins[key]), key)
+            if key in news.checkins:
+                self._told[key] = Event(now, "checkin", _checkin(key, news.checkins[key][0]), key)
                 self._add(out, self._told[key])
-            elif key in events.caught_up and key in self._told:
-                self._told[key].line = _checkin(key, events.caught_up[key])  # the transcript caught up with Rex
-            if key in events.began or key in events.quiet:
+            elif key in news.caught_up and key in self._told:
+                self._told[key].line = _checkin(key, news.caught_up[key][0])  # the transcript caught up with Rex
+            if key in news.began or key in news.quiet:
+                a = news.began.get(key) or news.quiet[key]
                 question = " ".join((a.blocked_msg or a.blocked_kind or "blocked").split())
                 ev = Event(now, "blocked", f"{key} blocked: {question}", key, a.blocked_at)
-                if key in events.began:
+                if key in news.began:
                     self._add(out, ev)
                 else:  # on screen from the start: listed, timed from when it blocked, but not new
                     ev.at = _epoch(a.blocked_at) or now
                     self._events.append(ev)
                     self._events = deque(sorted(self._events, key=lambda e: e.at))
         for key in snap.landed:
+            self._told.pop(key, None)
             self._add(out, Event(now, "merged", f"{key} merged", key))
         if snap.new_shots:
             self._add(out, Event(now, "advisor", "advisor call" + (f" ×{snap.new_shots}" if snap.new_shots > 1 else "")))
-        # A ship that left (landed, or missing FORGET_AFTER snapshots in a row) is forgotten: a ship with its name
-        # later is a new one. One that drops out briefly (a failed listing) and returns hasn't launched.
-        self._seen |= set(ships)
-        for key in self._absent.update(self._seen, set(ships), snap.landed):
-            self._seen.discard(key)
-            self._told.pop(key, None)
-        self._polled = True
-        self._started = self._started or baseline
         return out
 
 

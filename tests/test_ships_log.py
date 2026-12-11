@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 
 from agent_panel.session import Snapshot
 from agent_panel.shipslog import LOG_CAP, LOG_KEEP, ShipsLog, log_min_rows, log_rows, render_log
+from tests.helpers import fed
 from tests.test_tree import ag
 
 NOW = 1_796_668_800.0  # 2026-12-07T18:40:00Z
@@ -36,16 +37,16 @@ def feed(log, *snaps, start=NOW, step=1.0):
 # ---- the events ----
 
 def test_a_turn_end_checks_in_with_its_first_line():
-    got = feed(ShipsLog(), snap(ship("a1")), snap(ship("a1", ended=True, last="Built the parser.")))
+    got = feed(fed(ShipsLog()), snap(ship("a1")), snap(ship("a1", ended=True, last="Built the parser.")))
     assert got == [[], ["a1 checked in: Built the parser."]]
 
 
 def test_a_turn_end_without_text_checks_in_plainly():
-    assert feed(ShipsLog(), snap(ship("a1")), snap(ship("a1", ended=True)))[1] == ["a1 checked in"]
+    assert feed(fed(ShipsLog()), snap(ship("a1")), snap(ship("a1", ended=True)))[1] == ["a1 checked in"]
 
 
 def test_rex_done_and_the_transcript_make_one_line_and_the_late_text_fills_it():
-    log = ShipsLog()
+    log = fed(ShipsLog())
     got = feed(log, snap(ship("a1", rex="working")),
                snap(ship("a1", rex="done")),  # Rex first: the transcript hasn't caught up
                snap(ship("a1", rex="done", ended=True, last="All green.")))
@@ -54,14 +55,14 @@ def test_rex_done_and_the_transcript_make_one_line_and_the_late_text_fills_it():
 
 
 def test_the_transcript_first_then_rex_done_is_still_one_line():
-    got = feed(ShipsLog(), snap(ship("a1", rex="working")),
+    got = feed(fed(ShipsLog()), snap(ship("a1", rex="working")),
                snap(ship("a1", rex="working", ended=True, last="x")),
                snap(ship("a1", rex="done", ended=True, last="x")))
     assert got == [[], ["a1 checked in: x"], []]
 
 
 def test_each_new_turn_checks_in_again():
-    got = feed(ShipsLog(), snap(ship("a1")),
+    got = feed(fed(ShipsLog()), snap(ship("a1")),
                snap(ship("a1", ended=True, last="one")),
                snap(ship("a1", rex="working")),  # a new turn: Rex says working, the transcript's turn is open
                snap(ship("a1", rex="done", ended=True, last="two")),
@@ -71,7 +72,7 @@ def test_each_new_turn_checks_in_again():
 
 
 def test_blocked_logs_the_question_once_per_episode():
-    log = ShipsLog()
+    log = fed(ShipsLog())
     got = feed(log, snap(ship("a2")),
                snap(ship("a2", "blocked", blocked_at=iso(NOW), msg="Which\nbranch?")),
                snap(ship("a2", "blocked", blocked_at=iso(NOW), msg="Which\nbranch?")),
@@ -82,17 +83,17 @@ def test_blocked_logs_the_question_once_per_episode():
 
 def test_a_gap_in_the_rex_read_does_not_log_an_episode_twice():
     b = ship("a2", "blocked", blocked_at=iso(NOW), msg="q")
-    got = feed(ShipsLog(), snap(ship("a2")), snap(b), snap(ship("a2")), snap(b))
+    got = feed(fed(ShipsLog()), snap(ship("a2")), snap(b), snap(ship("a2")), snap(b))
     assert got == [[], ["a2 blocked: q"], [], []]
 
 
 def test_a_blocked_ship_without_a_question_says_its_kind():
     s = ship("a2", "blocked", blocked_at=iso(NOW))
-    assert feed(ShipsLog(), snap(ship("a2")), snap(s))[1] == ["a2 blocked: question"]
+    assert feed(fed(ShipsLog()), snap(ship("a2")), snap(s))[1] == ["a2 blocked: question"]
 
 
 def test_merged_launched_and_advisor_calls():
-    got = feed(ShipsLog(), snap(ship("a1")),
+    got = feed(fed(ShipsLog()), snap(ship("a1")),
                snap(ship("a1"), ship("a3")),  # a worktree that appears
                snap(ship("a3"), landed=("a1",)),
                snap(ship("a3"), shots=1),
@@ -106,23 +107,23 @@ def test_the_flagship_and_the_controller_are_not_logged():
     first = Snapshot("ctrl", [ag("main", None, 0, "main"), ship("ctl", controller=True)], 0, None,
                      controller=True, rex_age=0.0)
     later = Snapshot("ctrl", [flag, ctl], 0, None, turn_ended=True, controller=True, rex_age=0.0)
-    log = ShipsLog()
+    log = fed(ShipsLog())
     assert feed(log, first, later) == [[], []]
 
 
 def test_an_agents_panel_logs_nothing():
-    got = feed(ShipsLog(), snap(ship("a1"), controller=False), snap(ship("a1", ended=True), controller=False))
+    got = feed(fed(ShipsLog()), snap(ship("a1"), controller=False), snap(ship("a1", ended=True), controller=False))
     assert got == [[], []]
 
 
 def test_a_replayed_snapshot_logs_nothing_new():
-    log = ShipsLog()
+    log = fed(ShipsLog())
     s0, s1 = snap(ship("a1")), snap(ship("a1"), landed=("a9",), shots=2)
     assert feed(log, s0, s1, s1, s1) == [[], ["a9 merged", "advisor call ×2"], [], []]
 
 
 def test_it_keeps_the_last_50_newest_first():
-    log = ShipsLog()
+    log = fed(ShipsLog())
     feed(log, snap(), *[snap(shots=1) for _ in range(LOG_KEEP + 7)])
     events = log.newest()
     assert len(events) == LOG_KEEP == 50
@@ -133,7 +134,7 @@ def test_it_keeps_the_last_50_newest_first():
 
 def test_at_startup_ships_blocked_now_are_listed_without_being_new():
     blocked_at = NOW - 300
-    log = ShipsLog()
+    log = fed(ShipsLog())
     got = feed(log, snap(ship("a1"), ship("a2"), rex=False),  # the panel's first paint: no Rex read yet
                snap(ship("a1", rex="done", ended=True, last="old news"),
                     ship("a2", "blocked", blocked_at=iso(blocked_at), msg="Which port?")))  # the Rex read lands
@@ -144,25 +145,25 @@ def test_at_startup_ships_blocked_now_are_listed_without_being_new():
 
 
 def test_at_startup_with_rex_at_once_the_same_holds():
-    log = ShipsLog()
+    log = fed(ShipsLog())
     got = feed(log, snap(ship("a1", ended=True), ship("a2", "blocked", blocked_at=iso(NOW - 60), msg="q")))
     assert got == [[]] and [e.line for e in log.newest()] == ["a2 blocked: q"]
 
 
 def test_ships_that_only_appear_with_the_first_rex_read_are_not_launched():
-    got = feed(ShipsLog(), snap(rex=False), snap(ship("bare", rex="idle", has_transcript=False)),
+    got = feed(fed(ShipsLog()), snap(rex=False), snap(ship("bare", rex="idle", has_transcript=False)),
                snap(ship("bare", rex="idle", has_transcript=False), ship("new")))
     assert got == [[], [], ["new launched"]]
 
 
 def test_after_the_baseline_a_ship_that_joins_blocked_or_ended_is_logged():
-    got = feed(ShipsLog(), snap(),
+    got = feed(fed(ShipsLog()), snap(),
                snap(ship("j1", "blocked", blocked_at=iso(NOW), msg="q"), ship("j2", ended=True, last="hi")))
     assert got == [[], ["j1 launched", "j1 blocked: q", "j2 launched", "j2 checked in: hi"]]
 
 
 def test_a_ship_that_drops_out_and_returns_is_not_launched_again():
-    got = feed(ShipsLog(), snap(ship("a1")), snap(), snap(ship("a1")))
+    got = feed(fed(ShipsLog()), snap(ship("a1")), snap(), snap(ship("a1")))
     assert got == [[], [], []]
 
 
@@ -173,7 +174,7 @@ def hhmm(t):
 
 
 def test_rows_newest_first_with_times_and_marks():
-    log = ShipsLog()
+    log = fed(ShipsLog())
     feed(log, snap(ship("a1")), snap(ship("a1"), ship("a3")), snap(ship("a1", ended=True, last="done it"), ship("a3")),
          start=NOW, step=60)
     out = render_log(log.newest(), snap(), 50, 4).plain.split("\n")
@@ -184,7 +185,7 @@ def test_rows_newest_first_with_times_and_marks():
 
 
 def test_rows_are_cut_to_the_width_and_the_rows_given():
-    log = ShipsLog()
+    log = fed(ShipsLog())
     feed(log, snap(), *[snap(shots=1) for _ in range(9)])
     out = render_log(log.newest(), snap(), 12, 4).plain.split("\n")
     assert len(out) == 4 and all(len(l) <= 12 for l in out)
@@ -193,7 +194,7 @@ def test_rows_are_cut_to_the_width_and_the_rows_given():
 
 def test_a_blocked_line_is_red_until_unblocked():
     b = ship("a2", "blocked", blocked_at=iso(NOW), msg="q")
-    log = ShipsLog()
+    log = fed(ShipsLog())
     feed(log, snap(ship("a2")), snap(b))
     red = render_log(log.newest(), snap(b), 40, 2)
     line = red.plain.split("\n")[1]
@@ -208,7 +209,7 @@ def test_a_blocked_line_is_red_until_unblocked():
 
 def test_a_startup_entry_is_red_while_still_blocked():
     b = ship("a2", "blocked", blocked_at=iso(NOW - 60), msg="q")
-    log = ShipsLog()
+    log = fed(ShipsLog())
     feed(log, snap(b))
     out = render_log(log.newest(), snap(b), 40, 2)
     assert any("red" in str(s.style) for s in out.spans)
@@ -390,7 +391,7 @@ def test_the_banner_reads_whole_at_half_of_90_columns():
 # ---- review: a late Rex read, a failed listing ----
 
 def test_a_rex_working_read_late_after_the_turn_end_does_not_check_in_twice():
-    log = ShipsLog()
+    log = fed(ShipsLog())
     got = feed(log, snap(ship("a1", ended=True, rex="done")),
                snap(ship("a1", rex="done")),  # a new turn: the transcript reopens, Rex hasn't caught up
                snap(ship("a1", ended=True, last="short turn", rex="done")),
@@ -400,7 +401,7 @@ def test_a_rex_working_read_late_after_the_turn_end_does_not_check_in_twice():
 
 
 def test_one_snapshot_that_isnt_a_controllers_keeps_the_log():
-    log = ShipsLog()
+    log = fed(ShipsLog())
     feed(log, snap(ship("a1")), snap(ship("a1"), landed=("b2",)))
     log.update(snap(ship("a1"), controller=False), NOW + 5)
     log.update(snap(ship("a1")), NOW + 6)
@@ -410,7 +411,7 @@ def test_one_snapshot_that_isnt_a_controllers_keeps_the_log():
 def test_the_marks_are_one_column_or_padded_to_two():
     from rich.cells import cell_len
     from agent_panel.shipslog import MARKS
-    log = ShipsLog()
+    log = fed(ShipsLog())
     feed(log, snap(ship("a1")), snap(ship("a1"), ship("a3"), landed=("a9",), shots=1),
          snap(ship("a1", ended=True), ship("a3")))
     rows = render_log(log.newest(), snap(), 60, 5).plain.split("\n")[1:]
@@ -437,7 +438,7 @@ def test_stacked_and_short_your_turn_shrinks_to_its_minimum_beside_the_logs():
 
 def test_a_late_rex_done_after_the_next_prompt_does_not_check_in_again():
     end_one = iso(NOW + 0.5)  # Rex's done record for turn one: written when that turn ended
-    got = feed(ShipsLog(), snap(ship("a1", rex="working")),
+    got = feed(fed(ShipsLog()), snap(ship("a1", rex="working")),
                snap(ship("a1", ended=True, last="turn one", rex="working")),
                snap(ship("a1", rex="working")),  # the next prompt reopens the transcript
                snap(ship("a1", rex="done", rex_since=end_one)),  # Rex's late read of turn one's end
@@ -448,7 +449,7 @@ def test_a_late_rex_done_after_the_next_prompt_does_not_check_in_again():
 
 def test_a_later_turn_that_ends_through_rex_alone_still_checks_in():
     # Rex never shows turn one's done; turn two ends with Rex's done while the transcript stays open.
-    got = feed(ShipsLog(), snap(ship("a1", rex="working")),
+    got = feed(fed(ShipsLog()), snap(ship("a1", rex="working")),
                snap(ship("a1", ended=True, last="turn one", rex="working")),
                snap(ship("a1", rex="working")),
                snap(ship("a1", rex="done", rex_since=iso(NOW + 3.5))))
@@ -457,7 +458,7 @@ def test_a_later_turn_that_ends_through_rex_alone_still_checks_in():
 
 def test_the_same_done_record_never_logs_twice():
     done = iso(NOW + 1.5)
-    got = feed(ShipsLog(), snap(ship("a1", rex="working")),
+    got = feed(fed(ShipsLog()), snap(ship("a1", rex="working")),
                snap(ship("a1", rex="done", rex_since=done)),
                snap(ship("a1", rex="idle", rex_since=done)),  # a gap, or Rex calling it idle
                snap(ship("a1", rex="done", rex_since=done)))
@@ -465,11 +466,11 @@ def test_the_same_done_record_never_logs_twice():
 
 
 def test_a_block_without_a_time_is_logged_once_per_episode():
-    log = ShipsLog()
+    log = fed(ShipsLog())
     got = feed(log, snap(ship("a1")), snap(ship("a1", "blocked", msg="q?")), snap(ship("a1", "blocked", msg="q?")),
                snap(ship("a1")), snap(ship("a1", "blocked", msg="again?")))
     assert got == [[], ["a1 blocked: q?"], [], [], ["a1 blocked: again?"]]
-    startup = ShipsLog()
+    startup = fed(ShipsLog())
     feed(startup, snap(ship("a2", "blocked", msg="at start")))
     assert [e.line for e in startup.newest()] == ["a2 blocked: at start"]
 
@@ -500,7 +501,7 @@ def test_a_checkin_line_is_plain(tmp_path):
 
 def test_an_also_repo_ship_blocked_at_its_own_first_read_is_listed_not_new():
     """Its repo is read in its own checkout, and that read can land after the fleet's first one."""
-    log = ShipsLog()
+    log = fed(ShipsLog())
     unread = ship("x", "running", other_repo=True)
     blocked = ship("x", "blocked", rex="blocked", blocked_at=iso(NOW - 120), msg="Which port?", other_repo=True)
     got = feed(log, snap(unread, rex=False), snap(unread), snap(blocked), snap(blocked))
@@ -509,3 +510,19 @@ def test_an_also_repo_ship_blocked_at_its_own_first_read_is_listed_not_new():
     assert [e.line for e in shown] == ["x blocked: Which port?"] and shown[0].at == NOW - 120
     later = ship("x", "blocked", rex="blocked", blocked_at=iso(NOW + 9), msg="And now?", other_repo=True)
     assert feed(log, snap(later), start=NOW + 9) == [["x blocked: And now?"]]
+
+
+# ---- def-2 review round 2: a non-controller snapshot's news waits for the next controller one ----
+
+def test_a_check_in_on_a_non_controller_snapshot_is_logged_on_the_next_controller_one():
+    got = feed(fed(ShipsLog()), snap(ship("a1")), snap(ship("a1")),
+               snap(ship("a1", ended=True, last="x"), controller=False),  # a failed listing
+               snap(ship("a1", ended=True, last="x")))
+    assert got == [[], [], [], ["a1 checked in: x"]]
+
+
+def test_a_first_snapshot_that_isnt_a_controllers_still_lists_a_block_at_startup():
+    log = fed(ShipsLog())
+    blocked = ship("a1", "blocked", blocked_at=iso(NOW - 60), msg="Which db?")
+    got = feed(log, snap(blocked, controller=False), snap(blocked))
+    assert got == [[], []] and [e.line for e in log.newest()] == ["a1 blocked: Which db?"]

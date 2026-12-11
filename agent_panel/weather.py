@@ -13,7 +13,7 @@ from rich.cells import cell_len
 
 from agent_panel.band import MIN_HARBOR_ROWS
 from agent_panel.effects import FLASH_FRAMES
-from agent_panel.fleetevents import Events, FleetEvents
+from agent_panel.fleetevents import Events
 from agent_panel.lanes import BOB_PERIOD, LANE_H, hull_row, lane_count
 from agent_panel.model import Agent
 from agent_panel.sailing import Boat, lane_clear
@@ -70,21 +70,17 @@ class Lightning:
     read; the same one across a failed read, a gap in it or a ship missing from a snapshot): the storm ends when its
     ship unblocks, reports a new episode (which flashes as new) or is gone for good; one resumed after a gap storms
     again without a fresh flash.
-    Any panel, an agent's too. Pure: the caller passes the snapshots and the time."""
+    Any panel, an agent's too. Pure: the caller passes each snapshot's events and the time."""
 
     def __init__(self, every: float | None = None, frames: int = FLASH_FRAMES):
         self.every = LIGHTNING_EVERY_S if every is None else every
         self.frames = frames
-        self._own: FleetEvents | None = None  # used only when no events are passed in
         self._storms: dict[str, Storm] = {}  # ship key -> its storm
 
-    def update(self, snap, now: float, events: Events | None = None) -> None:
+    def update(self, now: float, events: Events) -> None:
         """A poll: a storm for each episode that began (flashing at the next frame), and one back for an episode
         resumed after a gap in the Rex read (flashing `every` on); those whose episode ended go. `events`: the
-        app's fleetevents.Events for this snapshot (else worked out here)."""
-        if events is None:
-            self._own = self._own or FleetEvents()
-            events = self._own.update(snap)
+        snapshot's fleetevents.Events (the app's one FleetEvents')."""
         known = events.known
         for key, root in events.began.items():
             self._storms[key] = Storm(known[key], root, now)

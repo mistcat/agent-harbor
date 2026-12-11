@@ -8,6 +8,7 @@ from agent_panel.weather import (BOLT, BOLT_STYLE, CLOUD, CLOUD_BOTTOM, CLOUD_ST
                                  SMALL_BOLT_STYLE, SUN, WEATHER_MIN_ROWS, Weather, cloud_at, draw_weather, is_day,
                                  raised_ids)
 from agent_panel.weather import BLANK
+from tests.helpers import fed
 from tests.test_tree import ag
 
 ALL = Weather(hour=12, fog=True, lit=frozenset({"w/main", "main"}))
@@ -407,7 +408,7 @@ def test_lightning_repeats_on_a_clock_for_the_episode_and_stops_when_it_ends():
     from agent_panel.weather import LIGHTNING_EVERY_S, Lightning
     from tests.test_fleet_sounds import fleet_snap
     assert LIGHTNING_EVERY_S == 15.0
-    ln = Lightning()
+    ln = fed(Lightning())
 
     def lit_frames(t0, t1):
         """The frame times (10 fps) from t0 up to t1 with a lit cloud; only b's cloud is ever lit."""

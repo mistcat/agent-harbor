@@ -8,12 +8,20 @@ from snapshots counts as gone)."""
 # ends). 20 at the panel's 0.5 s poll is 10 s: longer than a failed worktree listing hides a ship (until the next 5 s
 # rescan).
 FORGET_AFTER = 20
+# Snapshots after the fleet's baseline in which an --also-repo's own first read may still land (FirstReads). Each repo
+# is read every 2 s, so 20 (10 s) leaves it several tries.
+FIRST_READ_WAIT = 20
 
 
 def has_rex(a) -> bool:
     """A ship's root carries a Rex read: some read lists it (its open flag or its Claude's state), or it is blocked
     (only Rex says that)."""
     return a.status == "blocked" or a.rex_state is not None or a.rex_open is not None
+
+
+def roots(snap) -> dict:
+    """Each ship's root in a snapshot, by ship key ("" for the flagship)."""
+    return {a.ship: a for a in snap.agents if a.parent_id is None}
 
 
 class Absence:
@@ -36,26 +44,34 @@ class Absence:
 
 class FirstReads:
     """Each --also-repo is read in its own main checkout, apart from the fleet's read (snap.rex_age is the panel's own
-    repo's), so its first read can land later. An --also-repo ship on screen, with no Rex read, before the fleet's
-    baseline waits for its own: the snapshot where it first carries one is that ship's baseline, once. What Rex shows
-    then (blocked, done) was there before the panel looked, like what the fleet's baseline shows; its transcript
-    is no part of that read. A ship first seen after the fleet's baseline has joined: what it shows is news, whenever
-    its read lands. (A bare ship, one with no transcript, only appears once a read lists it, so it never waits: one
-    listed by its repo's late first read counts as joined.)"""
+    repo's), so its first read can land later. Until FIRST_READ_WAIT snapshots after the fleet's baseline, an
+    --also-repo ship's own first read is a baseline for that ship, once: what Rex shows of it then (blocked, done) was
+    there before the panel looked. That is the first snapshot in which it carries a Rex read, for a ship on screen
+    without one, or the snapshot it first appears in, for a bare ship (no transcript: only a read shows it). After that
+    window every ship is through its first read: what Rex shows is news, for a ship its repo's read never listed and
+    for a new worktree alike. (So a new --also-repo worktree already blocked in the window's first seconds is quiet.)"""
 
     def __init__(self):
         self._seen: set[str] = set()  # --also-repo ships seen
         self._waiting: set[str] = set()  # those still waiting for their own first Rex read
         self._absent = Absence()
+        self._after = 0  # snapshots since the fleet's baseline
 
     def update(self, ships: dict, started: bool, landed=()) -> set[str]:
         """The ships whose own first Rex read is in this snapshot. `ships`: ship key -> root; `started`: the fleet's
         baseline was seen before this snapshot."""
+        self._after += started
+        open_ = self._after <= FIRST_READ_WAIT
+        if not open_:
+            self._waiting.clear()
         first = set()
         mine = {k: a for k, a in ships.items() if a.other_repo}
         for key, a in mine.items():
-            if key not in self._seen and not started and not has_rex(a):
-                self._waiting.add(key)
+            if key not in self._seen and open_:
+                if not has_rex(a):
+                    self._waiting.add(key)
+                elif started:
+                    first.add(key)  # a bare ship, shown by its repo's late first read
             self._seen.add(key)
             if key in self._waiting and has_rex(a):
                 self._waiting.discard(key)
@@ -70,50 +86,53 @@ class BlockedEpisodes:
     """A blocked episode is one time a ship's Claude reported it's blocked: its Rex record's updated_at (the root's
     `blocked_at`), per ship (its key: `Agent.ship`, "" for the flagship). The same updated_at read again is the same
     episode, a new one (even with the same question) is a new episode, and a snapshot showing the ship not blocked
-    ends it. The same updated_at back after such a snapshot (a gap in the Rex read: a new report always has a new
-    one) resumes that episode, never a new one. A record without updated_at counts once per block. A ship missing from
-    a snapshot (a failed worktree listing) keeps its episode, so it is the same one when the ship is back, until the
+    ends it. The same updated_at back after snapshots that only lacked a Rex read for the ship (a gap: RexStatus's
+    kept read went stale) or missed it resumes that episode, never a new one; once a read showed it unblocked (Rex
+    stated something else), it is a new one. A record without updated_at counts once per block. A ship missing from a
+    snapshot (a failed worktree listing) keeps its episode, so it is the same one when the ship is back, until the
     ship has been gone FORGET_AFTER snapshots in a row or landed.
 
-    The baseline is the first snapshot that carries a Rex read (snap.rex_age set; it lands after the panel's first
-    snapshot): every episode on screen then is quiet, so a panel opening on a fleet already blocked doesn't call it
-    new. An --also-repo ship's own first read is its baseline too (FirstReads). A failed Rex read doesn't end or
-    restart one: RexStatus keeps the last good read for up to STALE_S. After each update, `quiet` holds the episodes
-    that began without being new (a baseline's) and `resumed` those back after a gap: ship key -> root agent's id."""
+    The baseline: nothing is new until the fleet's baseline has been seen (`started`: the first snapshot that carries
+    a Rex read, snap.rex_age set) before this snapshot, so a panel opening on a fleet already blocked doesn't call it
+    new; nor is an --also-repo ship's at its own first read (`first`: FirstReads). Used alone (a test's), it keeps its
+    own baseline. After each update, `quiet` holds the episodes that began without being new (a baseline's) and
+    `resumed` those back after a gap: ship key -> root agent's id."""
 
     def __init__(self):
         self.known: dict[str, str | None] = {}  # each ship's current episode: its blocked_at
         self.quiet: dict[str, str] = {}
         self.resumed: dict[str, str] = {}
-        self._past: dict[str, str] = {}  # each ship's last ended episode with an updated_at
+        self._gap: dict[str, str] = {}  # an episode its ship is out of only for want of a read: its blocked_at
         self._absent = Absence()
-        self._reads = FirstReads()  # its own, unless the caller passes `first`
-        self._started = False  # the baseline has been seen
+        self._started = False  # used alone: the baseline has been seen
 
-    def update(self, snap, first: set[str] | None = None) -> dict[str, str]:
-        """The episodes that began with this snapshot: ship key -> its root agent's id. `first`: the ships whose own
-        first Rex read is in it (FirstReads), when the caller works that out once for all its detectors."""
-        ships = {a.ship: a for a in snap.agents if a.parent_id is None}
-        baseline = not self._started and getattr(snap, "rex_age", None) is not None
-        if first is None:
-            first = self._reads.update(ships, self._started, snap.landed)
+    def update(self, snap, ships: dict | None = None, started: bool | None = None,
+               first=frozenset()) -> dict[str, str]:
+        """The episodes that began with this snapshot: ship key -> its root agent's id. `ships` (roots(snap)),
+        `started` and `first` are FleetEvents', worked out once for all its detectors."""
+        ships = roots(snap) if ships is None else ships
+        if started is None:
+            started = self._started
+            self._started = self._started or getattr(snap, "rex_age", None) is not None
         new, self.quiet, self.resumed = {}, {}, {}
         for key, a in ships.items():
             if a.status != "blocked":
-                if self.known.get(key) is not None:
-                    self._past[key] = self.known[key]
+                if self.known.get(key) is not None and not has_rex(a):
+                    self._gap[key] = self.known[key]  # no read for it: it may be back
+                elif has_rex(a):
+                    self._gap.pop(key, None)  # a read shows it unblocked: that episode is over
                 self.known.pop(key, None)
                 continue
             if key not in self.known or self.known[key] != a.blocked_at:
-                if a.blocked_at is not None and self._past.get(key) == a.blocked_at:
+                if a.blocked_at is not None and self._gap.get(key) == a.blocked_at:
                     self.resumed[key] = a.id
-                elif self._started and key not in first:
+                elif started and key not in first:
                     new[key] = a.id
                 else:
                     self.quiet[key] = a.id
+            self._gap.pop(key, None)
             self.known[key] = a.blocked_at
-        for key in self._absent.update(set(self.known) | set(self._past), set(ships), snap.landed):
+        for key in self._absent.update(set(self.known) | set(self._gap), set(ships), snap.landed):
             self.known.pop(key, None)
-            self._past.pop(key, None)
-        self._started = self._started or baseline
+            self._gap.pop(key, None)
         return new

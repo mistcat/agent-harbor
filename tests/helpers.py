@@ -41,3 +41,30 @@ def write_jsonl(path: Path, entries, partial_tail: str = ""):
         for e in entries:
             f.write(json.dumps(e) + "\n")
         f.write(partial_tail)
+
+
+class Fed:
+    """A FleetCalls, ShipsLog or Lightning fed the way the app feeds it: one fleetevents.FleetEvents, each snapshot's
+    Events passed in. Its update takes what the consumer's used to (a snapshot, and the time where it needs one)."""
+
+    def __init__(self, consumer, fleet=None):
+        from agent_panel.fleetevents import FleetEvents
+        self.consumer = consumer
+        self.fleet = fleet if fleet is not None else FleetEvents()
+
+    def update(self, snap, *args):
+        from agent_panel.shipslog import ShipsLog
+        from agent_panel.weather import Lightning
+        c = self.consumer
+        if isinstance(c, Lightning):
+            return c.update(args[0], self.fleet.update(snap))
+        if isinstance(c, ShipsLog):
+            return c.update(snap, args[0], self.fleet.update(snap, args[0]))
+        return c.update(snap, self.fleet.update(snap, *args))
+
+    def __getattr__(self, name):
+        return getattr(self.consumer, name)
+
+
+def fed(consumer):
+    return Fed(consumer)

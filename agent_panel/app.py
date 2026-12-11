@@ -252,7 +252,7 @@ class AgentPanelApp(App):
             self.fire_shots(self.snapshot.new_shots)
         if self.snapshot:
             self.play_calls(self.snapshot, time.monotonic(), events)
-            self.lightning.update(self.snapshot, time.monotonic(), events)
+            self.lightning.update(time.monotonic(), events)
         self.set_fps(10 if self.shots or self.flash or self.flock.busy()
                      or self.lightning.busy(time.monotonic(), 1 / self._fps)
                      else fps_for(self.snapshot.agents) if self.snapshot else 2)
@@ -271,11 +271,11 @@ class AgentPanelApp(App):
             self.flash = FLASH_FRAMES
         self.boomer.boom(time.monotonic())
 
-    def play_calls(self, snap, now: float, events=None) -> None:
+    def play_calls(self, snap, now: float, events) -> None:
         """This snapshot's sounds, all at one moment: the attention call, then the fleet's (play_fleet)."""
         if self.attention.update(snap, now):
             self.attention_player.boom(now)
-        self.play_fleet(self.fleet_calls.update(snap, events=events), now)
+        self.play_fleet(self.fleet_calls.update(snap, events), now)
 
     def play_fleet(self, calls: set[str], now: float) -> None:
         """A controller's fleet sounds (spec decision 6): blocked -> thunder, check-in -> cannon, landed -> ahoy.

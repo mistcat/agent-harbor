@@ -39,22 +39,19 @@ class CheckIns:
     though a turn end its transcript shows then still checks in. A ship that joins later with its turn ended checks
     in. A ship missing from a snapshot keeps its turn, until it has been gone FORGET_AFTER snapshots in a row or
     landed: a ship with its name later is a new one. Every snapshot counts, a controller's or not: one that isn't (a
-    failed listing) starts nothing over. Feed each snapshot once."""
+    failed listing) starts nothing over. Feed each snapshot once (FleetEvents does)."""
 
     def __init__(self):
         self._ships: dict[str, _Turn] = {}
         self._absent = Absence()
-        self._polled = False  # a first snapshot has been seen
-        self._started = False  # the baseline (the first snapshot with a Rex read) has been seen
         self.caught_up: dict[str, str] = {}  # the last snapshot: ships whose check-in (Rex's) now has its text
 
-    def update(self, snap, now: float | None, first: set[str] = frozenset()) -> dict[str, str | None]:
-        """The ships that checked in with this snapshot, taken at `now` (epoch seconds, None if unknown): ship key ->
-        the first line of the message its turn ended with (None when Rex told it before the transcript did)."""
+    def update(self, ships: dict, landed, now: float | None, quiet: bool, first=frozenset()) -> dict[str, str | None]:
+        """The ships that checked in with a snapshot, as FleetEvents works it out once: `ships` (ship key -> root, the
+        keyed roots that aren't the controller), its `landed`, `now` (epoch seconds, None if unknown), `quiet` (it is
+        the first snapshot or the fleet's baseline) and `first` (FirstReads). Ship key -> the first line of the
+        message its turn ended with (None when Rex told it before the transcript did)."""
         self.caught_up = {}
-        baseline = not self._started and snap.rex_age is not None
-        quiet = not self._polled or baseline  # what is on screen from the start is not news
-        ships = {a.ship: a for a in snap.agents if a.parent_id is None and a.ship and not a.controller}
         out: dict[str, str | None] = {}
         for key, a in ships.items():
             st = self._ships.setdefault(key, _Turn())
@@ -87,8 +84,6 @@ class CheckIns:
                 elif ended and not st.ended and st.checked and a.last_message:
                     self.caught_up[key] = a.last_message  # the transcript caught up with Rex
             st.ended, st.rex = ended, a.rex_state
-        for key in self._absent.update(set(self._ships), set(ships), snap.landed):
+        for key in self._absent.update(set(self._ships), set(ships), landed):
             del self._ships[key]
-        self._polled = True
-        self._started = self._started or baseline
         return out
