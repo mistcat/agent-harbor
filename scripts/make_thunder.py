@@ -47,6 +47,12 @@ VARIANTS["f"] = {**VARIANTS["b"], **SNAP, "click_tau": 0.005, "snap_hz": 900, "s
 VARIANTS["g"] = {**VARIANTS["b"], "tear_hz": 2500, "tear_tau": 0.015, "ticks": []}
 VARIANTS["h"] = {**VARIANTS["g"], "tear_hz": 4500, "tear_tau": 0.012}
 VARIANTS["i"] = {**VARIANTS["g"], "tear_tau": 0.03, "ticks": [(0.07, 0.35, 0.008), (0.12, 0.2, 0.006)]}
+# Nate picked h and asked for its crack louder by half and by four fifths. The crack already peaks at full scale, so
+# a louder crack goes through a soft limiter instead (see `limit`): the rumble, which peaks at 0.6, stays below its
+# knee and so keeps h's level, and the crack's peaks fold under the ceiling while its body gets louder.
+VARIANTS["h50"] = {**VARIANTS["h"], "crack_gain": 1.5}
+VARIANTS["h80"] = {**VARIANTS["h"], "crack_gain": 1.8}
+KNEE = 0.75  # the soft limiter leaves anything below this alone
 CHOSEN = "b"  # what main() writes to assets; set by ear from the candidates
 
 
@@ -107,6 +113,13 @@ def tear(t: float, hiss: float, v: dict) -> float:
     return hiss * env
 
 
+def limit(x: float) -> float:
+    """Untouched below KNEE; above it, a tanh curve that bends smoothly toward a ceiling of 1 and never reaches it."""
+    if abs(x) <= KNEE:
+        return x
+    return math.copysign(KNEE + (1 - KNEE) * math.tanh((abs(x) - KNEE) / (1 - KNEE)), x)
+
+
 def thunder(v: dict) -> list[float]:
     rng = random.Random(v["seed"])
     n = int(RATE * v["seconds"])
@@ -127,7 +140,10 @@ def thunder(v: dict) -> list[float]:
                      bright[i] * sum(w * math.exp(-(t - s) / v["crack_tau"]) for s, w in strikes if t >= s))
         roll.append((body[i] + v["band"] * band[i]) * sum(w * swell(t, s, r, f) for s, r, f, w in v["swells"]))
     # Each part to a peak of 1, then mixed: the crack is the loudest moment and the rumble sits under it.
-    out = [c + v["rumble"] * r for c, r in zip(normalized(crack), normalized(roll))]
+    gain = v.get("crack_gain", 1.0)
+    out = [c * gain + v["rumble"] * r for c, r in zip(normalized(crack), normalized(roll))]
+    if gain > 1:
+        out = [limit(x) for x in out]
     fade = int(RATE * 0.3)  # end on silence, never a click
     for i in range(fade):
         out[n - fade + i] *= 1 - (i + 1) / fade

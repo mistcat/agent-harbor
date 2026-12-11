@@ -58,9 +58,9 @@ def test_a_snap_is_one_short_crack(rendered):
 
 
 def test_a_tear_is_short_and_high(rendered):
-    """g, h and i tear once on b's rumble: at least 10 dB down by 40-60 ms, and the rumble is b's own, untouched."""
+    """g, h, i, h50 and h80 tear once on b's rumble: at least 10 dB down by 40-60 ms, and b's rumble untouched."""
     tears = [name for name, v in make_thunder.VARIANTS.items() if "tear_hz" in v]
-    assert tears == ["g", "h", "i"]
+    assert tears == ["g", "h", "i", "h50", "h80"]
     for name in tears:
         xs = rendered[name]
         head, later = rms(xs[: int(RATE * 0.02)]), rms(xs[int(RATE * 0.04): int(RATE * 0.06)])
@@ -68,3 +68,18 @@ def test_a_tear_is_short_and_high(rendered):
         assert make_thunder.VARIANTS[name]["tear_hz"] >= 2000, name  # well above the rumble's 60 and 220 Hz
         after = int(RATE * 0.6)  # past every crack: what's left is the rumble, b's sample for sample
         assert max(abs(x - y) for x, y in zip(xs[after:], rendered["b"][after:])) < 1e-4, name
+
+
+@pytest.mark.parametrize("name, gain", [("h50", 1.5), ("h80", 1.8)])
+def test_a_louder_crack_is_limited_and_leaves_h_rumble_alone(rendered, name, gain):
+    xs, h = rendered[name], rendered["h"]
+    assert make_thunder.VARIANTS[name]["crack_gain"] == gain
+    assert max(abs(x) for x in xs) < 1.0  # the limiter folds the crack's peaks under full scale: nothing clips
+    assert rms(xs[: int(RATE * 0.02)]) > rms(h[: int(RATE * 0.02)]) * 10 ** (2.5 / 20)  # the crack is louder
+    after = int(RATE * 0.6)
+    assert xs[after:] == h[after:]  # the rumble sits under the knee: h's own, sample for sample
+
+
+def test_the_limiter_leaves_quiet_samples_alone_and_never_reaches_full_scale():
+    assert make_thunder.limit(0.5) == 0.5 and make_thunder.limit(-0.75) == -0.75
+    assert 0.75 < make_thunder.limit(1.8) < 1.0 and make_thunder.limit(-5.0) == -make_thunder.limit(5.0)
