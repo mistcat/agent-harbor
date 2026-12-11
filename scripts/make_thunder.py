@@ -1,11 +1,12 @@
 """Synthesize the blocked-ship thunderclap, stdlib only. Run: python3 scripts/make_thunder.py
 
-A sharp crack (bright noise with a few crackling re-strikes, gone in about a tenth of a second), then a low rumble
-that rolls: low-passed noise under a handful of swells that come later and softer, fading to silence by the end.
-The rumble keeps a band around 100-300 Hz as well as its deep body, so a laptop speaker still carries it.
+A crack, then a low rumble. The crack is one snap in d, e and f (a click and a falling whip tone, gone in tens of
+milliseconds) and bright noise with crackling re-strikes in the first candidates, a-c. The rumble rolls: low-passed
+noise under a handful of swells that come later and softer, fading to silence by the end. The rumble keeps a
+band around 100-300 Hz as well as its deep body, so a laptop speaker still carries it.
 
   python3 scripts/make_thunder.py                  # writes agent_panel/assets/thunder.wav (the chosen variant)
-  python3 scripts/make_thunder.py --candidates DIR # writes DIR/thunder-a.wav, -b and -c to compare by ear
+  python3 scripts/make_thunder.py --candidates DIR # writes DIR/thunder-<name>.wav for every variant
 """
 import argparse
 import math
@@ -33,6 +34,13 @@ VARIANTS = {
               swells=[(0.10, 0.15, 0.50, 0.8), (0.60, 0.30, 0.80, 1.0), (1.60, 0.35, 0.90, 0.7),
                       (2.70, 0.40, 0.80, 0.35)]),
 }
+# One snap instead of the crackles (Nate: "more of a crack vs a static electric sound"): a click of noise lasting
+# `click_tau` plus a whip tone falling from `snap_hz` to a tenth of it, gone over `snap_tau`. d and e keep b's and c's
+# rumbles (same seeds, same noise); f is a bigger, lower snap on b's rumble.
+SNAP = dict(click_tau=0.003, snap_hz=1800, snap_tau=0.022)
+VARIANTS["d"] = {**VARIANTS["b"], **SNAP}
+VARIANTS["e"] = {**VARIANTS["c"], **SNAP}
+VARIANTS["f"] = {**VARIANTS["b"], **SNAP, "click_tau": 0.005, "snap_hz": 900, "snap_tau": 0.04}
 CHOSEN = "b"  # what main() writes to assets; set by ear from the candidates
 
 
@@ -62,6 +70,18 @@ def swell(t: float, start: float, rise: float, fall: float) -> float:
     return math.exp(-(t - start - rise) / fall)
 
 
+def snap(t: float, white: float, v: dict) -> float:
+    """One whip-crack at t=0: a click of noise and a tone sweeping down fast, both through a soft clip for bite."""
+    if t > 8 * v["snap_tau"]:
+        return 0.0
+    hi = v["snap_hz"]
+    # The phase of a tone falling from hi to hi/10 with a 6 ms time constant, integrated in closed form.
+    phase = 2 * math.pi * (hi / 10 * t + 0.9 * hi * 0.006 * (1 - math.exp(-t / 0.006)))
+    attack = min(1.0, t / 0.0005)  # half a millisecond up: sharp, without a DC step
+    x = attack * (white * math.exp(-t / v["click_tau"]) + math.sin(phase) * math.exp(-t / v["snap_tau"]))
+    return math.tanh(2.5 * x)
+
+
 def thunder(v: dict) -> list[float]:
     rng = random.Random(v["seed"])
     n = int(RATE * v["seconds"])
@@ -77,7 +97,8 @@ def thunder(v: dict) -> list[float]:
     crack, roll = [], []
     for i in range(n):
         t = i / RATE
-        crack.append(bright[i] * sum(w * math.exp(-(t - s) / v["crack_tau"]) for s, w in strikes if t >= s))
+        crack.append(snap(t, bright[i], v) if "snap_hz" in v else
+                     bright[i] * sum(w * math.exp(-(t - s) / v["crack_tau"]) for s, w in strikes if t >= s))
         roll.append((body[i] + v["band"] * band[i]) * sum(w * swell(t, s, r, f) for s, r, f, w in v["swells"]))
     # Each part to a peak of 1, then mixed: the crack is the loudest moment and the rumble sits under it.
     out = [c + v["rumble"] * r for c, r in zip(normalized(crack), normalized(roll))]

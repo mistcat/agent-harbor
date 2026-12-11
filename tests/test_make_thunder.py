@@ -45,3 +45,13 @@ def test_candidates_write_one_wav_each(tmp_path):
         with wave.open(str(tmp_path / f"thunder-{name}.wav")) as w:
             assert (w.getnchannels(), w.getsampwidth(), w.getframerate()) == (1, 2, RATE)
             assert w.getnframes() == int(RATE * v["seconds"])
+
+
+def test_a_snap_is_one_short_crack(rendered):
+    """d, e and f strike once: loud for the first 20 ms, at least 10 dB down by 80-100 ms, under the rumble."""
+    snaps = [name for name, v in make_thunder.VARIANTS.items() if "snap_hz" in v]
+    assert snaps == ["d", "e", "f"]
+    for name in snaps:
+        xs = rendered[name]
+        head, later = rms(xs[: int(RATE * 0.02)]), rms(xs[int(RATE * 0.08): int(RATE * 0.10)])
+        assert later < head * 10 ** (-10 / 20), name
