@@ -256,9 +256,11 @@ def test_each_sound_respects_its_gap():
     assert not p["ahoy"].boom(AHOY_GAP_S - 0.1) and p["ahoy"].boom(AHOY_GAP_S)
 
 
-def test_thunder_never_waits():
+def test_thunder_never_waits_on_the_deep_cannon_but_never_stacks():
     p = players(True, player="true")
-    assert p["deep"].boom(0) and p["thunder"].boom(0.1) and p["thunder"].boom(0.2)  # on the deep cannon, or itself
+    assert p["deep"].boom(0) and p["thunder"].boom(1)  # a second after the deep cannon: at once
+    assert not p["thunder"].boom(THUNDER_GAP_S) and p["thunder"].boom(1 + THUNDER_GAP_S)
+    assert 3.0 <= THUNDER_GAP_S <= 5.0  # about one clap
 
 
 def test_the_loud_clock_holds_for_its_gap_from_the_last_mark():
@@ -319,11 +321,19 @@ def test_on_the_panel_each_blocked_episode_thunders_once_and_the_attention_call_
     ended = dict(turn_ended=True)
     deep, thunder = panel_calls([(0, fleet_snap(a=("idle", False), b=("idle", False))),
                                  (0.5, fleet_snap(**ended, a=("blocked", False, "t1"), b=("idle", False))),
-                                 (3.0, fleet_snap(**ended, a=("blocked", False, "t1"), b=("blocked", False, "t2"))),
+                                 (5.0, fleet_snap(**ended, a=("blocked", False, "t1"), b=("blocked", False, "t2"))),
                                  (40.0, fleet_snap(**ended, a=("blocked", False, "t3"), b=("blocked", False, "t2")))])
-    assert thunder == [0.5, 3.0, 40.0]  # one per episode, each at once
-    assert deep == [3.0 + ATTENTION_GAP_S]  # behind the second thunder, then once (one call per ended turn)
-    assert 0.5 + SETTLE_S < 3.0 + ATTENTION_GAP_S
+    assert thunder == [0.5, 5.0, 40.0]  # one per episode, each at once
+    assert deep == [5.0 + ATTENTION_GAP_S]  # behind the second thunder, then once (one call per ended turn)
+    assert 0.5 + SETTLE_S < 5.0 + ATTENTION_GAP_S
+
+
+def test_on_the_panel_two_blocks_half_a_second_apart_thunder_once():
+    deep, thunder = panel_calls([(0, fleet_snap(a=("idle", False), b=("idle", False))),
+                                 (0.5, fleet_snap(a=("blocked", False, "t1"), b=("idle", False))),
+                                 (1.0, fleet_snap(a=("blocked", False, "t1"), b=("blocked", False, "t2")))])
+    assert thunder == [0.5]  # b's clap would stack on a's: dropped, not retried later
+    assert deep == []
 
 
 def test_no_sound_silences_all():

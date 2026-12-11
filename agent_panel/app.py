@@ -269,8 +269,9 @@ class AgentPanelApp(App):
 
     def play_fleet(self, calls: set[str], now: float) -> None:
         """A controller's fleet sounds (spec decision 6): blocked -> thunder, check-in -> cannon, landed -> ahoy.
-        Thunder never waits: it rings with the ship's first lightning flash, whatever the deep cannon just did,
-        and is answered on that one try. A thunder marks the LoudClock, so a pending attention call waits out
+        Thunder never waits on the deep cannon: it rings with the ship's first lightning flash, whatever that just
+        did, and is answered on that one try. Its own short gap keeps a burst of blocks to one clap (the rest are
+        dropped; the lightning still marks each ship). A thunder marks the LoudClock, so a pending attention call waits out
         its gap and sounds afterwards; it is never dropped."""
         if "blocked" in calls:
             if self.thunder_player.boom(now):

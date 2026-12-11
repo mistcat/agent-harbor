@@ -18,7 +18,8 @@ THUNDER_WAV = ASSETS / "thunder.wav"  # a high crack and a rolling rumble (scrip
 AHOY_WAV = ASSETS / "ahoy.wav"  # a gravelly "Ah-hoy ... may-tee" in the Daniel voice (scripts/make_ahoy.sh)
 CANNON_GAP_S = 2.0  # the cannon (advisor shots and check-ins) never repeats sooner than this
 ATTENTION_GAP_S = 30.0  # the attention call waits this long after the last loud call (its own ring or a thunder)
-THUNDER_GAP_S = 0.0  # thunder never waits: it rings with its ship's first lightning flash, whatever else just sounded
+THUNDER_GAP_S = 4.0  # about one clap: thunders never stack (a burst of blocks plays one; the lightning marks each
+# ship). Thunder never waits on the deep cannon: it rings with its ship's first lightning flash, whatever that just did
 AHOY_GAP_S = 10.0  # "Ahoy, matey" never repeats sooner than this
 SETTLE_S = 6.0  # the call waits this long with nothing running, so a controller about to resume stays quiet
 
@@ -145,8 +146,9 @@ class FleetCalls:
     name is a new one (a worktree name reused). Which blocked episodes began is episodes.BlockedEpisodes' to say
     (the same updated_at is the same episode, across a failed Rex read or a ship missing from a snapshot).
     "blocked" is asked for on every snapshot until `blocked_rang()` says it was answered, or until no unannounced
-    episode is still blocked. The app answers on the first ask: thunder never waits, so a held call can't arise
-    there, and a muted or missing player is answered the same way rather than asked forever."""
+    episode is still blocked. The app answers on the first ask, whether thunder sounded or not: one held by
+    thunder's own short gap (a burst of blocks) is dropped, not retried, and a muted or missing player is answered
+    the same way rather than asked forever."""
 
     def __init__(self):
         self._ended: dict[str, bool] = {}
