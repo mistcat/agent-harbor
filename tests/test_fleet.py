@@ -12,7 +12,7 @@ from agent_panel.harbor import render_harbor
 from agent_panel.sailing import layout
 from agent_panel.session import Watcher, slug_dir
 from agent_panel.tree import render_tree
-from tests.helpers import advisor_call, agent_call
+from tests.helpers import advisor_call, agent_call, polled
 from tests.test_session import add_sub, make_session
 
 
@@ -209,7 +209,7 @@ def test_app_header_counts_ships(tmp_path):
     async def go():
         app = AgentPanelApp(Fleet(root, cfg), root)
         async with app.run_test(size=(50, 24)) as pilot:
-            await pilot.pause(0.7)
+            await polled(pilot)
             assert "alpha task" in str(app.query_one("#tree").content)
             assert str(app.query_one("#header").content) == "agent-panel · abcdef12 · repo · 2 ships"
     asyncio.run(go())

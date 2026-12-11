@@ -8,7 +8,7 @@ from agent_panel.weather import (BOLT, BOLT_STYLE, CLOUD, CLOUD_BOTTOM, CLOUD_ST
                                  SMALL_BOLT_STYLE, SUN, WEATHER_MIN_ROWS, Weather, cloud_at, draw_weather, is_day,
                                  raised_ids)
 from agent_panel.weather import BLANK
-from tests.helpers import fed
+from tests.helpers import fed, polled
 from tests.test_tree import ag
 
 ALL = Weather(hour=12, fog=True, lit=frozenset({"w/main", "main"}))
@@ -503,7 +503,7 @@ def test_the_panel_draws_its_weather_from_the_clock_and_rex(monkeypatch):
         monkeypatch.setattr(app_mod, "local_hour", lambda: hour)
         app = app_mod.AgentPanelApp(Scripted(fleet_snap(controller=False, rex_age=age)), Path("/proj/demo"))
         async with app.run_test(size=(80, 30)) as pilot:
-            await pilot.pause(0.3)
+            await polled(pilot)
             got[(hour, age)] = str(app.query_one("#harbor").content)
     for hour, age in ((12, 0.0), (23, 0.0), (12, REX_LATE_S + 5)):
         asyncio.run(look(hour, age))

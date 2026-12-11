@@ -2,6 +2,8 @@ import json
 import asyncio
 from pathlib import Path
 
+import pytest
+
 from agent_panel.app import AgentPanelApp
 from agent_panel.session import Watcher
 from tests.helpers import agent_call, assistant, polled, write_jsonl
@@ -28,7 +30,7 @@ def test_app_renders_fixture_session(tmp_path):
     async def go():
         app = AgentPanelApp(Watcher(tmp_path), Path("/proj/demo"))
         async with app.run_test(size=(60, 20)) as pilot:
-            await pilot.pause(0.7)
+            await polled(pilot)
             text = str(app.query_one("#tree").content)
             assert "audit TUIs" in text and "opus 5.5" in text
             assert str(app.query_one("#header").content) == "agent-panel · abcdef12 · demo"
@@ -42,9 +44,9 @@ def test_app_survives_resize(tmp_path):
     async def go():
         app = AgentPanelApp(Watcher(tmp_path), Path("/proj/demo"))
         async with app.run_test(size=(80, 30)) as pilot:
-            await pilot.pause(0.6)
+            await polled(pilot)
             await pilot.resize_terminal(30, 6)
-            await pilot.pause(0.6)
+            await polled(pilot)
             assert app.is_running
     run(go())
 
@@ -55,10 +57,10 @@ def test_app_picks_up_session_appearing_later(tmp_path):
     async def go():
         app = AgentPanelApp(w, Path("/proj/demo"))
         async with app.run_test(size=(60, 20)) as pilot:
-            await pilot.pause(0.6)
+            await polled(pilot)
             assert "waiting for a Claude session" in str(app.query_one("#tree").content)
             make_session(tmp_path, "late")
-            await pilot.pause(1.2)
+            await polled(pilot, 2)
             assert "opus 5.5" in str(app.query_one("#tree").content)
     run(go())
 
@@ -73,7 +75,7 @@ def test_app_survives_odd_shaped_entries(tmp_path):
     async def go():
         app = AgentPanelApp(Watcher(tmp_path), Path("/proj/demo"))
         async with app.run_test(size=(60, 20)) as pilot:
-            await pilot.pause(0.7)
+            await polled(pilot)
             odd = [
                 {"type": "assistant", "message": "not an object"},
                 {"type": "assistant", "message": {"id": "x", "usage": None, "content": "text"}},
@@ -85,7 +87,7 @@ def test_app_survives_odd_shaped_entries(tmp_path):
                 for e in odd:
                     f.write(json.dumps(e) + "\n")
             (sub_dir / "agent-a1.meta.json").write_text(json.dumps([1, 2]))
-            await pilot.pause(1.2)
+            await polled(pilot, 2)
             assert app.is_running
             text = str(app.query_one("#tree").content)
             # Main keeps its burn; the subagent with garbage meta stays listed, falling back to its id.
@@ -99,7 +101,7 @@ def test_app_says_a_pinned_session_was_not_found(tmp_path):
     async def go():
         app = AgentPanelApp(Watcher(tmp_path, pinned="nope1234"), Path("/proj/demo"), pinned="nope1234")
         async with app.run_test(size=(80, 20)) as pilot:
-            await pilot.pause(0.6)
+            await polled(pilot)
             text = str(app.query_one("#tree").content)
             assert "nope1234" in text and "waiting for a Claude session" not in text
     run(go())
@@ -111,12 +113,12 @@ def test_app_header_updates_only_when_it_changes(tmp_path):
     async def go():
         app = AgentPanelApp(Watcher(tmp_path), Path("/proj/demo"))
         async with app.run_test(size=(60, 20)) as pilot:
-            await pilot.pause(0.6)
+            await polled(pilot)
             header = app.query_one("#header")
             calls = []
             orig = header.update
             header.update = lambda *a, **k: (calls.append(a), orig(*a, **k))
-            await pilot.pause(1.2)
+            await polled(pilot, 2)
             assert calls == []
     run(go())
 
@@ -140,7 +142,7 @@ def test_header_without_a_session_id_leaves_that_segment_out():
     async def go():
         app = AgentPanelApp(OneSnapshot(snap), Path("/proj/demo"))
         async with app.run_test(size=(60, 20)) as pilot:
-            await pilot.pause(0.7)
+            await polled(pilot)
             assert str(app.query_one("#header").content) == "agent-panel · demo"
     run(go())
 
@@ -155,7 +157,7 @@ def test_header_marks_stale_and_missing_rex():
     async def header(s):
         app = AgentPanelApp(OneSnapshot(s), Path("/proj/demo"))
         async with app.run_test(size=(60, 20)) as pilot:
-            await pilot.pause(0.7)
+            await polled(pilot)
             return str(app.query_one("#header").content)
 
     base = "agent-panel · abcdef12 · demo"
@@ -251,7 +253,9 @@ def test_an_unread_queue_shows_up_next_with_every_ship_off_list():
     assert out["upnext"] and rows[0].startswith("─ Up next · queue not read") and rows[-1].startswith("off-list: api")
 
 
-def test_up_next_never_costs_the_harbor_the_table_or_the_band():
+@pytest.mark.parametrize("width", [80, 120])
+@pytest.mark.parametrize("with_todo", [False, True])
+def test_up_next_never_costs_the_harbor_the_table_or_the_band(width, with_todo):
     """The band rule holds with Up next: it takes rows only from what Your turn's budget leaves, after Your turn's
     and the log's minimums; the table's lines, the harbor's display and the band's display are what they were."""
     from tests.test_tree import ag
@@ -261,20 +265,18 @@ def test_up_next_never_costs_the_harbor_the_table_or_the_band():
     agents = [ag("main", None, 0, "main", status="idle"), *ships]
     queue = view(items=tuple(item(f"feat-{n}", "T") for n in range(5)))
     heights = range(6, 30)
-    for width in (80, 120):
-        for todo in ((), asks):
-            bares = sweep_panel(controller_snap(None, todo, agents), width, heights)
-            with_qs = sweep_panel(controller_snap(queue, todo, agents), width, heights)
-            for height, bare, with_q in zip(heights, bares, with_qs):
-                key = (width, bool(todo), height)
-                assert with_q["tree"] == bare["tree"], key
-                assert with_q["harbor"] == bare["harbor"], key
-                assert not with_q["harbor"] or with_q["harbor_h"] >= 8, key
-                assert with_q["band"] == bare["band"], key
-                assert not with_q["upnext"] or with_q["band"], key
-                assert not with_q["upnext"] or with_q["upnext_h"] >= 2, key
-                if bare["band"]:
-                    assert with_q["turn"].count("\n") >= min(bare["turn"].count("\n"), 2), key
+    todo = asks if with_todo else ()
+    bares = sweep_panel(controller_snap(None, todo, agents), width, heights)
+    with_qs = sweep_panel(controller_snap(queue, todo, agents), width, heights)
+    for height, bare, with_q in zip(heights, bares, with_qs):
+        assert with_q["tree"] == bare["tree"], height
+        assert with_q["harbor"] == bare["harbor"], height
+        assert not with_q["harbor"] or with_q["harbor_h"] >= 8, height
+        assert with_q["band"] == bare["band"], height
+        assert not with_q["upnext"] or with_q["band"], height
+        assert not with_q["upnext"] or with_q["upnext_h"] >= 2, height
+        if bare["band"]:
+            assert with_q["turn"].count("\n") >= min(bare["turn"].count("\n"), 2), height
 
 
 def test_cues_show_only_while_up_next_is_hidden():

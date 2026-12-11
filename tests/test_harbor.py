@@ -7,7 +7,7 @@ from agent_panel.boats import SPRITES, TIER_GALLEON, TIER_SLOOP, tier
 from agent_panel.harbor import render_harbor
 from agent_panel.sailing import Boat, footprint, layout, step
 from agent_panel.session import Watcher
-from tests.helpers import agent_call
+from tests.helpers import agent_call, polled
 from tests.test_session import add_sub, make_session
 from tests.test_tree import ag
 
@@ -91,7 +91,7 @@ def test_harbor_hidden_under_8_rows(tmp_path):
     async def go(height):
         app = AgentPanelApp(Watcher(tmp_path), Path("/p/demo"))
         async with app.run_test(size=(50, height)) as pilot:
-            await pilot.pause(0.7)
+            await polled(pilot)
             return app.query_one("#harbor").display
 
     assert asyncio.run(go(24)) is True
@@ -106,7 +106,7 @@ def test_harbor_fills_its_box_exactly(tmp_path):
     async def go():
         app = AgentPanelApp(Watcher(tmp_path), Path("/p/demo"))
         async with app.run_test(size=(50, 30)) as pilot:
-            await pilot.pause(0.8)
+            await polled(pilot)
             h = app.query_one("#harbor")
             return len(str(h.content).split("\n")), h.region.height
 
@@ -523,7 +523,7 @@ def test_app_header_counts_retired_subagents(tmp_path):
     async def go():
         app = AgentPanelApp(Watcher(tmp_path), Path("/proj/demo"))
         async with app.run_test(size=(50, 30)) as pilot:
-            await pilot.pause(0.7)
+            await polled(pilot)
             assert str(app.query_one("#header").content) == "agent-panel · abcdef12 · demo · 3 done"
             assert "review" not in str(app.query_one("#tree").content)
             assert set(app.boats) == {"main"}
@@ -537,7 +537,7 @@ def test_app_keeps_fresh_done_subagents_on_screen(tmp_path):
     async def go():
         app = AgentPanelApp(Watcher(tmp_path), Path("/proj/demo"), keep_done=10**10)
         async with app.run_test(size=(50, 30)) as pilot:
-            await pilot.pause(0.7)
+            await polled(pilot)
             assert str(app.query_one("#header").content) == "agent-panel · abcdef12 · demo"
             assert "review 1" in str(app.query_one("#tree").content)
             assert "a1" not in app.boats  # moored in the pile, not sailing
@@ -1040,7 +1040,7 @@ def test_the_app_draws_the_pile_on_a_controller_with_a_queue():
         async def go():
             app = AgentPanelApp(OneSnapshotHarbor(s), Path("/proj/demo"))
             async with app.run_test(size=(100, 30)) as pilot:
-                await pilot.pause(0.5)
+                await polled(pilot)
                 return str(app.query_one("#harbor").content)
         return asyncio.run(go())
     piled = harbor(view(items=tuple(item(f"feat-{n}") for n in range(6))))

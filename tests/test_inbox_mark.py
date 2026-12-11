@@ -14,6 +14,7 @@ from agent_panel.statefiles import BEAT_CAP_S, BEAT_FUTURE_S, heartbeat_path, in
 from agent_panel.session import Snapshot
 from tests.test_fleet import flotilla, repo_with_worktrees
 from tests.test_rexstatus import EXE, FakeRunner, SeqRunner, ships_json
+from tests.helpers import polled
 
 
 def write_beat(inbox: Path, at: float, interval: float = 2, pid: int | None = None, watched=None) -> Path:
@@ -263,7 +264,7 @@ def test_a_controllers_header_shows_the_mark(tmp_path):
     async def run(watching):
         app = AgentPanelApp(OneSnapshot(snap(watching)), tmp_path / "proj")
         async with app.run_test(size=(80, 20)) as pilot:
-            await pilot.pause(0.7)
+            await polled(pilot)
             return app.query_one("#header").content
 
     on = asyncio.run(run(True))
@@ -296,7 +297,7 @@ def test_a_controllers_header_at_50_columns_shows_the_mark(tmp_path):
     async def go():
         app = AgentPanelApp(OneSnapshot(s), tmp_path / "agent-harbor")
         async with app.run_test(size=(50, 20)) as pilot:
-            await pilot.pause(0.7)
+            await polled(pilot)
             h = app.query_one("#header")
             return h.content.plain, h.size.width
 
