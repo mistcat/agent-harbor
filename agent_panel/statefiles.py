@@ -1,5 +1,5 @@
 """The small state files the panel's Rex refresh reads, read only and bounded: the inbox follower's heartbeat
-(<inbox>.heartbeat, see bin/agent-session-inbox), whose pid is checked with signal 0, and the controller's asks in
+(<state>/inbox.heartbeat, named by `__ships --json --wide`, see bin/agent-session-inbox), whose pid is checked with signal 0, and the controller's asks in
 <state>/todo.json (written only by `agent-session todo`). A non-blocking open, so a FIFO left at a path can't hang
 the refresh."""
 import json
@@ -22,8 +22,14 @@ BEAT_MAX_BYTES = 4096
 TODO_MAX_BYTES = 1 << 20  # a todo.json past this (its details are free text) is a failed read
 
 
-def heartbeat_path(inbox) -> Path | None:
-    """The follower's heartbeat file for an inbox path: beside it, trailing slashes dropped. None unless absolute."""
+def heartbeat_path(ships: dict | None) -> Path | None:
+    """The follower's heartbeat file for a `__ships` read: its `heartbeat` key, which agent-session names (the one
+    source of the path). An older agent-session has no such key; its follower wrote beside the inbox, so then the
+    inbox path, trailing slashes dropped, plus ".heartbeat". None unless the path is absolute."""
+    named = (ships or {}).get("heartbeat")
+    if isinstance(named, str) and named.startswith("/") and named.strip("/"):
+        return Path(named)
+    inbox = (ships or {}).get("inbox")
     if not isinstance(inbox, str) or not inbox.startswith("/") or not inbox.strip("/"):
         return None
     return Path(inbox.rstrip("/") + ".heartbeat")

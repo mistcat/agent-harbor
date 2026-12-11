@@ -170,11 +170,13 @@ each report. A plain background command wakes Claude only when it exits, and `--
 monitor expires after 30 minutes at most, so the controller starts it again each time it expires.
 
 `--follow` also writes a heartbeat, so the controller's panel can show whether a follower is running. At the
-start of each pass it writes `<inbox>.heartbeat`, a file beside the inbox (in `<state>` unless
-`AGENT_SESSION_INBOX` moves the inbox). It holds the follower's pid, the time of the beat in epoch seconds and
-its `--interval`, one `key=value` per line. The follower writes it through a temp file and `mv`. A write that
-fails changes nothing else the follower does. The file stays after the follower exits. The panel checks the pid in
-it and the age of the beat, so a follower killed with `kill -9` reads as stopped too.
+start of each pass it writes `<state>/inbox.heartbeat`. The file stays in the state dir when `INBOX` or
+`AGENT_SESSION_INBOX` moves the inbox, so a panel started without that override still finds it. It holds the
+follower's pid, the time of the beat in epoch seconds and its `--interval`, one `key=value` per line. The follower
+writes it through a temp file and `mv`. A write that fails changes nothing else the follower does. The file stays
+after the follower exits. The panel checks the pid in it and the age of the beat, so a follower killed with
+`kill -9` reads as stopped too. A follower killed between the temp file and the `mv` leaves the temp file, and the
+next follower removes it when it starts.
 
 A report holds the agent's last message, from the hook input or, failing that, the last assistant text in
 its transcript (so a stop that ends on a tool call repeats the last thing the agent said). A stop with no

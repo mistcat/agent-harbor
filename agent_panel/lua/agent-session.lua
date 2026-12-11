@@ -82,6 +82,13 @@ COMMANDS.__collapse_agents = function(args, root)
   return 0
 end
 
+-- Hidden (not in usage): the follower's heartbeat path (config's cfg.heartbeat), for `inbox --follow`
+-- (bin/agent-session hands it to the follower in AGENT_SESSION_HEARTBEAT).
+COMMANDS.__heartbeat = function(args, root)
+  io.stdout:write(config.load(root).heartbeat, "\n")
+  return 0
+end
+
 -- Hidden (not in usage): phase 3's read-only snapshot, see agent_session/ships.lua.
 COMMANDS.__ships = function(args, root)
   return load("agent_session.ships").ships(args, config.load(root), usage)

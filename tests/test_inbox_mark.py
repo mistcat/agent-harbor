@@ -76,8 +76,9 @@ def test_pid_alive():
 
 
 def test_the_file_sits_beside_the_inbox_and_bad_files_read_as_none(tmp_path):
-    assert heartbeat_path("/s/inbox/") == Path("/s/inbox.heartbeat")
-    assert heartbeat_path("relative/inbox") is None and heartbeat_path(None) is None
+    assert heartbeat_path({"inbox": "/s/inbox/"}) == Path("/s/inbox.heartbeat")  # an older launcher's
+    assert heartbeat_path({"inbox": "relative/inbox"}) is None and heartbeat_path(None) is None
+    assert heartbeat_path({"inbox": "/s/box", "heartbeat": "/t/inbox.heartbeat"}) == Path("/t/inbox.heartbeat")
     p = tmp_path / "inbox.heartbeat"
     assert read_heartbeat(p) is None  # no file
     p.write_text("pid=1\nat=12\ninterval=.5\n")

@@ -16,7 +16,9 @@
 -- each (Rex lists no client for it); a server without it, or a read it refuses, falls back to
 -- session.attach for that session.
 -- --wide (the panel's call) adds to each ship, after records: tabs (see `tabs` below; null for a closed ship) and
--- values (LS_VALUES, see `values`). Plain --json, which the inbox follower reads, stays as it was.
+-- values (LS_VALUES, see `values`), and at the top, after inbox, heartbeat: the inbox follower's heartbeat file
+-- (config's cfg.heartbeat), so the panel never re-derives it. Plain --json, which the inbox follower reads, stays as
+-- it was.
 local util = require("agent_session.util")
 local rexids = require("agent_session.rexids")
 local inspect = require("agent_session.inspect")
@@ -196,10 +198,13 @@ function M.ships(args, cfg, usage)
     list[#list + 1] = ship(name, "agent", cfg.worktrees .. "/" .. name, rexids.agent_sid(cfg, name, open), attached,
                            cfg, wide)
   end
-  io.stdout:write(util.json(util.json_object({
-    { "state", cfg.state }, { "inbox", cfg.inbox }, { "worktrees", cfg.worktrees }, { "prefix", cfg.prefix },
-    { "ships", list },
-  })), "\n")
+  local top = { { "state", cfg.state }, { "inbox", cfg.inbox } }
+  -- The panel's one source for the follower's heartbeat path (--wide only: plain --json stays byte for byte).
+  if wide then top[#top + 1] = { "heartbeat", cfg.heartbeat } end
+  for _, kv in ipairs({ { "worktrees", cfg.worktrees }, { "prefix", cfg.prefix }, { "ships", list } }) do
+    top[#top + 1] = kv
+  end
+  io.stdout:write(util.json(util.json_object(top)), "\n")
   return 0
 end
 

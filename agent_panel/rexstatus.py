@@ -8,8 +8,9 @@ call keeps the last good result (and its age), so one bad read neither drops a b
 ends a blocked episode. Only before the first good read, or once the last good one is older than STALE_S, is the
 result None, and the panel then shows exactly what the transcripts say.
 
-The same refresh also reads the inbox follower's heartbeat file (<inbox>.heartbeat, see bin/agent-session-inbox),
-found through the read's `inbox` key: the last good read's, so a failed `__ships` call still re-reads it. One small
+The same refresh also reads the inbox follower's heartbeat file (see bin/agent-session-inbox), found through the
+read's `heartbeat` key (beside its `inbox` for an older agent-session without that key): the last good read's, so a
+failed `__ships` call still re-reads it. One small
 file, read only, never on the drawing thread, and only for a root whose read asks for it (a controller's main).
 The pid in it is checked with signal 0, which sends nothing.
 
@@ -119,10 +120,12 @@ class RexStatus:
         return (last or {}).get(key)
 
     def _beat(self, root: Path, result: dict | None) -> dict | None:
-        """The heartbeat named by this read's inbox (else the last good read's), its pid checked; None on any error,
-        so a strange path or file can never end the refresh."""
+        """The heartbeat this read names (else the last good read), its pid checked; None on any error, so a strange
+        path or file can never end the refresh."""
         try:
-            hb = heartbeat_path(self._named(root, result, "inbox"))
+            with self._lock:
+                last = result if result is not None else self._results.get(root)
+            hb = heartbeat_path(last)
             beat = read_heartbeat(hb) if hb is not None else None
             if beat is not None:
                 beat["alive"] = pid_alive(beat["pid"])
@@ -282,8 +285,8 @@ class RexStatus:
     def inbox(self, root: Path) -> str | None:
         """The inbox path from the last good read for `root` (however old), when it has a heartbeat path."""
         with self._lock:
-            inbox = (self._results.get(root) or {}).get("inbox")
-        return inbox if heartbeat_path(inbox) is not None else None
+            last = self._results.get(root)
+        return (last or {}).get("inbox") if heartbeat_path(last) is not None else None
 
     def heartbeat(self, root: Path) -> dict | None:
         """The follower's heartbeat as the last refresh for `root` read it ({"pid", "at", "interval", "alive"}),

@@ -354,6 +354,11 @@ function M.load(root)
   cfg.inbox = util.getenv("AGENT_SESSION_INBOX") or conf_inbox or (cfg.state .. "/inbox")
   -- Absolute, so the path `new` saves for a restored agent's hook (which runs elsewhere) means the same dir.
   if cfg.inbox:sub(1, 1) ~= "/" then cfg.inbox = (util.args.cwd or ".") .. "/" .. cfg.inbox end
+  -- The inbox follower's heartbeat (bin/agent-session-inbox). In the state dir whatever the inbox, so a configured
+  -- inbox inside a repo gets no file beside it, and a panel without the follower's AGENT_SESSION_INBOX still finds it.
+  -- For the default inbox it is the file beside it. The one place the path is made: the launcher hands it to the
+  -- follower, and `__ships --json --wide` names it for the panel.
+  cfg.heartbeat = cfg.state .. "/inbox.heartbeat"
   cfg.controller_id_file = cfg.state .. "/controller-rex-id"
   cfg.worktrees = util.dirname(root) .. "/" .. util.basename(root) .. "-worktrees"
   cfg.base = base_branch(root)

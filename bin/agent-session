@@ -191,17 +191,23 @@ printf '%s' "$json" >"$tmp" || die "can't write $tmp"
 
 if [[ "${1:-}" == inbox ]]; then
   inbox="$("${REX[@]}" do "$LUA" --args "@$tmp")" || exit
-  # --follow also needs COLLAPSE_AGENTS: a step of its own, so the inbox step's stdout stays the path.
-  # Anything but 0 or 1 leaves the follower to its default (1, as the key's).
+  # --follow also needs COLLAPSE_AGENTS and the heartbeat path: steps of their own, so the inbox step's stdout
+  # stays the path. Anything but 0 or 1 leaves the follower to its default (1, as the key's). No absolute heartbeat
+  # path (a failed step): the follower writes no beat.
   collapse=""
+  beat=""
   if [[ " ${*:2} " == *" --follow "* ]]; then
     printf '%s' '{"argv":["__collapse_agents"'"${json:argv_end}" >"$tmp" &&
       collapse="$("${REX[@]}" do "$LUA" --args "@$tmp" 2>/dev/null)" || collapse=""
     [[ "$collapse" == 0 || "$collapse" == 1 ]] || collapse=""
+    printf '%s' '{"argv":["__heartbeat"'"${json:argv_end}" >"$tmp" &&
+      beat="$("${REX[@]}" do "$LUA" --args "@$tmp" 2>/dev/null)" || beat=""
+    [[ "$beat" == /* ]] || beat=""
   fi
   rm -f "$tmp" "$tmp.err" "$journal"
   trap - EXIT INT TERM HUP
   if [[ -n "$collapse" ]]; then export AGENT_SESSION_COLLAPSE_AGENTS="$collapse"; else unset AGENT_SESSION_COLLAPSE_AGENTS; fi
+  if [[ -n "$beat" ]]; then export AGENT_SESSION_HEARTBEAT="$beat"; else unset AGENT_SESSION_HEARTBEAT; fi
   exec "$HERE/agent-session-inbox" "$inbox" "${@:2}"
 fi
 
