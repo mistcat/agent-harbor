@@ -18,6 +18,7 @@ from agent_panel.upnext import (available, budget, coal_cue, render_up_next, roo
 from agent_panel.effects import FLASH_FRAMES, Shot, advance, fire
 from agent_panel.gulls import Flock
 from agent_panel.harbor import render_harbor
+from agent_panel.pennants import ranks_from
 from agent_panel.lanes import labelled
 from agent_panel.weather import Lightning, Weather
 from agent_panel.sailing import KEEP_DONE_S, Boat, flagship_boat, layout, retire, step
@@ -369,7 +370,8 @@ class AgentPanelApp(App):
         self._show(header, fit_header(parts, snap, header.size.width, cues))
         self._show(tree, rendered)
         coal = unstarted(view) if view is not None and not view.unread else None
-        self.paint_harbor(agents, tree_h, band + upnext, coal)
+        # The ships on Up next's top items fly a rank pennant (a controller's panel only: view is None elsewhere).
+        self.paint_harbor(agents, tree_h, band + upnext, coal, ranks_from(view, agents))
 
     def paint_up_next(self, view, ships: list[Agent], rows: int, now: float, names: dict[str, str], idle: int) -> None:
         """Up next in `rows` rows, its title included, the pane's full width."""
@@ -404,9 +406,11 @@ class AgentPanelApp(App):
             log.styles.padding = (0, 0, 0, gap)
             self._show(log, render_log(events, self.snapshot, log_w, log_rows_))
 
-    def paint_harbor(self, agents: list[Agent], tree_h: int, band: int = 0, coal: int | None = None) -> None:
+    def paint_harbor(self, agents: list[Agent], tree_h: int, band: int = 0, coal: int | None = None,
+                     ranks=None) -> None:
         """The harbor in the rows below the header, the table (`tree_h` rows on screen), Up next and the band (`band`
-        counts both). `coal`: the queue's unstarted items, for the coal pile (None: no queue read)."""
+        counts both). `coal`: the queue's unstarted items, for the coal pile (None: no queue read). `ranks`: the
+        boats that show an Up next rank (pennants.ranks_from); none by default."""
         harbor = self.query_one("#harbor", Static)
         rows = self.size.height - 1 - tree_h - band
         harbor.display = rows >= MIN_HARBOR_ROWS
@@ -422,7 +426,8 @@ class AgentPanelApp(App):
         snap = self.snapshot
         weather = Weather(hour=local_hour(), fog=snap is not None and rex_stale(snap), lit=self._lit)
         self._show(harbor, render_harbor(agents, self.boats, width, rows, self.frame, self.shots, self.flash > 0,
-                                         self.captain, coal, weather=weather, gulls=self.flock.gulls, lab=lab))
+                                         self.captain, coal, weather=weather, gulls=self.flock.gulls, lab=lab,
+                                         ranks=ranks))
 
     def _show(self, widget: Static, text: Text) -> None:
         if self._shown.get(widget.id) != text:

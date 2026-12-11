@@ -16,7 +16,10 @@ from dataclasses import dataclass
 from rich.cells import cell_len
 
 from agent_panel.lanes import LABEL_STYLE
+from agent_panel.model import Agent
+from agent_panel.queuedata import UpNextView
 from agent_panel.sailing import Boat
+from agent_panel.upnext import open_items, roots, unknown
 from agent_panel.vessels import placed
 from agent_panel.weather import blank
 
@@ -50,6 +53,31 @@ def ranked(ranks) -> dict[str, Rank]:
         r = Rank(r) if isinstance(r, int) and not isinstance(r, bool) else r
         if isinstance(r, Rank) and 1 <= r.n <= RANKS:
             out[i] = r
+    return out
+
+
+def ranks_from(view: UpNextView | None, agents: list[Agent]) -> dict[str, Rank]:
+    """{agent id: Rank} for a controller's harbor: the ship roots working on Up next's top RANKS items, numbered as
+    Up next's rows number them (upnext.open_items, from 1), each linked by its item's `agent` (the worktree, as the
+    row's ship part links it; matches alone link nothing), and their subagent boats with the same rank and no
+    pennant. A ship on two of those items keeps the better rank. No queue read, an unreadable one (upnext.unknown) or
+    a stale source: no ranks, since the order may have moved on."""
+    if view is None or unknown(view) or (view.source or {}).get("stale"):
+        return {}
+    by_tree = {a.worktree: a for a in roots(agents)}
+    out: dict[str, Rank] = {}
+    for n, it in enumerate(open_items(view)[:RANKS], 1):
+        a = by_tree.get(it.get("agent") or "")
+        if a is not None and a.id not in out:
+            out[a.id] = Rank(n)
+    parent = {a.id: a.parent_id for a in agents}
+    for a in agents:
+        root, seen = a.id, set()
+        while parent.get(root) and root not in seen:  # up to its ship's root (two that name each other: stop)
+            seen.add(root)
+            root = parent[root]
+        if root != a.id and root in out and out[root].pennant:
+            out[a.id] = Rank(out[root].n, pennant=False)
     return out
 
 

@@ -259,3 +259,51 @@ def test_the_rank_colours_are_styles_rich_draws():
 def test_a_glyph_the_terminal_draws_wide_falls_back():
     assert pn._one("◂", "<") == "◂"
     assert pn._one("全", "<") == "<"
+
+
+# ---- the rank source (slice 2): Up next's own numbering ----
+
+def queue_fleet():
+    from tests.upnexthelp import flagship, ship
+    return [flagship(), ship("api", "idle"), ship("ui", "running"), ship("db", "idle"), ship("docs", "idle"),
+            ag("ui/main/r", "ui/main", 1, "Opus review of the diff", ship="ui", worktree="ui")]
+
+
+def test_ranks_are_up_next_numbers_for_the_ships_on_its_top_three_items():
+    from tests.upnexthelp import item, view
+    agents = queue_fleet()
+    v = view(items=(item("f-1", agent="ui"), item("f-2", agent="api"), item("f-3"), item("f-4", agent="db")))
+    assert pn.ranks_from(v, agents) == {"ui/main": Rank(1), "api/main": Rank(2),
+                                        "ui/main/r": Rank(1, pennant=False)}  # f-3 has no ship; db is 4th
+    v = view(items=(item("f-4", agent="db"), item("f-2", agent="api"), item("f-1", agent="ui")))
+    assert pn.ranks_from(v, agents) == {"db/main": Rank(1), "api/main": Rank(2), "ui/main": Rank(3),
+                                        "ui/main/r": Rank(3, pennant=False)}
+
+
+def test_ranks_skip_finished_items_as_up_next_does_and_a_ship_on_two_keeps_the_better():
+    from tests.upnexthelp import item, view
+    agents = queue_fleet()
+    v = view(items=(item("f-0", agent="docs", state="merged"), item("f-1", agent="api", hidden=True),
+                    item("f-2", agent="db"), item("f-3", agent="db"), item("f-4", agent="docs"),
+                    item("f-5", matches=["api", "ui"])))
+    assert pn.ranks_from(v, agents) == {"db/main": Rank(1), "docs/main": Rank(3)}
+
+
+def test_no_ranks_without_a_good_fresh_queue_read_and_never_for_the_flagship():
+    from agent_panel.queuedata import UNREAD
+    from tests.upnexthelp import ROADMAP, item, view
+    agents = queue_fleet()
+    items = (item("f-1", agent="ui"),)
+    assert pn.ranks_from(None, agents) == {}
+    assert pn.ranks_from(UNREAD, agents) == {}
+    assert pn.ranks_from(view(items=items, source={**ROADMAP, "cached": False}), agents) == {}
+    assert pn.ranks_from(view(items=items, source={**ROADMAP, "stale": True, "age": 900}), agents) == {}
+    assert pn.ranks_from(view(items=items, source=ROADMAP), agents) == {"ui/main": Rank(1),
+                                                                         "ui/main/r": Rank(1, pennant=False)}
+    assert pn.ranks_from(view(items=(item("f-1", agent=""), item("f-2", agent="main"))), agents) == {}
+
+
+def test_two_subagents_that_name_each_other_as_parent_end_the_walk():
+    from tests.upnexthelp import item, view
+    agents = queue_fleet() + [ag("x", "y", 1, "x"), ag("y", "x", 1, "y")]
+    assert "x" not in pn.ranks_from(view(items=(item("f-1", agent="ui"),)), agents)
