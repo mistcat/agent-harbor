@@ -9,6 +9,7 @@ from textual.widgets import Static
 
 from agent_panel.band import (MIN_HARBOR_ROWS, render_your_turn, your_turn_items, your_turn_min_rows,
                               your_turn_rows)
+from agent_panel.fleetevents import FleetEvents
 from agent_panel.shipslog import ShipsLog, log_min_rows, log_rows, render_log
 from agent_panel.labels import ship_labels
 from agent_panel.upnext import (available, budget, coal_cue, render_up_next, roots, source_cue, stale_off_list,
@@ -177,6 +178,7 @@ class AgentPanelApp(App):
         self.attention = Attention(clock=self.loud)
         self.attention_player = attention if attention is not None else Boomer(False)  # the deep cannon
         self.fleet_calls = FleetCalls()
+        self.fleet_events = FleetEvents()  # check-ins and blocked episodes, once a poll: for the sounds, log and sky
         self.ahoy_player = ahoy if ahoy is not None else Boomer(False)
         self.thunder_player = thunder if thunder is not None else Boomer(False)  # blocked ships
         self.keep_done = keep_done
@@ -234,8 +236,12 @@ class AgentPanelApp(App):
             fresh = True
         except Exception:  # a transcript shape we didn't expect: keep the last view, retry next tick
             pass
+        # The poll's one look at the fleet's check-ins and blocks (a kept view replayed: none new).
+        wall = time.time()
+        events = self.fleet_events.update(self.snapshot, wall) if self.snapshot is not None else None
         if fresh and self.snapshot is not None:  # a kept view is no news for the log
-            self.flock.checkin(e.ship for e in self.ships_log.update(self.snapshot, time.time()) if e.kind == "checkin")
+            self.flock.checkin(e.ship for e in self.ships_log.update(self.snapshot, wall, events)
+                               if e.kind == "checkin")
         # Your turn's items, worked out once a poll rather than on every frame (their ages move by the second).
         snap = self.snapshot
         now = time.time()
@@ -245,8 +251,8 @@ class AgentPanelApp(App):
         if self.snapshot and self.snapshot.new_shots:
             self.fire_shots(self.snapshot.new_shots)
         if self.snapshot:
-            self.play_calls(self.snapshot, time.monotonic())
-            self.lightning.update(self.snapshot, time.monotonic())
+            self.play_calls(self.snapshot, time.monotonic(), events)
+            self.lightning.update(self.snapshot, time.monotonic(), events)
         self.set_fps(10 if self.shots or self.flash or self.flock.busy()
                      or self.lightning.busy(time.monotonic(), 1 / self._fps)
                      else fps_for(self.snapshot.agents) if self.snapshot else 2)
@@ -265,11 +271,11 @@ class AgentPanelApp(App):
             self.flash = FLASH_FRAMES
         self.boomer.boom(time.monotonic())
 
-    def play_calls(self, snap, now: float) -> None:
+    def play_calls(self, snap, now: float, events=None) -> None:
         """This snapshot's sounds, all at one moment: the attention call, then the fleet's (play_fleet)."""
         if self.attention.update(snap, now):
             self.attention_player.boom(now)
-        self.play_fleet(self.fleet_calls.update(snap), now)
+        self.play_fleet(self.fleet_calls.update(snap, events=events), now)
 
     def play_fleet(self, calls: set[str], now: float) -> None:
         """A controller's fleet sounds (spec decision 6): blocked -> thunder, check-in -> cannon, landed -> ahoy.

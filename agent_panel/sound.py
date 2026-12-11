@@ -7,11 +7,9 @@ fleet's sounds (spec decision 6, see FleetCalls): thunder when any ship turns bl
 when an agent's merged work lands."""
 import shutil
 import subprocess
-import time
 from pathlib import Path
 
-from agent_panel.checkins import CheckIns
-from agent_panel.episodes import FORGET_AFTER, BlockedEpisodes  # noqa: F401 (tests read FORGET_AFTER here)
+from agent_panel.fleetevents import Events, FleetEvents
 
 ASSETS = Path(__file__).parent / "assets"
 WAV = ASSETS / "cannon.wav"
@@ -136,43 +134,44 @@ class Attention:
 class FleetCalls:
     """What the fleet asks of a controller's panel, per snapshot: a set of "blocked" (any ship's Rex status turned
     blocked, the controller included: thunder), "checkin" (another ship's turn ended: the cannon) and "landed" (an agent's
-    merged worktree went away: "Ahoy, matey"). Pure: feed it snapshots (and the time, for the check-ins).
+    merged worktree went away: "Ahoy, matey"). Pure: feed it snapshots, with the app's fleetevents.Events for each.
 
-    A panel beside an agent (snap.controller False) gets nothing, and its next controller snapshot is a new baseline.
-    Which turns checked in is checkins.CheckIns' to say, the ship's log's rule too, so the cannon rings for every
-    check-in the log lists and its gull flies (a transcript's turn end, or Rex's `done` alone). Which blocked episodes
-    began is episodes.BlockedEpisodes' to say (the same updated_at is the same episode, across a failed Rex read or a
-    ship missing from a snapshot). Both share the baseline: the first snapshot that carries a Rex read (snap.rex_age
-    set; the read lands in the background, after the panel's first snapshot), and an --also-repo ship's own first
-    read, are quiet, so a panel opening on a fleet already blocked or idle stays quiet. Until then a known ship's
-    check-in still rings, so a panel without Rex keeps its cannon. A ship that joins later already blocked sounds
-    thunder, and one that joins with its turn already ended checks in, once each.
+    A panel beside an agent (snap.controller False) gets nothing. Which turns checked in, and which blocked episodes
+    began, are the one fleetevents.FleetEvents' to say, which the ship's log, the gulls and the lightning read too:
+    the cannon rings for every check-in the log lists and its gull flies (a transcript's turn end, or Rex's `done`
+    alone), and thunder for every block the log calls new and the lightning flashes for. Their baseline: the first
+    snapshot that carries a Rex read (snap.rex_age set; the read lands in the background, after the panel's first
+    snapshot), and an --also-repo ship's own first read, are quiet, so a panel opening on a fleet already blocked or
+    idle stays quiet. Until then a known ship's check-in still rings, so a panel without Rex keeps its cannon. A ship
+    that joins later already blocked sounds thunder, and one that joins with its turn already ended checks in, once
+    each. Without `events`, it runs a FleetEvents of its own (a test's FleetCalls alone).
     "blocked" is asked for on every snapshot until `blocked_rang()` says it was answered, or until no unannounced
     episode is still blocked. The app answers on the first ask, whether thunder sounded or not: one held by
     thunder's own short gap (a burst of blocks) is dropped, not retried, and a muted or missing player is answered
     the same way rather than asked forever."""
 
     def __init__(self):
-        self._checkins = CheckIns()
-        self._episodes = BlockedEpisodes()
+        self._own: FleetEvents | None = None  # used only when no events are passed in
         self._unrung: set[str] = set()  # ships with a blocked episode thunder hasn't announced yet
 
     def blocked_rang(self) -> None:
         self._unrung.clear()
 
-    def update(self, snap, now: float | None = None) -> set[str]:
-        """This snapshot's calls; `now` (epoch seconds, the time.time() of the call by default) times its check-ins."""
-        checkins = self._checkins.update(snap, time.time() if now is None else now)
+    def update(self, snap, now: float | None = None, events: Events | None = None) -> set[str]:
+        """This snapshot's calls. `events`: its fleetevents.Events (else worked out here, at `now`, epoch seconds)."""
+        if events is None:
+            self._own = self._own or FleetEvents()
+            events = self._own.update(snap, now)
         if not snap.controller:
-            self._episodes, self._unrung = BlockedEpisodes(), set()
+            self._unrung = set()
             return set()
         out = {"landed"} if snap.landed else set()
-        if checkins:
+        if events.checkins:
             out.add("checkin")
         # Every ship's root, the flagship's (the controller's, key "") too: its blocked episodes ring like any
         # other ship's.
         ships = {a.ship: a for a in snap.agents if a.parent_id is None}
-        self._unrung |= set(self._episodes.update(snap))
+        self._unrung |= set(events.began)
         self._unrung = {k for k in self._unrung if k in ships and ships[k].status == "blocked"}
         if self._unrung:
             out.add("blocked")

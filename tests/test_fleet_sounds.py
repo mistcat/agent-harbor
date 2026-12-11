@@ -86,9 +86,9 @@ def test_a_new_updated_at_with_the_same_question_is_a_new_episode():
     got = calls(fc, fleet_snap(a=("running", False)), fleet_snap(a=("blocked", False, "t1", "Same?")),
                 fleet_snap(a=("blocked", False, "t1", "Same?")),
                 fleet_snap(a=("blocked", False, "t2", "Same?")),
-                fleet_snap(a=("running", False)),
-                fleet_snap(a=("blocked", False, "t2", "Same?")))  # unblocked in between: a new episode
-    assert got == [set(), {"blocked"}, set(), {"blocked"}, set(), {"blocked"}]
+                fleet_snap(a=("running", False)),  # a gap in the Rex read: a new report has a new updated_at
+                fleet_snap(a=("blocked", False, "t2", "Same?")))  # so t2 back is t2 resumed, not a new episode
+    assert got == [set(), {"blocked"}, set(), {"blocked"}, set(), set()]
 
 
 def test_a_status_seen_first_is_still_the_baseline():
@@ -165,7 +165,7 @@ def test_a_landed_ships_name_reused_by_a_new_ship_counts_as_joined():
 
 
 def test_a_ship_gone_for_a_while_counts_as_joined_when_its_name_returns():
-    from agent_panel.sound import FORGET_AFTER
+    from agent_panel.episodes import FORGET_AFTER
     fc = FleetCalls()
     snaps = [fleet_snap(a=("running", False))] + [fleet_snap()] * FORGET_AFTER + [fleet_snap(a=("blocked", False, "t9"))]
     assert calls(fc, *snaps)[-1] == {"blocked"}
@@ -173,18 +173,19 @@ def test_a_ship_gone_for_a_while_counts_as_joined_when_its_name_returns():
 
 def test_a_ship_gone_for_a_few_snapshots_has_not_rejoined():
     """A failed worktree listing hides a ship until the next rescan (5 s, ten polls): that is no new ship."""
-    from agent_panel.sound import FORGET_AFTER
+    from agent_panel.episodes import FORGET_AFTER
     fc = FleetCalls()
     snaps = [fleet_snap(a=("blocked", True, "t1"))] + [fleet_snap()] * (FORGET_AFTER - 1) + \
         [fleet_snap(a=("blocked", True, "t1"))]
     assert calls(fc, *snaps)[-1] == set()
 
 
-def test_the_baseline_starts_again_after_a_reset():
-    """A panel whose flagship stops being the controller resets; its next controller snapshot is a baseline."""
+def test_one_snapshot_that_isnt_a_controllers_starts_nothing_over():
+    """A snapshot that isn't a controller's (a failed listing) plays nothing and resets nothing: a ship that joins
+    blocked with its turn ended after it is news, as it is for the ship's log."""
     fc = FleetCalls()
     got = calls(fc, fleet_snap(), fleet_snap(controller=False), fleet_snap(a=("blocked", True, "t1")))
-    assert got == [set(), set(), set()]
+    assert got == [set(), set(), {"blocked", "checkin"}]
 
 
 def test_controller_panel_thunder_when_the_controller_itself_blocks():
@@ -581,3 +582,125 @@ def test_an_also_repo_ships_done_at_its_own_first_read_is_no_check_in():
     cannon, logged = both(rex_snap(unread, rex_age=None), rex_snap(unread),
                           rex_snap(root("x", rex="done", other_repo=True)))
     assert cannon == logged == [False, False, False]
+
+
+# ---- def-2 review round 1: one FleetEvents, fed once a poll, read by the cannon, thunder, the log and the sky ----
+
+def wired(*snaps, start=1_796_668_800.0):
+    """As the app wires them: one FleetEvents fed each poll's snapshot (the same object again: a failed poll's kept
+    view), its result handed to FleetCalls, the ship's log and the lightning. Per snapshot: (cannon, thunder, the
+    log's new lines, a fresh flash due now)."""
+    from agent_panel.fleetevents import FleetEvents
+    from agent_panel.shipslog import ShipsLog
+    from agent_panel.weather import Lightning
+    ev, fc, log, sky, out, last = FleetEvents(), FleetCalls(), ShipsLog(), Lightning(), [], None
+    for i, s in enumerate(snaps):
+        t = start + i
+        events = ev.update(s, t)
+        heard = fc.update(s, events=events)
+        if "blocked" in heard:
+            fc.blocked_rang()
+        lines = [e.line for e in log.update(s, t, events)] if s is not last else []
+        sky.update(s, t, events)
+        out.append(("checkin" in heard, "blocked" in heard, lines, sky.busy(t)))
+        last = s
+    return out
+
+
+def test_one_non_controller_snapshot_keeps_every_check_in_and_its_late_text():
+    from agent_panel.shipslog import ShipsLog
+    from agent_panel.fleetevents import FleetEvents
+    snaps = [rex_snap(root("a", rex="working")), rex_snap(root("a", rex="done")),  # Rex tells it first
+             rex_snap(root("a", rex="done"), controller=False),  # a failed listing
+             rex_snap(root("a", rex="done", ended=True, last_message="All green."))]  # the transcript catches up
+    got = wired(*snaps)
+    assert [g[0] for g in got] == [False, True, False, False]
+    ev, log = FleetEvents(), ShipsLog()
+    for i, s in enumerate(snaps):
+        log.update(s, float(i), ev.update(s, float(i)))
+    assert [e.line for e in log.newest()] == ["a checked in: All green."]
+    # A turn that ends right after such a snapshot rings and logs.
+    got = wired(rex_snap(root("a")), rex_snap(root("a"), controller=False), rex_snap(root("a", ended=True)))
+    assert got[-1][:3] == (True, False, ["a checked in"])
+
+
+def test_after_a_non_controller_snapshot_a_block_is_new_for_all_of_them():
+    got = wired(rex_snap(root("a")), rex_snap(root("a"), controller=False), rex_snap(root("a", "blocked", blocked_at="t1")))
+    assert got[-1] == (False, True, ["a blocked: question"], True)
+
+
+def test_an_episode_resumed_after_a_rex_gap_is_the_same_one_for_all_of_them():
+    blocked = rex_snap(root("a", "blocked", blocked_at="t1"))
+    got = wired(rex_snap(root("a")), blocked, rex_snap(root("a")), rex_snap(root("a", "blocked", blocked_at="t1")),
+                rex_snap(root("a", "blocked", blocked_at="t2")))
+    assert got[1] == (False, True, ["a blocked: question"], True)
+    assert got[3] == (False, False, [], False)  # back after the gap: no thunder, no line, no fresh flash
+    assert got[4] == (False, True, ["a blocked: question"], True)  # a new report
+
+
+def test_a_resumed_episode_storms_on_without_a_fresh_flash():
+    from agent_panel.fleetevents import FleetEvents
+    from agent_panel.weather import Lightning
+    ev, sky = FleetEvents(), Lightning(every=15.0)
+    for t, s in [(0.0, rex_snap(root("a"))), (1.0, rex_snap(root("a", "blocked", blocked_at="t1"))),
+                 (2.0, rex_snap(root("a"))), (3.0, rex_snap(root("a", "blocked", blocked_at="t1")))]:
+        sky.update(s, t, ev.update(s))
+    assert not sky.busy(3.0) and sky.busy(18.0)
+
+
+def test_an_also_repo_ships_transcript_turn_end_at_its_first_read_still_checks_in():
+    unread = root("x", status="running", other_repo=True)
+    got = wired(rex_snap(unread, rex_age=None), rex_snap(unread),
+                rex_snap(root("x", ended=True, rex="done", other_repo=True)))  # its first read, and its turn's end
+    assert got[-1][:3] == (True, False, ["x checked in"])
+
+
+def test_a_stop_hook_done_just_after_the_transcripts_turn_end_is_that_turns():
+    """The panel sees the transcript's turn end, the Stop hook writes Rex's `done` 0.3 s later, and the next prompt
+    starts before Rex is read: that `done` is the old turn's, not a second check-in."""
+    from tests.test_ships_log import iso
+    t0 = 1_796_668_800.0
+    end = iso(t0 + 0.5)  # the transcript's last entry
+    got = wired(rex_snap(root("a", rex="working")),
+                rex_snap(root("a", ended=True, rex="working", last_entry_at=end)),  # seen at t0 + 1
+                rex_snap(root("a", rex="working", last_entry_at=end)),  # the next prompt
+                rex_snap(root("a", rex="done", rex_since=iso(t0 + 1.3), last_entry_at=end)),  # the hook's done
+                rex_snap(root("a", rex="working", rex_since=iso(t0 + 12))),
+                rex_snap(root("a", rex="done", rex_since=iso(t0 + 14))), start=t0)  # a later turn, Rex alone
+    assert [g[0] for g in got] == [False, True, False, False, False, True]
+
+
+def test_a_replayed_snapshot_never_counts_a_missing_ship_twice():
+    """A failed poll hands every consumer the kept snapshot again: it is no news, and no snapshot a ship missed."""
+    from agent_panel.episodes import FORGET_AFTER
+    blocked = rex_snap(root("a", "blocked", blocked_at="t1"))
+    without = rex_snap()  # a failed listing: a is missing once...
+    got = wired(rex_snap(root("a")), blocked, without, *[without] * FORGET_AFTER,  # ...then failed polls replay it
+                rex_snap(root("a", "blocked", blocked_at="t1")))
+    assert got[-1][:3] == (False, False, [])  # back: the same episode, not a new ship (its storm flashes on)
+
+
+def test_the_app_feeds_one_fleet_events_once_a_poll():
+    import asyncio
+
+    from agent_panel.app import AgentPanelApp
+    from agent_panel.episodes import FORGET_AFTER
+    from tests.test_effects import CountingBoomer
+    from tests.test_weather import Scripted
+
+    without = rex_snap()
+    watcher = Scripted(rex_snap(root("a")), rex_snap(root("a", "blocked", blocked_at="t1")), without,
+                       *[None] * (FORGET_AFTER + 2), rex_snap(root("a", "blocked", blocked_at="t1")))
+    thunder = CountingBoomer()
+
+    async def go():
+        app = AgentPanelApp(watcher, Path("/p/demo"), thunder=thunder)
+        async with app.run_test(size=(60, 20)):
+            app.set_interval = lambda *a, **k: None
+            while len(watcher.snaps) > 1:
+                app.poll()
+            app.poll()
+            return app.ships_log.newest()
+    events = asyncio.run(go())
+    assert thunder.calls == 1  # the block once; failed polls replaying a missing ship don't make it new
+    assert [e.line for e in events if e.kind == "blocked"] == ["a blocked: question"]

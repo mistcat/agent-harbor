@@ -8,8 +8,8 @@ its time and one short line:
     14:20 ◆ advisor call
 
 ShipsLog is fed snapshots (like sound.FleetCalls) and keeps the last LOG_KEEP events in memory; render_log is pure.
-Its check-ins and its blocked episodes are the sounds' own: checkins.CheckIns (the cannon's) and
-episodes.BlockedEpisodes (thunder's and the lightning's) decide them, so a log line, its sound and its gull agree.
+Its check-ins and its blocked episodes come from the app's one fleetevents.FleetEvents, which the cannon, thunder
+and the lightning read too, so a log line, its sound, its gull and its flash agree.
 It follows their baseline rule: what the panel finds when it starts (the first snapshot, and the first one with a
 Rex read, or an --also-repo ship's own first read) is not news. Ships blocked at that point are listed, timed from
 when they blocked, but not as new events. Events from before the panel started are not reconstructed."""
@@ -22,8 +22,8 @@ import time
 from rich.cells import cell_len
 from rich.text import Text
 
-from agent_panel.checkins import CheckIns
-from agent_panel.episodes import FORGET_AFTER, BlockedEpisodes
+from agent_panel.episodes import Absence
+from agent_panel.fleetevents import Events, FleetEvents
 from agent_panel.session import Snapshot, _epoch
 from agent_panel.tree import BLOCKED_FLAG, BLOCKED_STYLE, cut
 
@@ -51,9 +51,8 @@ class ShipsLog:
     keep: int = LOG_KEEP
     _events: deque = field(default_factory=deque)
     _seen: set = field(default_factory=set)
-    _missing: dict = field(default_factory=dict)
-    _checkins: CheckIns = field(default_factory=CheckIns)  # which turns ended: the cannon's rule too
-    _episodes: BlockedEpisodes = field(default_factory=BlockedEpisodes)  # which blocks began: thunder's rule too
+    _absent: Absence = field(default_factory=Absence)
+    _own: FleetEvents | None = None  # used only when no events are passed in
     _told: dict = field(default_factory=dict)  # each ship's last check-in event, for the transcript's late text
     _polled: bool = False  # a first snapshot has been seen
     _started: bool = False  # the baseline (the first snapshot with a Rex read) has been seen
@@ -68,9 +67,12 @@ class ShipsLog:
             self._events.popleft()
         out.append(ev)
 
-    def update(self, snap: Snapshot, now: float) -> list[Event]:
-        """Fold in a snapshot taken at `now`; return the new events (not the startup entries)."""
-        checkins = self._checkins.update(snap, now)  # first: a snapshot that isn't a controller's starts it over
+    def update(self, snap: Snapshot, now: float, events: Events | None = None) -> list[Event]:
+        """Fold in a snapshot taken at `now`, with its fleetevents.Events (else worked out here); return the new
+        events (not the startup entries)."""
+        if events is None:
+            self._own = self._own or FleetEvents()
+            events = self._own.update(snap, now)
         if not snap.controller:  # an agent's panel has no log; one such snapshot (a failed listing) keeps it
             return []
         if snap is self._last:
@@ -79,24 +81,19 @@ class ShipsLog:
         out: list[Event] = []
         baseline = not self._started and snap.rex_age is not None
         quiet = not self._polled or baseline  # what is on screen from the start is not news
-        began = self._episodes.update(snap)
         ships = {a.ship: a for a in snap.agents if a.parent_id is None and a.ship and not a.controller}
         for key, a in ships.items():
             if key not in self._seen and not quiet:
                 self._add(out, Event(now, "launched", f"{key} launched", key))
-            if key in checkins:
-                self._told[key] = Event(now, "checkin", _checkin(key, checkins[key]), key)
+            if key in events.checkins:
+                self._told[key] = Event(now, "checkin", _checkin(key, events.checkins[key]), key)
                 self._add(out, self._told[key])
-            elif key in self._checkins.caught_up and key in self._told:
-                self._told[key].line = _checkin(key, self._checkins.caught_up[key])  # the transcript caught up
-            if key in began or key in self._episodes.quiet:
-                # A known updated_at already in the log (a gap in the Rex read ended the episode) is the same one.
-                if a.blocked_at is not None and any(e.kind == "blocked" and e.ship == key and e.episode == a.blocked_at
-                                                    for e in self._events):
-                    continue
+            elif key in events.caught_up and key in self._told:
+                self._told[key].line = _checkin(key, events.caught_up[key])  # the transcript caught up with Rex
+            if key in events.began or key in events.quiet:
                 question = " ".join((a.blocked_msg or a.blocked_kind or "blocked").split())
                 ev = Event(now, "blocked", f"{key} blocked: {question}", key, a.blocked_at)
-                if key in began:
+                if key in events.began:
                     self._add(out, ev)
                 else:  # on screen from the start: listed, timed from when it blocked, but not new
                     ev.at = _epoch(a.blocked_at) or now
@@ -106,24 +103,15 @@ class ShipsLog:
             self._add(out, Event(now, "merged", f"{key} merged", key))
         if snap.new_shots:
             self._add(out, Event(now, "advisor", "advisor call" + (f" ×{snap.new_shots}" if snap.new_shots > 1 else "")))
-        self._forget(set(ships), set(snap.landed))
+        # A ship that left (landed, or missing FORGET_AFTER snapshots in a row) is forgotten: a ship with its name
+        # later is a new one. One that drops out briefly (a failed listing) and returns hasn't launched.
+        self._seen |= set(ships)
+        for key in self._absent.update(self._seen, set(ships), snap.landed):
+            self._seen.discard(key)
+            self._told.pop(key, None)
         self._polled = True
         self._started = self._started or baseline
         return out
-
-    def _forget(self, present: set, landed: set) -> None:
-        """A ship that left (landed, or missing FORGET_AFTER snapshots in a row) is forgotten: a ship with its name
-        later is a new one. One that drops out briefly (a failed listing) and returns hasn't launched."""
-        self._seen |= present
-        for key in self._seen - present:
-            self._missing[key] = self._missing.get(key, 0) + 1
-        for key in present:
-            self._missing.pop(key, None)
-        gone = {k for k, n in self._missing.items() if n >= FORGET_AFTER} | (landed - present)
-        for key in gone:
-            self._seen.discard(key)
-            self._missing.pop(key, None)
-            self._told.pop(key, None)
 
 
 _LEAD = re.compile(r"^\s*(?:#{1,6}\s+|>\s*|[-*+]\s+|\d+[.)]\s+)")  # a heading, quote or list marker

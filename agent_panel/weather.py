@@ -12,8 +12,8 @@ from dataclasses import dataclass, field
 from rich.cells import cell_len
 
 from agent_panel.band import MIN_HARBOR_ROWS
-from agent_panel.episodes import BlockedEpisodes
 from agent_panel.effects import FLASH_FRAMES
+from agent_panel.fleetevents import Events, FleetEvents
 from agent_panel.lanes import BOB_PERIOD, LANE_H, hull_row, lane_count
 from agent_panel.model import Agent
 from agent_panel.sailing import Boat, lane_clear
@@ -65,22 +65,32 @@ class Storm:
 class Lightning:
     """Each storm's lightning, by the clock: a flash (FLASH_FRAMES lit frames) when a ship's blocked episode begins
     while the panel watches, then another every `every` seconds (LIGHTNING_EVERY_S) for as long as that episode lasts,
-    since nobody may be looking the first time. Which episodes begin, and which last, is its own BlockedEpisodes' to
-    say (never one already blocked at the first Rex read; the same one across a failed read or a ship missing from a
-    snapshot): the storm ends when its ship unblocks, reports a new episode (which flashes as new) or is gone for good.
+    since nobody may be looking the first time. Which episodes begin, and which last, is the app's one
+    fleetevents.FleetEvents' to say, thunder's and the ship's log's too (never one already blocked at the first Rex
+    read; the same one across a failed read, a gap in it or a ship missing from a snapshot): the storm ends when its
+    ship unblocks, reports a new episode (which flashes as new) or is gone for good; one resumed after a gap storms
+    again without a fresh flash.
     Any panel, an agent's too. Pure: the caller passes the snapshots and the time."""
 
     def __init__(self, every: float | None = None, frames: int = FLASH_FRAMES):
         self.every = LIGHTNING_EVERY_S if every is None else every
         self.frames = frames
-        self._episodes = BlockedEpisodes()
+        self._own: FleetEvents | None = None  # used only when no events are passed in
         self._storms: dict[str, Storm] = {}  # ship key -> its storm
 
-    def update(self, snap, now: float) -> None:
-        """A poll: a storm for each episode that began (flashing at the next frame); those whose episode ended go."""
-        for key, root in self._episodes.update(snap).items():
-            self._storms[key] = Storm(self._episodes.known[key], root, now)
-        known = self._episodes.known
+    def update(self, snap, now: float, events: Events | None = None) -> None:
+        """A poll: a storm for each episode that began (flashing at the next frame), and one back for an episode
+        resumed after a gap in the Rex read (flashing `every` on); those whose episode ended go. `events`: the
+        app's fleetevents.Events for this snapshot (else worked out here)."""
+        if events is None:
+            self._own = self._own or FleetEvents()
+            events = self._own.update(snap)
+        known = events.known
+        for key, root in events.began.items():
+            self._storms[key] = Storm(known[key], root, now)
+        for key, root in events.resumed.items():
+            if key not in self._storms:
+                self._storms[key] = Storm(known[key], root, now + self.every)
         self._storms = {k: s for k, s in self._storms.items() if k in known and known[k] == s.episode}
 
     def frame(self, now: float) -> frozenset[str]:
