@@ -21,7 +21,7 @@ from agent_panel.sailing import KEEP_DONE_S, Boat, flagship_boat, layout, retire
 from agent_panel.model import Agent
 from agent_panel.fleet import Fleet
 from agent_panel.session import Snapshot, Watcher
-from agent_panel.sound import Attention, Boomer, FleetCalls
+from agent_panel.sound import Attention, Boomer, FleetCalls, LoudClock
 from agent_panel.rexstatus import REX_LATE_S, STALE_S
 from agent_panel.tree import cut, fmt_age, render_tree, table_rows
 
@@ -171,7 +171,8 @@ class AgentPanelApp(App):
                  ahoy: Boomer | None = None, thunder: Boomer | None = None):
         super().__init__()
         self.pinned = pinned
-        self.attention = Attention()
+        self.loud = LoudClock()  # the gap between loud calls: thunder marks it, the attention call waits on it
+        self.attention = Attention(clock=self.loud)
         self.attention_player = attention if attention is not None else Boomer(False)  # the deep cannon
         self.fleet_calls = FleetCalls()
         self.ahoy_player = ahoy if ahoy is not None else Boomer(False)
@@ -240,10 +241,8 @@ class AgentPanelApp(App):
         self.paint()  # first, so the main boat exists to fire from
         if self.snapshot and self.snapshot.new_shots:
             self.fire_shots(self.snapshot.new_shots)
-        if self.snapshot and self.attention.update(self.snapshot, time.monotonic()):
-            self.attention_player.boom(time.monotonic())
         if self.snapshot:
-            self.play_fleet(self.fleet_calls.update(self.snapshot))
+            self.play_calls(self.snapshot, time.monotonic())
             self.lightning.update(self.snapshot, time.monotonic())
         self.set_fps(10 if self.shots or self.flash or self.lightning.busy(time.monotonic(), 1 / self._fps)
                      else fps_for(self.snapshot.agents) if self.snapshot else 2)
@@ -262,14 +261,21 @@ class AgentPanelApp(App):
             self.flash = FLASH_FRAMES
         self.boomer.boom(time.monotonic())
 
-    def play_fleet(self, calls: set[str]) -> None:
+    def play_calls(self, snap, now: float) -> None:
+        """This snapshot's sounds, all at one moment: the attention call, then the fleet's (play_fleet)."""
+        if self.attention.update(snap, now):
+            self.attention_player.boom(now)
+        self.play_fleet(self.fleet_calls.update(snap), now)
+
+    def play_fleet(self, calls: set[str], now: float) -> None:
         """A controller's fleet sounds (spec decision 6): blocked -> thunder, check-in -> cannon, landed -> ahoy.
-        A blocked call the shared gap holds back (sound.players) is asked for again next poll, and one that sounds
-        makes the attention call wait out the gap too, so neither drops the other."""
-        now = time.monotonic()
-        if "blocked" in calls and self.thunder_player.boom(now):
+        Thunder never waits: it rings with the ship's first lightning flash, whatever the deep cannon just did,
+        and is answered on that one try. A thunder marks the LoudClock, so a pending attention call waits out
+        its gap and sounds afterwards; it is never dropped."""
+        if "blocked" in calls:
+            if self.thunder_player.boom(now):
+                self.loud.mark(now)
             self.fleet_calls.blocked_rang()
-            self.attention.rang(now)
         if "checkin" in calls:
             self.boomer.boom(now)
         if "landed" in calls:

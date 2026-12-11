@@ -2,7 +2,8 @@
 Run: python3 scripts/make_thunder.py [OUT.wav]   (OUT.wav instead of the asset, to compare a change by ear)
 
 A crack, then a low rumble. The crack is a short tear of noise high-passed well above the rumble, up in half a
-millisecond and gone in tens of milliseconds, pushed half again louder through a soft limiter so nothing clips. The
+millisecond and gone in tens of milliseconds, pushed half again louder against the rumble through a soft limiter
+(its tallest peaks fold under 1, so they don't set the file's level and quiet the rumble when it's written). The
 rumble rolls: low-passed noise under a handful of swells that come later and softer, fading to silence by the end.
 It keeps a band around 220 Hz as well as its deep body, so a laptop speaker still carries it.
 
@@ -10,13 +11,10 @@ The settings below are the candidate picked by ear ("h50", from a round of candi
 """
 import math
 import random
-import struct
 import sys
-import wave
 from pathlib import Path
 
-RATE = 22050
-ASSETS = Path(__file__).resolve().parent.parent / "agent_panel" / "assets"
+from wavwrite import ASSETS, RATE, write
 
 SECONDS = 3.6
 SEED = 5
@@ -28,7 +26,11 @@ RUMBLE = 0.6
 BODY_HZ, BAND_HZ, BAND = 60, 220, 0.45  # the rumble's deep body and its upper band (the band's weight)
 SWELLS = [(0.06, 0.08, 0.30, 0.7), (0.35, 0.20, 0.60, 1.0), (1.20, 0.25, 0.70, 0.6), (2.10, 0.30, 0.60, 0.30)]
 # (start, rise, fall, weight) in seconds: each swell of the rumble comes up, then rolls away
-SKIPPED_DRAWS = 14  # the seed's draws the earlier candidates spent on crackles: skipped, so the rumble is as heard
+# The rumble's noise is drawn from SEED after the crack's. The generator that made the candidates also drew 14
+# numbers in between (seven crackles, a time and a weight each), and the chosen sound kept them. Skipping the same 14
+# draws here keeps the rumble identical, sample for sample, to the one picked by ear; dropping the skip would give
+# a different rumble with the same character.
+SKIPPED_DRAWS = 14
 FADE_S = 0.3  # end on silence, never a click
 
 
@@ -99,19 +101,9 @@ def thunder() -> list[float]:
     return out
 
 
-def write(path: Path, samples: list[float]) -> None:
-    peak = max(abs(s) for s in samples)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with wave.open(str(path), "wb") as w:
-        w.setnchannels(1)
-        w.setsampwidth(2)
-        w.setframerate(RATE)
-        w.writeframes(b"".join(struct.pack("<h", int(s / peak * 30000)) for s in samples))
-
-
 def main(out: Path = ASSETS / "thunder.wav") -> None:
     write(out, thunder())
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]) if len(sys.argv) > 1 else ASSETS / "thunder.wav")
+    main(*(Path(a) for a in sys.argv[1:2]))

@@ -9,8 +9,8 @@ import pytest
 from agent_panel.cli import parse_args
 from agent_panel.fleet import Fleet
 from agent_panel.session import Snapshot, slug_dir
-from agent_panel.sound import (AHOY_GAP_S, AHOY_WAV, ATTENTION_GAP_S, ATTENTION_WAV, CANNON_GAP_S, THUNDER_WAV, WAV,
-                               Attention, FleetCalls, players)
+from agent_panel.sound import (AHOY_GAP_S, AHOY_WAV, ATTENTION_GAP_S, ATTENTION_WAV, CANNON_GAP_S, THUNDER_GAP_S,
+                               THUNDER_WAV, WAV, Attention, FleetCalls, LoudClock, players)
 from tests.test_fleet import git
 from tests.test_session import make_session
 from tests.test_tree import ag
@@ -54,8 +54,9 @@ def test_a_blocked_call_held_by_the_gap_is_asked_again_not_dropped():
 
 def test_a_blocked_ring_makes_the_attention_call_wait_out_the_gap():
     from agent_panel.sound import SETTLE_S
-    a, out = Attention(), []
-    a.rang(0.0)  # thunder just sounded for a blocked ship
+    clock = LoudClock()
+    a, out = Attention(clock=clock), []
+    clock.mark(0.0)  # thunder just sounded for a blocked ship
     t = 0.0
     for sn in [fleet_snap(turn_ended=False)] + [fleet_snap(turn_ended=True)] * 100:
         if a.update(sn, t):
@@ -244,7 +245,7 @@ def test_each_sound_has_its_wav_and_its_gap():
     assert [p[k].wav for k in ("cannon", "deep", "thunder", "ahoy")] == [WAV, ATTENTION_WAV, THUNDER_WAV, AHOY_WAV]
     assert THUNDER_WAV.exists()
     assert [p[k].min_gap_s for k in ("cannon", "deep", "thunder", "ahoy")] == \
-        [CANNON_GAP_S, ATTENTION_GAP_S, ATTENTION_GAP_S, AHOY_GAP_S]
+        [CANNON_GAP_S, ATTENTION_GAP_S, THUNDER_GAP_S, AHOY_GAP_S]
 
 
 def test_each_sound_respects_its_gap():
@@ -255,12 +256,74 @@ def test_each_sound_respects_its_gap():
     assert not p["ahoy"].boom(AHOY_GAP_S - 0.1) and p["ahoy"].boom(AHOY_GAP_S)
 
 
-@pytest.mark.parametrize("first, second", [("thunder", "deep"), ("deep", "thunder")])
-def test_thunder_and_the_deep_cannon_share_one_gap(first, second):
+def test_thunder_never_waits():
     p = players(True, player="true")
-    assert p[first].boom(0)
-    assert not p[second].boom(ATTENTION_GAP_S - 0.1)  # the two loud calls never land within the gap
-    assert p[second].boom(ATTENTION_GAP_S) and p["cannon"].boom(1)
+    assert p["deep"].boom(0) and p["thunder"].boom(0.1) and p["thunder"].boom(0.2)  # on the deep cannon, or itself
+
+
+def test_the_loud_clock_holds_for_its_gap_from_the_last_mark():
+    c = LoudClock()
+    assert not c.holds(0)
+    c.mark(10)
+    assert c.holds(10) and c.holds(10 + ATTENTION_GAP_S - 0.1) and not c.holds(10 + ATTENTION_GAP_S)
+
+
+class Rec:
+    """Wraps a real player (sound.players with `true` as the player: nothing plays) and records when it sounded."""
+
+    def __init__(self, boomer):
+        self.boomer, self.times = boomer, []
+
+    def boom(self, now):
+        ok = self.boomer.boom(now)
+        if ok:
+            self.times.append(now)
+        return ok
+
+
+def panel_calls(timeline):
+    """Drive a controller's panel's sounds through AgentPanelApp.play_calls, polled every half second between
+    the (time, snapshot) pairs given, with the real deep-cannon and thunder players. Returns when each sounded."""
+    from agent_panel.app import AgentPanelApp
+    from tests.test_effects import CountingBoomer
+    p = players(True, player="true")
+    deep, thunder = Rec(p["deep"]), Rec(p["thunder"])
+    app = AgentPanelApp(None, Path("/p/demo"), boomer=CountingBoomer(), attention=deep, thunder=thunder,
+                        ahoy=CountingBoomer())
+    t, i, snap = 0.0, 0, None
+    while t <= timeline[-1][0] + 60:
+        while i < len(timeline) and timeline[i][0] <= t:
+            snap, i = timeline[i][1], i + 1
+        app.play_calls(snap, t)
+        t += 0.5
+    return deep.times, thunder.times
+
+
+def test_on_the_panel_thunder_right_after_the_attention_call_rings_at_once():
+    from agent_panel.sound import SETTLE_S
+    deep, thunder = panel_calls([(0, fleet_snap(a=("idle", False))),
+                                 (0.5, fleet_snap(turn_ended=True, a=("idle", False))),
+                                 (7.5, fleet_snap(turn_ended=True, a=("blocked", False, "t1")))])
+    assert deep == [0.5 + SETTLE_S] and thunder == [7.5]  # one second after the deep cannon, not held for its gap
+
+
+def test_on_the_panel_an_attention_call_right_after_thunder_waits_then_sounds():
+    deep, thunder = panel_calls([(0, fleet_snap(a=("idle", False))), (0.5, fleet_snap(a=("blocked", False, "t1"))),
+                                 (1.0, fleet_snap(turn_ended=True, a=("blocked", False, "t1")))])
+    assert thunder == [0.5]
+    assert deep == [0.5 + ATTENTION_GAP_S]  # held past its settle (1.0 + 6), then sounded: delayed, not dropped
+
+
+def test_on_the_panel_each_blocked_episode_thunders_once_and_the_attention_call_still_sounds():
+    from agent_panel.sound import SETTLE_S
+    ended = dict(turn_ended=True)
+    deep, thunder = panel_calls([(0, fleet_snap(a=("idle", False), b=("idle", False))),
+                                 (0.5, fleet_snap(**ended, a=("blocked", False, "t1"), b=("idle", False))),
+                                 (3.0, fleet_snap(**ended, a=("blocked", False, "t1"), b=("blocked", False, "t2"))),
+                                 (40.0, fleet_snap(**ended, a=("blocked", False, "t3"), b=("blocked", False, "t2")))])
+    assert thunder == [0.5, 3.0, 40.0]  # one per episode, each at once
+    assert deep == [3.0 + ATTENTION_GAP_S]  # behind the second thunder, then once (one call per ended turn)
+    assert 0.5 + SETTLE_S < 3.0 + ATTENTION_GAP_S
 
 
 def test_no_sound_silences_all():

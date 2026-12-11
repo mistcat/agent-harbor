@@ -17,8 +17,8 @@ ATTENTION_WAV = ASSETS / "attention.wav"  # a deeper cannon with a longer tail
 THUNDER_WAV = ASSETS / "thunder.wav"  # a high crack and a rolling rumble (scripts/make_thunder.py)
 AHOY_WAV = ASSETS / "ahoy.wav"  # a gravelly "Ah-hoy ... may-tee" in the Daniel voice (scripts/make_ahoy.sh)
 CANNON_GAP_S = 2.0  # the cannon (advisor shots and check-ins) never repeats sooner than this
-ATTENTION_GAP_S = 30.0  # the deep cannon (the attention call) and thunder (blocked ships) share this gap: neither
-# sounds sooner than this after either
+ATTENTION_GAP_S = 30.0  # the attention call waits this long after the last loud call (its own ring or a thunder)
+THUNDER_GAP_S = 0.0  # thunder never waits: it rings with its ship's first lightning flash, whatever else just sounded
 AHOY_GAP_S = 10.0  # "Ahoy, matey" never repeats sooner than this
 SETTLE_S = 6.0  # the call waits this long with nothing running, so a controller about to resume stays quiet
 
@@ -34,14 +34,12 @@ class Boomer:
         self.wav = wav
         self.args = args
         self._last: float | None = None
-        self.shares_gap: Boomer | None = None  # another player whose last sound also holds this one for min_gap_s
         self._procs: list[subprocess.Popen] = []
 
     def boom(self, now: float) -> bool:
         if not self.enabled or self.args is None and not self.wav.exists():
             return False
-        if any(b is not None and b._last is not None and now - b._last < self.min_gap_s
-               for b in (self, self.shares_gap)):
+        if self._last is not None and now - self._last < self.min_gap_s:
             return False
         exe = shutil.which(self.player)
         if exe is None:
@@ -58,13 +56,28 @@ class Boomer:
 
 def players(enabled: bool, player: str = "afplay") -> dict[str, Boomer]:
     """The panel's four sounds, each with its own gap so a burst plays once: "cannon", "deep", "thunder" and "ahoy".
-    The deep cannon and thunder share theirs (as when one deep cannon played both), so the two loud calls never
-    land within ATTENTION_GAP_S of each other. --no-sound (enabled=False) silences them all."""
-    deep = Boomer(enabled, ATTENTION_GAP_S, player, ATTENTION_WAV)
-    thunder = Boomer(enabled, ATTENTION_GAP_S, player, THUNDER_WAV)
-    deep.shares_gap, thunder.shares_gap = thunder, deep
-    return {"cannon": Boomer(enabled, CANNON_GAP_S, player, WAV), "deep": deep, "thunder": thunder,
+    The deep cannon's gap is the attention call's; the link to thunder is the app's LoudClock, not the players'.
+    --no-sound (enabled=False) silences them all."""
+    return {"cannon": Boomer(enabled, CANNON_GAP_S, player, WAV),
+            "deep": Boomer(enabled, ATTENTION_GAP_S, player, ATTENTION_WAV),
+            "thunder": Boomer(enabled, THUNDER_GAP_S, player, THUNDER_WAV),
             "ahoy": Boomer(enabled, AHOY_GAP_S, player, AHOY_WAV)}
+
+
+class LoudClock:
+    """When the last loud call sounded: the attention call's own ring, or a blocked ship's thunder. The one place
+    the gap between them lives. The attention call (Attention) marks it and waits out `gap_s` from it, so a ring
+    pending behind a thunder is delayed, never cleared and then refused. Thunder marks it and never waits on it."""
+
+    def __init__(self, gap_s: float = ATTENTION_GAP_S):
+        self.gap_s = gap_s
+        self.last: float | None = None
+
+    def mark(self, now: float) -> None:
+        self.last = now
+
+    def holds(self, now: float) -> bool:
+        return self.last is not None and now - self.last < self.gap_s
 
 
 def waiting_on_user(snap) -> bool:
@@ -81,20 +94,16 @@ class Attention:
     Only the flagship's own `turn_ended` going False -> True (a new end_turn) arms the call. Subagents and
     other worktrees' sessions never arm it; while one runs it only holds a pending ring, because those
     statuses are quiet-time guesses. The ring sounds once nothing else has run for SETTLE_S, and a new turn
-    starting first cancels it. The gap between rings delays a pending ring; it never drops one."""
+    starting first cancels it. The gap on `clock` (from its own last ring or a thunder) delays a pending ring; it
+    never drops one."""
 
-    def __init__(self, min_gap_s: float = ATTENTION_GAP_S, settle_s: float = SETTLE_S):
-        self.min_gap_s = min_gap_s
+    def __init__(self, min_gap_s: float = ATTENTION_GAP_S, settle_s: float = SETTLE_S, clock: LoudClock | None = None):
+        self.clock = clock if clock is not None else LoudClock(min_gap_s)
         self.settle_s = settle_s
         self._session: str | None = None
         self._ended = False
         self._pending = False
         self._quiet_since: float | None = None
-        self._last: float | None = None
-
-    def rang(self, now: float) -> None:
-        """Thunder sounded for a blocked ship: a pending ring waits out the shared gap from it."""
-        self._last = now
 
     def update(self, snap, now: float) -> bool:
         if snap.session_id != self._session:  # a first poll, or a switch: an already idle session stays quiet
@@ -112,9 +121,10 @@ class Attention:
             return False
         if self._quiet_since is None:
             self._quiet_since = now
-        if now - self._quiet_since < self.settle_s or self._last is not None and now - self._last < self.min_gap_s:
+        if now - self._quiet_since < self.settle_s or self.clock.holds(now):
             return False
-        self._pending, self._last = False, now
+        self._pending = False
+        self.clock.mark(now)
         return True
 
 
@@ -134,9 +144,9 @@ class FleetCalls:
     a stale Rex read) hasn't joined, unless it landed or stayed away FORGET_AFTER snapshots: then a ship with its
     name is a new one (a worktree name reused). Which blocked episodes began is episodes.BlockedEpisodes' to say
     (the same updated_at is the same episode, across a failed Rex read or a ship missing from a snapshot).
-    "blocked" is asked for on every snapshot until
-    `blocked_rang()` says thunder sounded (the shared gap can hold it), or until no unannounced episode is still
-    blocked."""
+    "blocked" is asked for on every snapshot until `blocked_rang()` says it was answered, or until no unannounced
+    episode is still blocked. The app answers on the first ask: thunder never waits, so a held call can't arise
+    there, and a muted or missing player is answered the same way rather than asked forever."""
 
     def __init__(self):
         self._ended: dict[str, bool] = {}

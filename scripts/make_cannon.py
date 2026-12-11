@@ -5,12 +5,9 @@
 """
 import math
 import random
-import struct
-import wave
 from pathlib import Path
 
-RATE = 22050
-ASSETS = Path(__file__).resolve().parent.parent / "agent_panel" / "assets"
+from wavwrite import ASSETS, RATE, write
 
 
 def cannon(t: float, rng: random.Random) -> float:
@@ -32,21 +29,14 @@ def deep_cannon(t: float, rng: random.Random) -> float:
 deep_cannon.rumble = 0.0
 
 
-def write(path: Path, seconds: float, voice, seed: int) -> None:
+def render(seconds: float, voice, seed: int) -> list[float]:
     rng = random.Random(seed)
-    samples = [voice(i / RATE, rng) for i in range(int(RATE * seconds))]
-    peak = max(abs(s) for s in samples)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with wave.open(str(path), "wb") as w:
-        w.setnchannels(1)
-        w.setsampwidth(2)
-        w.setframerate(RATE)
-        w.writeframes(b"".join(struct.pack("<h", int(s / peak * 30000)) for s in samples))
+    return [voice(i / RATE, rng) for i in range(int(RATE * seconds))]
 
 
-def main() -> None:
-    write(ASSETS / "cannon.wav", 0.8, cannon, 7)
-    write(ASSETS / "attention.wav", 1.8, deep_cannon, 11)
+def main(assets: Path = ASSETS) -> None:
+    write(assets / "cannon.wav", render(0.8, cannon, 7))
+    write(assets / "attention.wav", render(1.8, deep_cannon, 11))
 
 
 if __name__ == "__main__":
