@@ -3,6 +3,7 @@ tip in the sprite's own top row, so the masthead row's flag, zzz, storm cloud, l
 import dataclasses
 
 import pytest
+from rich.style import Style
 
 from agent_panel import pennants as pn
 from agent_panel.harbor import compose_harbor, compose_lifted, compose_ships, render_harbor
@@ -87,9 +88,11 @@ def test_pennants_only_take_blank_cells_and_bob_with_their_boat():
             for frame in (0, BOB_PERIOD):
                 plain = compose_harbor(agents, boats, w, h, frame, weather=ALL)
                 with_p = compose_harbor(agents, boats, w, h, frame, weather=ALL, pennants=ranks)
+                # Only an unraised cloud's bottom row, which fills the blank cells around a mast tip, yields its cell.
+                tips = {pennant_at(boats[i], frame, h, labelled(agents, w, h)) for i in ranks if i in boats}
                 for y, row in enumerate(plain):
                     for x, cell in enumerate(row):
-                        if cell != BLANK and cell[0] not in CLOUD + "▝▜█▛▘ϟ":  # a cloud cell may yield to it
+                        if cell != BLANK and not ((x, y) in tips and cell[0] in "▝▜█▛▘ϟ"):
                             assert with_p[y][x][0] == cell[0], (agents[1].id, w, h, frame, x, y)
                             if with_p[y][x][1] != cell[1]:  # only a label takes a rank colour
                                 assert cell[1] == LABEL_STYLE and with_p[y][x][1] in RANK_STYLES.values()
@@ -203,3 +206,8 @@ def test_a_taken_cell_keeps_what_is_there():
     grid[y][x] = ("|", "grey70")
     pn.draw_pennants(grid, boats, {"v/main": 1}, 0, lab)
     assert grid[y][x] == ("|", "grey70")
+
+
+def test_the_rank_colours_are_styles_rich_draws():
+    for style in RANK_STYLES.values():
+        assert Style.parse(style).color is not None
