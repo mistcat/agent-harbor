@@ -3,11 +3,13 @@ only, as pure per-frame state."""
 import pytest
 
 from agent_panel.effects import fire
-from agent_panel.gulls import (CLIMB, GULL_W, MIN_FLIGHT, PERCHED, WINGS_DOWN, WINGS_UP, PERCH_DX, PERCH_FRAMES, Flock, Gull, span,
-                               advance, launch, look, masthead, position)
+from agent_panel.gulls import (CLIMB, GULL_W, MIN_FLIGHT, PERCH_FRAMES, PERCHED, PERCHES, WAIT_CAP,
+                               WAIT_FRAMES, WINGS_DOWN, WINGS_UP, Flock, Gull, launch, look, masthead, perches,
+                               position, span, takeoff)
 from agent_panel.harbor import compose_harbor, render_harbor
 from agent_panel.lanes import labelled
-from agent_panel.sailing import Boat, flagship_boat, layout
+from agent_panel.sailing import Boat, active_ids, flagship_boat, layout
+from agent_panel.vessels import placed
 from agent_panel.weather import BLANK, Weather
 from tests.test_tree import ag
 from tests.test_weather import fleet
@@ -22,10 +24,24 @@ def harbor(agents=None, width=W, height=H):
     return agents, boats
 
 
-def flying(agents, boats, ships=("v",), width=W, height=H, frame=0) -> Flock:
+def flying(agents, boats, ships=("v",), width=W, height=H, frame=0, captain=True) -> Flock:
+    """A flock with `ships` checked in, launched as the panel does: by the frame's repoint."""
     flock = Flock()
-    flock.launch(ships, agents, boats, width, height, frame)
+    flock.checkin(ships)
+    flock.repoint(agents, boats, width, height, labelled(agents, width, height), frame, captain)
     return flock
+
+
+def on(flock, agents, boats, frame, width=W, height=H, captain=True):
+    """A frame on, as the panel does it: the tick ages, then the frame's repaint repoints."""
+    flock.age()
+    flock.repoint(agents, boats, width, height, labelled(agents, width, height), frame, captain)
+
+
+def spots(agents, boats, width=W, height=H, frame=0, captain=True):
+    main = flagship_boat(boats)
+    flag = next(a for a in agents if a.id == main.agent_id)
+    return perches(main, flag, active_ids(agents), height, width, labelled(agents, width, height), frame, captain)
 
 
 def drawn_whole(grid, g) -> bool:
@@ -46,9 +62,11 @@ def test_a_gull_takes_off_from_its_masthead_and_lands_on_the_flagships():
     flock = flying(agents, boats)
     (g,) = flock.gulls
     assert (g.ship, g.age) == ("v", 0)
-    assert position(g) == masthead(boats["v/main"], H, lab, 0)
+    v = next(a for a in agents if a.id == "v/main")
+    assert position(g) == takeoff(boats["v/main"], v, active_ids(agents), H, W, lab, 0)
+    assert abs(position(g)[0] - masthead(boats["v/main"], H, lab, 0)[0]) <= 1  # by its own mast, clear of its zzz
     for f in range(1, g.flight + 1):
-        flock.advance(agents, boats, W, H, f)
+        on(flock, agents, boats, f)
     assert g.perched and position(g) == masthead(boats["main"], H, lab, g.flight)
 
 
@@ -57,18 +75,21 @@ def test_it_perches_then_goes_and_the_flock_is_busy_until_then():
     flock = flying(agents, boats)
     g = flock.gulls[0]
     f = 0
+    perched = 0
     while flock.busy():
+        perched += g.perched
         f += 1
-        flock.advance(agents, boats, W, H, f)
-    assert f == g.flight + PERCH_FRAMES + 1
+        on(flock, agents, boats, f)
+    assert f == g.flight + PERCH_FRAMES and perched == PERCH_FRAMES
     assert flock.gulls == [] and not flock.busy()
 
 
 def test_a_flight_takes_its_distance_over_the_speed_never_less_than_the_minimum():
     main = Boat("main", 10.0, 0, 1, "galleon", True)
     far, near = Boat("far", 60.0, 1, 1, "sloop"), Boat("near", 12.0, 1, 1, "sloop")
-    assert launch("a", far, main, H, False, 0).flight > MIN_FLIGHT
-    assert launch("b", near, main, H, False, 0).flight == MIN_FLIGHT
+    perch = masthead(main, H, False, 0)
+    assert launch("a", masthead(far, H, False, 0), perch).flight > MIN_FLIGHT
+    assert launch("b", masthead(near, H, False, 0), perch).flight == MIN_FLIGHT
 
 
 @pytest.mark.parametrize("y0,ty", [(5.0, 5.0), (11.0, 7.0), (4.0, 9.0)])
@@ -102,11 +123,11 @@ def test_it_follows_a_sailing_flagship_and_keeps_its_last_perch_when_the_flagshi
     flock = flying(agents, boats)
     g = flock.gulls[0]
     boats["main"].x += 5  # the flagship sails on
-    flock.advance(agents, boats, W, H, 1)
+    on(flock, agents, boats, 1)
     assert (g.tx, g.ty) == masthead(boats["main"], H, lab, 1)
     last = (g.tx, g.ty)
     rest = {k: b for k, b in boats.items() if not b.flagship}
-    advance(flock.gulls, rest, H, lab, 2)
+    on(flock, agents, rest, 2)
     assert (g.tx, g.ty) == last and g.age == 2
 
 
@@ -120,7 +141,7 @@ def test_advancing_reads_no_clock(monkeypatch):
     agents, boats = harbor()
     flock = flying(agents, boats)
     for f in range(40):
-        flock.advance(agents, boats, W, H, f)
+        on(flock, agents, boats, f)
         compose_harbor(agents, boats, W, H, f, gulls=flock.gulls, weather=ALL)
 
 
@@ -131,21 +152,41 @@ def test_several_check_ins_at_once_send_several_gulls_each_to_its_own_perch():
     flock = flying(agents, boats, ("v", "w"))
     assert [g.ship for g in flock.gulls] == ["v", "w"]
     assert [g.slot for g in flock.gulls] == [0, 1]
-    assert flock.gulls[1].tx - flock.gulls[0].tx == PERCH_DX[1]
+    assert [(g.tx, g.ty) for g in flock.gulls] == [tuple(map(float, p)) for p in spots(agents, boats)[:2]]
 
 
-def test_a_perch_frees_up_when_its_gull_goes_and_no_more_gulls_than_perches_fly():
+def crowd_harbor(n=7, width=120, height=30):
     agents = [ag("main", None, 0, "main", burn=400_000)] + [
-        ag(f"s{i}/main", None, 0, f"s{i}", status="idle", ship=f"s{i}") for i in range(7)]
-    boats, _ = layout(agents, 120, 30, {})
-    ships = [f"s{i}" for i in range(7) if f"s{i}/main" in boats]
-    assert len(ships) > len(PERCH_DX)
-    flock = Flock()
-    assert len(flock.launch(ships, agents, boats, 120, 30, 0)) == len(PERCH_DX)
+        ag(f"s{i}/main", None, 0, f"s{i}", status="idle", ship=f"s{i}") for i in range(n)]
+    boats, _ = layout(agents, width, height, {})
+    return agents, boats, [f"s{i}" for i in range(n) if f"s{i}/main" in boats]
+
+
+def test_check_ins_with_no_perch_free_wait_for_one_and_launch_when_it_frees():
+    agents, boats, ships = crowd_harbor()
+    assert len(ships) >= PERCHES + WAIT_CAP + 1
+    flock = flying(agents, boats, ships[:PERCHES + WAIT_CAP + 1], 120, 30)
+    assert [g.ship for g in flock.gulls] == ships[:PERCHES]
+    assert [w[0] for w in flock.waiting] == ships[PERCHES:PERCHES + WAIT_CAP]  # the one past the cap is dropped
     first = flock.gulls[0]
-    flock.gulls = flock.gulls[1:]  # gone
-    (g,) = flock.launch(ships[:1], agents, boats, 120, 30, 1)
-    assert g.slot == first.slot
+    f = 0
+    while first in flock.gulls:
+        f += 1
+        on(flock, agents, boats, f, 120, 30)
+    assert f <= WAIT_FRAMES  # the first perch freed while the first waiting one could still go
+    nxt = next(g for g in flock.gulls if g.ship == ships[PERCHES])  # the oldest waiting goes first, to the freed perch
+    assert nxt.slot == first.slot and nxt.age == 0
+
+
+def test_a_check_in_waits_at_most_wait_frames_for_a_perch():
+    agents, boats, ships = crowd_harbor()
+    flock = flying(agents, boats, ships[:PERCHES + 1], 120, 30)
+    for g in flock.gulls:
+        g.flight = 10 * WAIT_FRAMES  # long flights: no perch frees in time
+    for f in range(1, WAIT_FRAMES + 2):
+        on(flock, agents, boats, f, 120, 30)
+        assert bool(flock.waiting) == (f <= WAIT_FRAMES) and flock.busy()
+    assert [g.ship for g in flock.gulls] == ships[:PERCHES]
 
 
 @pytest.mark.parametrize("ships,drop", [(("nope",), None), (("v",), "v/main"), (("v",), "main"), (("",), None)])
@@ -176,15 +217,14 @@ def scenes():
 def run(agents, width, height, weather, shots, flash, frames=60, ships=("v", "w")):
     """Every frame of a flight, composed with and without the gulls."""
     boats, _ = layout(agents, width, height, {})
-    flock = Flock()
-    flock.launch(ships, agents, boats, width, height, 0)
+    flock = flying(agents, boats, ships, width, height)
     main = flagship_boat(boats)
     sh = [fire(main, i) for i in range(2)] if shots and main else []
     for f in range(frames):
         args = (agents, boats, width, height, f, sh, flash)
         yield f, flock, compose_harbor(*args, weather=weather), compose_harbor(*args, weather=weather,
                                                                               gulls=flock.gulls)
-        flock.advance(agents, boats, width, height, f + 1)
+        on(flock, agents, boats, f + 1, width, height)
 
 
 @pytest.mark.parametrize("scene", scenes(), ids=lambda s: s[0])
@@ -219,10 +259,10 @@ def test_a_gull_is_seen_for_most_of_its_flight_and_on_its_perch(captain, facing,
     agents = fleet()
     boats, _ = layout(agents, W, H, {})
     boats["main"].direction = facing
-    flock = Flock()
-    (g,) = flock.launch(("v",), agents, boats, W, H, 0)  # v is idle: zzz over its sail
+    flock = flying(agents, boats, captain=captain)  # v is idle: zzz over its sail
+    (g,) = flock.gulls
     seen = perched = aloft = 0
-    for f in range(g.flight + PERCH_FRAMES + 1):
+    for f in range(g.flight + PERCH_FRAMES):
         grid = compose_harbor(agents, boats, W, H, f, captain=captain, weather=weather, gulls=flock.gulls)
         if drawn_whole(grid, g):
             seen += 1
@@ -231,11 +271,11 @@ def test_a_gull_is_seen_for_most_of_its_flight_and_on_its_perch(captain, facing,
                 perched += 1
                 left, row = span(g, H)
                 assert grid[row + 1][left + GULL_W // 2] != BLANK  # sitting on the mast tip
-        flock.advance(agents, boats, W, H, f + 1)
+        on(flock, agents, boats, f + 1, captain=captain)
     # It passes behind what it crosses, so not every frame, but it flies over the lane above's boats and flag
     # rather than through them (a straight line through them showed it whole in 4 of 10 frames aloft). In fog it
     # flies in the fog rows, so it is hidden more there.
-    assert seen >= 0.6 * (g.flight + PERCH_FRAMES + 1) and perched >= PERCH_FRAMES
+    assert seen >= 0.6 * (g.flight + PERCH_FRAMES) and perched == PERCH_FRAMES
     if weather is None:
         assert aloft >= 0.6 * g.flight
 
@@ -248,7 +288,7 @@ def test_a_gull_flies_in_a_short_harbor_without_weather():
     for f in range(30):
         grid = compose_harbor(agents, boats, W, 8, f, weather=ALL, gulls=flock.gulls)
         shown += drawn_whole(grid, flock.gulls[0]) if flock.gulls else 0
-        flock.advance(agents, boats, W, 8, f + 1)
+        on(flock, agents, boats, f + 1, height=8)
     assert shown >= 15
 
 
@@ -259,6 +299,71 @@ def test_drawing_leaves_the_gulls_as_they_were():
     for _ in range(3):
         compose_harbor(agents, boats, W, H, 0, weather=ALL, gulls=flock.gulls)
     assert [(g.age, g.tx, g.ty) for g in flock.gulls] == before
+
+
+TIERS = {"rowboat": 1000, "sloop": 80_000, "galleon": 400_000}
+
+
+def perch_fleet(tier, flag_status="idle"):
+    """A flagship of `tier` (idle: zzz, on the captain's call-out or over its sail when he isn't aboard) and an idle
+    ship."""
+    return [ag("main", None, 0, "main", status=flag_status, burn=TIERS[tier]),
+            ag("v/main", None, 0, "def-41", burn=1000, status="idle", ship="v")]
+
+
+@pytest.mark.parametrize("tier", TIERS)
+@pytest.mark.parametrize("facing", [1, -1])
+@pytest.mark.parametrize("where", ["left edge", "middle", "right edge"])
+@pytest.mark.parametrize("captain", [True, False])
+@pytest.mark.parametrize("flag_status", ["idle", "blocked"])
+def test_every_perch_is_free_on_the_grid_whatever_the_flagship(tier, facing, where, captain, flag_status):
+    """Each perch is whole on the grid and on blank cells of the harbor as drawn (never the captain's hat or his
+    call-out, nor the ship's signal), over the mast first, and there is always one."""
+    agents = perch_fleet(tier, flag_status)
+    if flag_status == "blocked":
+        agents[0].blocked_kind = "permission"
+    boats, _ = layout(agents, W, H, {})
+    main = boats["main"]
+    main.direction = facing
+    w = len(placed(main, 0, H, labelled(agents, W, H))[0][0])
+    main.x = {"left edge": 0.0, "middle": float(W // 2), "right edge": float(W - w)}[where]
+    lab = labelled(agents, W, H)
+    for frame in range(4):  # the bob
+        grid = compose_harbor(agents, boats, W, H, frame, captain=captain)
+        got = spots(agents, boats, frame=frame, captain=captain)
+        assert got and (got[0][0] == masthead(main, H, lab, frame)[0] or not captain)
+        for x, y in got:
+            row, left = H - 1 - y, x - GULL_W // 2
+            assert 0 <= left and left + GULL_W <= W
+            assert all(grid[row][left + i] == BLANK for i in range(GULL_W)), (x, y, frame)
+        if where == "middle" and captain:
+            assert len(got) == PERCHES
+
+
+@pytest.mark.parametrize("tier", TIERS)
+def test_a_rowboat_flagship_s_side_perches_keep_off_the_captain_s_hat(tier):
+    """The case found in review: facing right, a perch one step astern of the mast landed on the brim."""
+    agents = perch_fleet(tier)
+    boats, _ = layout(agents, W, H, {})
+    for facing in (1, -1):
+        boats["main"].direction = facing
+        flock = flying(agents, boats, ("v",) * PERCHES)
+        for f in range(1, 60):
+            on(flock, agents, boats, f)
+            grid = compose_harbor(agents, boats, W, H, f, gulls=flock.gulls)
+            assert all(drawn_whole(grid, g) for g in flock.gulls if g.perched), f
+
+
+@pytest.mark.parametrize("tier", TIERS)
+@pytest.mark.parametrize("captain", [True, False])
+def test_an_idle_ship_s_gull_shows_as_it_takes_off(tier, captain):
+    """The ship that just checked in is idle, its zzz on its masthead's row: the gull starts a row over it."""
+    agents = [ag("main", None, 0, "main", burn=400_000),
+              ag("v/main", None, 0, "def-41", burn=TIERS[tier], status="idle", ship="v")]
+    boats, _ = layout(agents, W, H, {})
+    flock = flying(agents, boats, captain=captain)
+    grid = compose_harbor(agents, boats, W, H, 0, captain=captain, gulls=flock.gulls)
+    assert "zzz" in "".join(c for row in grid for c, _ in row) and drawn_whole(grid, flock.gulls[0])
 
 
 # ---- live wiring (app.py): a gull from each check-in the ship's log sees, on a controller's panel ----
@@ -284,8 +389,9 @@ def panel(snaps, size=(80, 30), then=None):
 
     async def go():
         app = AgentPanelApp(Scripted(*snaps), Path("/proj/demo"), boomer=Boomer(False))
-        real = app.flock.launch
-        app.flock.launch = lambda *a, **k: launched[-1].extend(g.ship for g in real(*a, **k))
+        real = app.flock.repoint
+        app.flock.repoint = lambda *a, **k: launched[-1].extend(g.ship for g in real(*a, **k)) if launched else real(
+            *a, **k)
         async with app.run_test(size=size) as pilot:
             for _ in snaps[1:]:
                 launched.append([])
@@ -377,3 +483,16 @@ def test_gulls_age_on_the_tick_only_and_perch_on_the_mast_in_the_frame_drawn():
     _, (age, painted, ticked, tx, ty) = panel([run, end], then=sail)
     assert painted == age and ticked == age + 1
     assert drawn[-1] == [(age + 1, tx + 5, ty)]  # the perch moved with the mast before that frame was drawn
+
+
+def test_a_hidden_harbor_s_gull_doesn_t_hold_the_panel_at_full_speed():
+    run, end = checkin_fleet(False), checkin_fleet(True)
+
+    async def hide(app, pilot):
+        flying = app.flock.busy()
+        await pilot.resize_terminal(80, 6)
+        await pilot.pause()
+        app.poll()
+        return flying, app.query_one("#harbor").display, app.flock.busy(), app._fps
+    _, seen = panel([run, end, end], then=hide)
+    assert seen == (True, False, True, 2)  # the gull is still in the air, but no one can see it

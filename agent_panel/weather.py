@@ -5,8 +5,8 @@ or moon by the clock.
 
 Pure: the caller passes the hour and which clouds are lit; nothing here reads the time. Weather is decoration, so it
 is the first thing to go: below WEATHER_MIN_ROWS rows the harbor shows none of it. Of the drawing modules it imports
-only vessels.signal_at, for where a ship's signal is drawn; only gulls imports it back, for the blank-cell test
-(_blank) gulls are drawn with."""
+only vessels.signal_at, for where a ship's signal is drawn. Only gulls imports from it: `blank`, the blank-cell test
+gulls are drawn with too."""
 from dataclasses import dataclass, field
 
 from rich.cells import cell_len
@@ -119,11 +119,11 @@ def draw_weather(grid, agents: list[Agent], boats: dict[str, Boat], lab: bool, w
 
 def _put(grid, x: int, y: int, ch: str, style: str) -> None:
     """One cell, if it is on the grid above the water and blank."""
-    if _blank(grid, x, y):
+    if blank(grid, x, y):
         grid[y][x] = (ch, style)
 
 
-def _blank(grid, x: int, y: int) -> bool:
+def blank(grid, x: int, y: int) -> bool:
     """Untouched: the cell as the grid starts, (" ", ""). A space with a style (in a label, a count) is text."""
     return 0 <= y < len(grid) - 1 and 0 <= x < len(grid[0]) and grid[y][x] == BLANK
 
@@ -148,7 +148,7 @@ def cloud_fits(grid, x: int, y: int, raised: bool) -> bool:
     """Whether a cloud whose top row starts at (x, y) is drawn: its top row all blank, and for a raised one its
     bottom row too (the flag's usual row, which the lift left empty). The one check both the lift and the drawing
     use, so a flag is never lifted for a cloud that isn't drawn."""
-    return all(_blank(grid, x + i, y) and (not raised or _blank(grid, x + i, y + 2)) for i in range(len(CLOUD)))
+    return all(blank(grid, x + i, y) and (not raised or blank(grid, x + i, y + 2)) for i in range(len(CLOUD)))
 
 
 def raised_ids(agents: list[Agent], boats: dict[str, Boat], height: int, width: int, lab: bool,
@@ -204,7 +204,7 @@ def draw_storms(grid, agents: list[Agent], boats: dict[str, Boat], lab: bool, li
         for i, ch in enumerate(CLOUD):
             _put(grid, x + i, y, *((BOLT, BOLT_STYLE) if flash and i == len(CLOUD) // 2 else (ch, style)))
         # The small bolt: the first blank cell of the bottom row, from just right of the middle outward.
-        bolt = next((i for i in BOTTOM_BOLT_AT if _blank(grid, x + i, y + 2)), None)
+        bolt = next((i for i in BOTTOM_BOLT_AT if blank(grid, x + i, y + 2)), None)
         for i, ch in enumerate(CLOUD_BOTTOM):
             _put(grid, x + i, y + 2, *((BOLT, BOLT_STYLE if flash else SMALL_BOLT_STYLE) if i == bolt else (ch, style)))
 
