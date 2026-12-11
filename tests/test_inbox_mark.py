@@ -16,11 +16,12 @@ from tests.test_fleet import flotilla, repo_with_worktrees
 from tests.test_rexstatus import EXE, FakeRunner, SeqRunner, ships_json
 
 
-def write_beat(inbox: Path, at: float, interval: float = 2, pid: int | None = None) -> Path:
+def write_beat(inbox: Path, at: float, interval: float = 2, pid: int | None = None, watched=None) -> Path:
+    """A beat file at <inbox>.heartbeat; `watched` adds the inbox= line a new follower writes."""
     pid = os.getpid() if pid is None else pid
     p = Path(str(inbox) + ".heartbeat")
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(f"pid={pid}\nat={int(at)}\ninterval={interval}\n")
+    p.write_text(f"pid={pid}\nat={int(at)}\ninterval={interval}\n" + (f"inbox={watched}\n" if watched else ""))
     return p
 
 
@@ -79,6 +80,9 @@ def test_the_file_sits_beside_the_inbox_and_bad_files_read_as_none(tmp_path):
     assert heartbeat_path({"inbox": "/s/inbox/"}) == Path("/s/inbox.heartbeat")  # an older launcher's
     assert heartbeat_path({"inbox": "relative/inbox"}) is None and heartbeat_path(None) is None
     assert heartbeat_path({"inbox": "/s/box", "heartbeat": "/t/inbox.heartbeat"}) == Path("/t/inbox.heartbeat")
+    # A key that is there but unusable names no file: no fallback to one no follower writes.
+    for bad in ("rel/inbox.heartbeat", "", "/", 5, None):
+        assert heartbeat_path({"inbox": "/s/box", "heartbeat": bad}) is None, bad
     p = tmp_path / "inbox.heartbeat"
     assert read_heartbeat(p) is None  # no file
     p.write_text("pid=1\nat=12\ninterval=.5\n")
@@ -120,13 +124,34 @@ def test_rexstatus_reads_the_beat_where_ships_names_it(tmp_path):
 def test_an_older_launcher_without_the_key_falls_back_to_beside_the_inbox(tmp_path):
     inbox = tmp_path / "state" / "inbox"
     write_beat(inbox, 1000)
-    for named in (None, "relative/inbox.heartbeat", 5):  # no key, or one the panel can't use
-        data = json.loads(ships_with_inbox(tmp_path, {}, inbox))
-        if named is not None:
-            data["heartbeat"] = named
-        rex = RexStatus(runner=FakeRunner(json.dumps(data)), exe=EXE, background=False)
+    rex = RexStatus(runner=FakeRunner(ships_with_inbox(tmp_path, {}, inbox)), exe=EXE, background=False)
+    rex.read(tmp_path, heartbeat=True)
+    assert rex.heartbeat(tmp_path)["at"] == 1000.0
+
+
+def test_an_unusable_heartbeat_key_reads_no_beat(tmp_path):
+    inbox = tmp_path / "state" / "inbox"
+    write_beat(inbox, 1000)  # beside the inbox: no new follower writes here
+    data = json.loads(ships_with_inbox(tmp_path, {}, inbox))
+    data["heartbeat"] = "relative/inbox.heartbeat"
+    rex = RexStatus(runner=FakeRunner(json.dumps(data)), exe=EXE, background=False)
+    rex.read(tmp_path, heartbeat=True)
+    assert rex.heartbeat(tmp_path) is None and rex.inbox(tmp_path) is None
+
+
+def test_a_beat_for_another_inbox_reads_no_beat(tmp_path):
+    """The beat names the inbox its follower watches (def-4): a follower on another inbox (a scratch one, say) is not
+    watching this panel's inbox. Trailing slashes don't count; a beat with no inbox= line (an older follower) does."""
+    inbox = tmp_path / "state" / "inbox"
+    cases = [(str(inbox), True), (str(inbox) + "/", True), (None, True), (str(tmp_path / "scratch"), False)]
+    for watched, matches in cases:
+        write_beat(inbox, 1000, watched=watched)
+        rex = RexStatus(runner=FakeRunner(ships_with_inbox(tmp_path, {}, str(inbox) + "/")), exe=EXE,
+                        background=False)
         rex.read(tmp_path, heartbeat=True)
-        assert rex.heartbeat(tmp_path)["at"] == 1000.0, named
+        assert (rex.heartbeat(tmp_path) is not None) == matches, watched
+        if matches:
+            assert "inbox" not in rex.heartbeat(tmp_path) or rex.heartbeat(tmp_path)["inbox"] == watched
 
 
 def test_rexstatus_reads_the_beat_only_for_roots_that_ask(tmp_path, monkeypatch):

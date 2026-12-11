@@ -353,6 +353,9 @@ function TestLoad:test_inbox_relative_to_root()
   lu.assertEquals(load().heartbeat, "/home/u/.local/state/agent-session/proj/inbox.heartbeat")
   util.args.env = { HOME = "/home/u", AGENT_SESSION_INBOX = "rel/box" }
   lu.assertEquals(load().inbox, "/nowhere/rel/box")  -- the env value stays relative to the cwd
+  -- A relative XDG_STATE_HOME: the heartbeat is made absolute against the cwd too, as the inbox is.
+  util.args.env = { HOME = "/home/u", XDG_STATE_HOME = "relstate" }
+  lu.assertEquals(load().heartbeat, "/nowhere/relstate/agent-session/proj/inbox.heartbeat")
   util.args.env = { HOME = "/home/u" }
   lu.assertEquals(died_of("INBOX=../x\n"), "config: INBOX entries must be relative paths without '..': '../x'")
   H.write(root .. "/.agent-session/config", "INBOX=/abs/box\n")

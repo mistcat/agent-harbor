@@ -257,10 +257,12 @@ function TestShips:test_blocked_reads_the_saved_block_too()
 end
 
 -- Recorded from the code before --wide (2026-12-08); a characterization, so it never failed first.
-local PLAIN_EXPECTED = '{"state":"@DIR@/state","inbox":"@DIR@/inbox","worktrees":"@DIR@/wt","prefix":"proj-","ships":[{"name":"controller","role":"controller","path":"@DIR@/proj","session_id":"sid-c","open":true,"claude_block":"blk-sid-c","status":null,"records":[]},{"name":"a1","role":"agent","path":"@DIR@/wt/a1","session_id":"sid-a1","open":true,"claude_block":"blk-sid-a1","status":{"state":"blocked","kind":"question","msg":"q","updated_at":"u","app":"claude-code","effective_app":null,"title":null,"progress":null,"owner":null},"records":[{"id":null,"state":"blocked","kind":"question","msg":"q","updated_at":"u","app":"claude-code","effective_app":null,"title":null,"progress":null,"owner":null}]},{"name":"a2","role":"agent","path":"@DIR@/wt/a2","session_id":null,"open":false,"claude_block":null,"status":null,"records":[]},{"name":"a3","role":"agent","path":"@DIR@/wt/a3","session_id":"sid-a3","open":true,"claude_block":"blk-sid-a3","status":null,"records":[]}]}\n'
+local PLAIN_EXPECTED = '{"state":"@DIR@/state","inbox":"@DIR@/inbox","heartbeat":"@DIR@/state/inbox.heartbeat","worktrees":"@DIR@/wt","prefix":"proj-","ships":[{"name":"controller","role":"controller","path":"@DIR@/proj","session_id":"sid-c","open":true,"claude_block":"blk-sid-c","status":null,"records":[]},{"name":"a1","role":"agent","path":"@DIR@/wt/a1","session_id":"sid-a1","open":true,"claude_block":"blk-sid-a1","status":{"state":"blocked","kind":"question","msg":"q","updated_at":"u","app":"claude-code","effective_app":null,"title":null,"progress":null,"owner":null},"records":[{"id":null,"state":"blocked","kind":"question","msg":"q","updated_at":"u","app":"claude-code","effective_app":null,"title":null,"progress":null,"owner":null}]},{"name":"a2","role":"agent","path":"@DIR@/wt/a2","session_id":null,"open":false,"claude_block":null,"status":null,"records":[]},{"name":"a3","role":"agent","path":"@DIR@/wt/a3","session_id":"sid-a3","open":true,"claude_block":"blk-sid-a3","status":null,"records":[]}]}\n'
 
 function TestShips:test_plain_json_is_byte_for_byte_unchanged()
-  -- What the inbox follower and the panel's older launchers read: --wide only adds keys, plain --json never changes.
+  -- What the inbox follower and the panel's older launchers read: --wide only adds keys to the ships. Plain --json
+  -- changed once since this was recorded: def-4 added the top-level heartbeat key, so a panel that fell back from
+  -- --wide still finds the follower's beat.
   local out = self:run_ships({ attach_all = "ok", records = { ["sid-a1"] = {
     { state = "blocked", kind = "question", msg = "q", updated_at = "u", app = "claude-code" } } } })
   lu.assertEquals(out, (PLAIN_EXPECTED:gsub("@DIR@", self.dir)))
@@ -294,9 +296,11 @@ function TestShips:test_wide_adds_tabs()
 end
 
 function TestShips:test_wide_names_the_heartbeat()
-  -- The panel's one source for the follower's heartbeat path (def-4); plain --json stays as it was.
-  local out = self:run_ships(WIDE, WIDE_ARGV)
-  lu.assertStrContains(out, '"inbox":"' .. self.cfg.inbox .. '","heartbeat":"' .. self.cfg.heartbeat .. '",')
+  -- The panel's one source for the follower's heartbeat path (def-4), in plain --json and --wide alike.
+  for _, argv in ipairs({ WIDE_ARGV, { "__ships", "--json" } }) do
+    local out = self:run_ships(WIDE, argv)
+    lu.assertStrContains(out, '"inbox":"' .. self.cfg.inbox .. '","heartbeat":"' .. self.cfg.heartbeat .. '",')
+  end
 end
 
 function TestShips:test_a_half_process_reply_is_not_running()

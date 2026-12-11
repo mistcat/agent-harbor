@@ -135,9 +135,13 @@ def test_inbox_step_prints_only_the_path(world):
 
 
 @pytest.mark.parametrize("line,value", [("", "1"), ("COLLAPSE_AGENTS=0\n", "0"), ("COLLAPSE_AGENTS=1\n", "1")])
-def test_collapse_agents_step_prints_the_setting(world, line, value):
+def test_follow_env_step_prints_the_setting_then_the_heartbeat(world, line, value):
+    # One step for `inbox --follow`'s two settings (def-4 review 1): COLLAPSE_AGENTS, then the heartbeat path, last
+    # so a path is the whole rest of the output.
     write_config(world, "config", line)
-    assert lua_step(world, "__collapse_agents") == value + "\n"
+    collapse, beat = lua_step(world, "__follow_env").split("\n", 1)
+    assert collapse == value
+    assert beat.startswith(str(world.state) + "/") and beat.endswith("/inbox.heartbeat\n")
 
 
 def test_ready_prints_first_and_the_collapse_is_bounded(world):

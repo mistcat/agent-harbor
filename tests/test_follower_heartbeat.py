@@ -1,6 +1,7 @@
 """The inbox follower's heartbeat: `--follow` writes the file agent-session names (<state>/inbox.heartbeat, passed in
 AGENT_SESSION_HEARTBEAT) with pid, at and interval at the start of each pass, atomically, and a failed write changes
 nothing the follower does. Uses the fake launcher of test_follower_app (no Rex server)."""
+import json
 import os
 import signal
 import stat
@@ -90,6 +91,7 @@ def test_the_beat_lands_where_it_is_named_never_beside_the_inbox(rig, tmp_path):
     rig.procs.append(p)
     wait_for((rig.state / "inbox.heartbeat").exists)
     assert beat_of(rig.state / "inbox.heartbeat")["pid"] == str(p.pid)
+    assert beat_of(rig.state / "inbox.heartbeat")["inbox"] == str(inbox)  # the watched inbox, trailing slash dropped
     assert sorted(f.name for f in inbox.parent.iterdir()) == ["box"]
 
 
@@ -110,7 +112,7 @@ def test_the_beat_is_replaced_atomically(rig):
     first = old.read_text()
     wait_for(lambda: os.stat(hb).st_ino != os.stat(old).st_ino)  # a later pass renamed a new file over it
     assert old.read_text() == first  # the old file was never rewritten in place
-    assert set(beat_of(hb)) == {"pid", "at", "interval"}
+    assert set(beat_of(hb)) == {"pid", "at", "interval", "inbox"}
     p.send_signal(signal.SIGTERM)
     p.wait(timeout=5)
     assert not [f for f in rig.state.iterdir() if f.name.endswith(".tmp")]
@@ -164,25 +166,27 @@ def test_the_launcher_and_ships_agree_on_where_the_beat_is(world):
         f.proc.wait(timeout=5)
 
 
-def test_a_follower_on_an_inbox_override_reads_watching_on_a_panel_without_it(world):
-    """def-4: a follower started with AGENT_SESSION_INBOX, and a panel whose environment lacks it, still meet at one
-    heartbeat file (it no longer follows the inbox)."""
+@pytest.mark.parametrize("override", [False, True])
+def test_the_panel_reads_watching_only_for_its_own_inbox(world, override):
+    """Through the real launcher: a follower on the panel's inbox reads watching; one started with an
+    AGENT_SESSION_INBOX the panel doesn't share (a scratch inbox, say) writes the same file but names another inbox
+    in it, so the panel reads not watching (def-4 review 1)."""
     import time as _time
     from agent_panel.rexstatus import RexStatus
     from agent_panel.statefiles import inbox_watching
     from tests.test_agent_session import Follower, SESSION
 
     panel_env = dict(world.env)
-    world.env["AGENT_SESSION_INBOX"] = str(world.tmp / "elsewhere" / "box")
+    if override:
+        world.env["AGENT_SESSION_INBOX"] = str(world.tmp / "elsewhere" / "box")
     f = Follower(world)
     try:
+        r = world.session("__ships", "--json")
+        hb = Path(json.loads(r.stdout)["heartbeat"])
+        wait_for(lambda: hb.exists() and beat_of(hb).get("pid") == str(f.proc.pid), timeout=15)
         rex = RexStatus(exe=str(SESSION), background=False, env=panel_env)
-        def watching():
-            rex._due.clear()
-            rex.read(world.repo, heartbeat=True)
-            return inbox_watching(rex.heartbeat(world.repo), _time.time())
-        wait_for(watching, timeout=15)
-        assert rex.heartbeat(world.repo)["pid"] == f.proc.pid  # the launcher execs the follower: same pid
+        rex.read(world.repo, heartbeat=True)
+        assert inbox_watching(rex.heartbeat(world.repo), _time.time()) is (not override)
     finally:
         f.stop()
         f.proc.wait(timeout=5)
@@ -211,3 +215,50 @@ def test_a_temp_file_left_by_a_killed_follower_is_swept_at_start(rig):
     wait_for(hb.exists)
     assert not stale.exists()
     assert live.exists() and other.exists()
+
+
+def test_a_live_temp_file_survives_a_ps_shadowed_on_the_path(rig, tmp_path):
+    """The sweep asks the system's ps (`command -p ps`), as the rest of the follower does: a ps on PATH that fails
+    (Homebrew procps, a stub) must not make a live follower's temp file look dead."""
+    shadow = tmp_path / "shadow"
+    shadow.mkdir()
+    (shadow / "ps").write_text("#!/bin/sh\nexit 1\n")
+    (shadow / "ps").chmod(0o755)
+    live = rig.state / f"inbox.heartbeat.{os.getpid()}.tmp"
+    live.write_text("pid=1\n")
+    old_path = os.environ["PATH"]
+    os.environ["PATH"] = f"{shadow}:{old_path}"
+    try:
+        p = start(rig, rig.inbox)
+    finally:
+        os.environ["PATH"] = old_path
+    rig.procs.append(p)
+    wait_for((rig.state / "inbox.heartbeat").exists)
+    assert live.exists()
+
+
+def test_a_dead_followers_beat_beside_its_inbox_is_removed_at_start(rig):
+    """Migration (def-4 review 1): an older follower wrote <inbox>.heartbeat and its temp files beside the inbox. A
+    new follower removes them at start when their pid has gone, and leaves a live one's alone."""
+    dead = subprocess.Popen(["true"])
+    dead.wait()
+    old = rig.inbox.parent / "inbox.heartbeat"
+    old.write_text(f"pid={dead.pid}\nat=1\ninterval=2\n")
+    stale = rig.inbox.parent / f"inbox.heartbeat.{dead.pid}.tmp"
+    live = rig.inbox.parent / f"inbox.heartbeat.{os.getpid()}.tmp"
+    for t in (stale, live):
+        t.write_text("pid=1\n")
+    p = start(rig, str(rig.inbox) + "/")
+    rig.procs.append(p)
+    wait_for((rig.state / "inbox.heartbeat").exists)
+    assert not old.exists() and not stale.exists()
+    assert live.exists()
+
+
+def test_a_live_followers_beat_beside_its_inbox_stays(rig):
+    old = rig.inbox.parent / "inbox.heartbeat"
+    old.write_text(f"pid={os.getpid()}\nat=1\ninterval=2\n")  # an older follower still running
+    p = start(rig, rig.inbox)
+    rig.procs.append(p)
+    wait_for((rig.state / "inbox.heartbeat").exists)
+    assert old.exists()
