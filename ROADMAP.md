@@ -16,7 +16,7 @@ features and defects go into this table too.
 | feat-4 | Rank pennants | | | sky | feat-3 | The top three Up next items' ships fly a pennant, and boats carry their rank in their label. |
 | def-2 | Ship's log loose ends | | | panel | | A check-in seen only through Rex `done` logs a line but rings no cannon; an `--also-repo` ship already blocked when its first Rex read lands is logged as a new event. |
 | def-3 | Label edge cases | done 2026-12-11 | f021e31 | harbor | | A worktree named exactly `deps-playwr` beside `deps-playwright` gets a number though its own name is unique; a one-word name longer than 11 characters reads `agent` and clashes with a real `agent` worktree. |
-| def-4 | Heartbeat loose ends | | | inbox | | The path rule lives in bash and in Python (a test pins them together); the file sits beside the inbox, so a configured inbox inside a repo gets a file next to it; a follower killed between writing its temp file and the `mv` leaves a temp file behind; an inbox override the panel doesn't share shows "not watching" for good. |
+| def-4 | Heartbeat loose ends | done 2026-12-11 | b10532a | inbox | | The path rule lives in bash and in Python (a test pins them together); the file sits beside the inbox, so a configured inbox inside a repo gets a file next to it; a follower killed between writing its temp file and the `mv` leaves a temp file behind; an inbox override the panel doesn't share shows "not watching" for good. |
 | feat-5 | Idle boats drift toward the pier | | | sky | feat-4 | A long-idle boat drifts slowly toward the pier. |
 | feat-6 | A lighthouse | | | sky | feat-5 | Lit with a turning beam while the inbox follower's heartbeat is fresh, dark when nothing watches. |
 | def-1 | Closed PRs are rechecked every 5 minutes for good | done 2026-12-10 | 7802507 | queue | | Known limit from the queue's PR lookups: a closed PR is never final, so each one is looked up every 300 s, and their number only grows. Cap it like merged PRs (hourly). |
@@ -91,7 +91,7 @@ None open.
     ship's wider label makes its boat wider, so a crowded harbor may show fewer boats before `+N more`. The naming
     code moved from `harbor.py` to `labels.py`.
   - The controller's panel header now shows whether `agent-session inbox --follow` is running (`inbox ● watching` or
-    `inbox ○ not watching`), from a heartbeat file the follower writes beside the inbox. The panel checks the
+    `inbox ○ not watching`), from a heartbeat file the follower writes in the state dir. The panel checks the
     follower's pid with signal 0, which sends nothing.
   Checked live on 2026-12-07: `live-a` and `live-b` read as such; the mark turned red a few seconds after the
   follower stopped.
