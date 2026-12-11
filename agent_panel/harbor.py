@@ -1,10 +1,11 @@
 """The harbor, composed: agents -> boats -> Rich Text. The parts draw onto one (char, style) grid in a fixed order,
 each later one winning a shared cell unless it draws on blank cells only: the water (sky), the coal pile (quay), the
 boats with their signals and the captain (vessels), the dock (quay), the cannon's shots and flash (effects), the
-overflow count, and last the weather (weather), on blank cells only."""
+overflow count, then the weather (weather) and last the gulls (gulls), both on blank cells only."""
 from rich.text import Text
 
 from agent_panel.effects import gunport, overlay
+from agent_panel.gulls import draw_gulls
 from agent_panel.lanes import BOB_PERIOD, labelled
 from agent_panel.model import Agent
 from agent_panel.quay import draw_coal, draw_dock
@@ -16,18 +17,21 @@ from agent_panel.weather import WEATHER_MIN_ROWS, Weather, cloud_at, cloud_fits,
 
 def compose_harbor(agents: list[Agent], boats: dict[str, Boat], width: int, height: int, frame: int,
                    shots=(), flash: bool = False, captain: bool = True, coal: int | None = None, *,
-                   weather: Weather | None = None) -> list[list[tuple[str, str]]]:
+                   weather: Weather | None = None, gulls=()) -> list[list[tuple[str, str]]]:
     """The harbor's (char, style) grid; render_harbor's arguments. With weather, on WEATHER_MIN_ROWS or more (the one
     gate), the ships as compose_lifted draws them, the cannon's shots and flash over them, then the weather onto
-    their blank cells."""
+    their blank cells. The gulls go last, onto the cells still blank, with or without weather."""
     width, height = max(width, 1), max(height, 1)
     lab = labelled(agents, width, height)
     if weather is None or height < WEATHER_MIN_ROWS:
-        return compose_ships(agents, boats, width, height, frame, shots, flash, captain, coal, lab=lab)
+        grid = compose_ships(agents, boats, width, height, frame, shots, flash, captain, coal, lab=lab)
+        draw_gulls(grid, gulls)
+        return grid
     grid, lift, shown = compose_lifted(agents, boats, width, height, frame, flash, captain, coal, lab)
     if shots or flash:  # the same harbor, with the shots and the gunport flash this time
         grid = compose_ships(agents, boats, width, height, frame, shots, flash, captain, coal, lift, lab)
     draw_weather(grid, agents, boats, lab, weather, frame, captain, lift, shown)
+    draw_gulls(grid, gulls)
     return grid
 
 
@@ -91,11 +95,13 @@ def compose_ships(agents: list[Agent], boats: dict[str, Boat], width: int, heigh
 
 def render_harbor(agents: list[Agent], boats: dict[str, Boat], width: int, height: int, frame: int,
                   shots=(), flash: bool = False, captain: bool = True, coal: int | None = None, *,
-                  weather: Weather | None = None) -> Text:
+                  weather: Weather | None = None, gulls=()) -> Text:
     """The harbor in `width` x `height` cells. `coal`: the queue's unstarted items, for the coal pile on the quay
     (None or 0: no pile, as before the queue). `weather`: what the sky shows (agent_panel/weather.py); None, the
-    default, shows no weather at all, not even a cloud over a blocked ship."""
-    grid = compose_harbor(agents, boats, width, height, frame, shots, flash, captain, coal, weather=weather)
+    default, shows no weather at all, not even a cloud over a blocked ship. `gulls`: the gulls in the air
+    (agent_panel/gulls.py); none by default."""
+    grid = compose_harbor(agents, boats, width, height, frame, shots, flash, captain, coal, weather=weather,
+                          gulls=gulls)
     out = Text(no_wrap=True)
     for y, row in enumerate(grid):
         for ch, style in row:
