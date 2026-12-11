@@ -1,5 +1,5 @@
-"""Gulls: when a ship checks in, a gull takes off from its masthead, flies an arc to the flagship's, perches there a
-moment and goes. Pure state advanced one frame at a time, like effects.Shot: nothing here reads the clock.
+"""Gulls: when a ship checks in, a gull takes off from its masthead, climbs over the boats between and drops onto the
+flagship's masthead, perches there a moment and goes. Pure state advanced one frame at a time, like effects.Shot: nothing here reads the clock.
 
 A gull is drawn last by the composer, after the weather, on blank cells only (weather._blank), so it never covers a
 boat, flag, label, dock, shot, cloud, fog or the sun or moon: it passes behind them. It flies at any harbor height
@@ -18,21 +18,14 @@ from agent_panel.weather import _blank
 
 SPEED = 2.0  # cells per frame (the panel runs at 10 fps while a gull flies): a 60-cell crossing takes 3 s
 MIN_FLIGHT = 10  # frames: a short hop still reads as a flight
-ARC = 3.0  # rows the flight rises above the straight line at its middle, at most
+CLIMB = 3.0  # rows the flight peaks above the higher of its two mastheads: over the boats between them
 PERCH_FRAMES = 10  # frames it sits on the flagship's masthead before it goes (1 s at 10 fps)
 GULL_W = 3  # cells
 PERCH_DX = (0, -GULL_W - 1, GULL_W + 1)  # perches over and beside the flagship's mast, a cell apart: the most gulls
 FLAP_FRAMES = 2  # frames per wing beat
-# The looks Nate is choosing from: (wings up, wings down, perched), each GULL_W cells with no blanks. One stays.
-LOOKS = {
-    "v.v": ("v.v", "^.^", ".v."),
-    "\\,/": ("\\,/", "/'\\", "','"),
-    "\\v/": ("\\v/", "/^\\", "-v-"),
-    "~v~": ("~v~", "-v-", "_v_"),
-    "\\_/": ("\\_/", "/-\\", ".v."),
-    "`v'": ("`v'", ",v,", "'v'"),
-}
-LOOK = "\\v/"  # the look drawn (the preview switches it)
+WINGS_UP = "\\,/"  # each GULL_W cells, with no blanks
+WINGS_DOWN = "/'\\"
+PERCHED = "','"
 GULL_STYLE = "bold bright_white"
 
 
@@ -68,21 +61,27 @@ def masthead(b: Boat, height: int, lab: bool, frame: int) -> tuple[int, int]:
     return x0 + col, height - 1 - (top + r - 1)
 
 
+def _peak(y0: float, ty: float) -> float:
+    return max(y0, ty) + CLIMB
+
+
 def position(g: Gull) -> tuple[float, float]:
-    """(x, y above the waterline) of the gull this frame: along the straight line from its take-off to its perch,
-    lifted into an arc that peaks halfway, then on the perch."""
+    """(x, y above the waterline) of the gull this frame, then on the perch. The flight is a cubic Bézier whose two
+    inner control points sit straight above its ends: it climbs steeply off its masthead, crosses at its peak
+    (_peak: CLIMB rows over the higher masthead, so above the boats between) and drops steeply onto the perch,
+    rather than cutting through the lanes between."""
     t = min(g.age / g.flight, 1.0)
-    dist = abs(g.tx - g.x0) + abs(g.ty - g.y0)
-    lift = min(ARC, dist / 6) * 4 * t * (1 - t)
-    return g.x0 + (g.tx - g.x0) * t, g.y0 + (g.ty - g.y0) * t + lift
+    c = (_peak(g.y0, g.ty) - (g.y0 + g.ty) / 8) / 0.75  # the control height that puts the curve's middle at the peak
+    u = 1 - t
+    y = g.y0 * u ** 3 + 3 * c * t * u * (u + t) + g.ty * t ** 3
+    return g.x0 + (g.tx - g.x0) * t * t * (3 - 2 * t), y
 
 
 def look(g: Gull) -> str:
     """Its GULL_W cells this frame: wings beating in the air, folded on the perch."""
-    up, down, perched = LOOKS[LOOK]
     if g.perched:
-        return perched
-    return up if (g.age // FLAP_FRAMES) % 2 == 0 else down
+        return PERCHED
+    return WINGS_UP if (g.age // FLAP_FRAMES) % 2 == 0 else WINGS_DOWN
 
 
 def launch(ship: str, src: Boat, main: Boat, height: int, lab: bool, frame: int, slot: int = 0) -> Gull:
@@ -90,7 +89,8 @@ def launch(ship: str, src: Boat, main: Boat, height: int, lab: bool, frame: int,
     x0, y0 = masthead(src, height, lab, frame)
     tx, ty = masthead(main, height, lab, frame)
     tx += PERCH_DX[slot]
-    flight = max(MIN_FLIGHT, round((abs(tx - x0) + abs(ty - y0)) / SPEED))
+    peak = _peak(y0, ty)
+    flight = max(MIN_FLIGHT, round((abs(tx - x0) + (peak - y0) + (peak - ty)) / SPEED))
     return Gull(ship, float(x0), float(y0), float(tx), float(ty), flight, slot)
 
 
