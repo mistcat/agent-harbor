@@ -3,7 +3,8 @@ only, as pure per-frame state."""
 import pytest
 
 from agent_panel.effects import fire
-from agent_panel.gulls import (MIN_FLIGHT, PERCH_DX, PERCH_FRAMES, PERCHED, WINGS_DOWN, WINGS_UP, Flock, Gull,
+import agent_panel.gulls as gulls_mod
+from agent_panel.gulls import (GULL_W, LOOKS, MIN_FLIGHT, PERCH_DX, PERCH_FRAMES, Flock, Gull, span,
                                advance, launch, look, masthead, position)
 from agent_panel.harbor import compose_harbor, render_harbor
 from agent_panel.lanes import labelled
@@ -28,8 +29,21 @@ def flying(agents, boats, ships=("v",), width=W, height=H, frame=0) -> Flock:
     return flock
 
 
-def cells(grid, ch):
-    return [(x, y) for y, row in enumerate(grid) for x, c in enumerate(row) if c[0] == ch]
+@pytest.fixture(params=list(LOOKS))
+def each_look(request, monkeypatch):
+    monkeypatch.setattr(gulls_mod, "LOOK", request.param)
+    return request.param
+
+
+def drawn_whole(grid, g) -> bool:
+    """The gull's cells show its look this frame, all of them."""
+    left, row = span(g, len(grid))
+    return 0 <= left and left + GULL_W <= len(grid[0]) and "".join(c for c, _ in grid[row][left:left + GULL_W]) == look(g)
+
+
+def test_every_look_is_gull_wide_with_no_blanks_and_flaps():
+    for up, down, perched in LOOKS.values():
+        assert all(len(x) == GULL_W and " " not in x for x in (up, down, perched)) and up != down
 
 
 # The flight: pure state, a frame at a time.
@@ -80,7 +94,8 @@ def test_its_wings_beat_in_the_air_and_fold_on_the_perch():
     for _ in range(g.flight):
         seen.append(look(g))
         g.age += 1
-    assert set(seen) == {WINGS_UP, WINGS_DOWN} and look(g) == PERCHED
+    up, down, perched = LOOKS[gulls_mod.LOOK]
+    assert set(seen) == {up, down} and look(g) == perched
 
 
 def test_it_follows_a_sailing_flagship_and_keeps_its_last_perch_when_the_flagship_is_gone():
@@ -175,12 +190,18 @@ def run(agents, width, height, weather, shots, flash, frames=60, ships=("v", "w"
 
 
 @pytest.mark.parametrize("scene", scenes(), ids=lambda s: s[0])
-def test_a_gull_changes_only_blank_cells_one_each_at_most(scene):
+def test_a_gull_changes_only_blank_cells_and_is_drawn_whole_or_not_at_all(scene, each_look):
     _, agents, width, height, weather, shots, flash = scene
     for f, flock, bare, drawn in run(agents, width, height, weather, shots, flash):
-        changed = [(x, y) for y in range(height) for x in range(width) if bare[y][x] != drawn[y][x]]
-        assert len(changed) <= len(flock.gulls), f
+        changed = {(x, y) for y in range(height) for x in range(width) if bare[y][x] != drawn[y][x]}
         assert all(bare[y][x] == BLANK for x, y in changed), f
+        # Every changed cell belongs to a gull drawn whole: no half-gull where a cell was taken.
+        whole = set()
+        for g in flock.gulls:
+            left, row = span(g, height)
+            if drawn_whole(drawn, g) and all(bare[row][left + i] == BLANK for i in range(GULL_W)):
+                whole |= {(left + i, row) for i in range(GULL_W)}
+        assert changed == whole, f
 
 
 @pytest.mark.parametrize("scene", scenes(), ids=lambda s: s[0])
@@ -196,7 +217,7 @@ def test_no_gulls_draws_the_same_harbor(scene):
 @pytest.mark.parametrize("captain", [True, False])
 @pytest.mark.parametrize("facing", [1, -1])
 @pytest.mark.parametrize("weather", [None, ALL], ids=["calm", "weather"])
-def test_a_gull_is_seen_for_most_of_its_flight_and_on_its_perch(captain, facing, weather):
+def test_a_gull_is_seen_for_most_of_its_flight_and_on_its_perch(captain, facing, weather, each_look):
     agents = fleet()
     boats, _ = layout(agents, W, H, {})
     boats["main"].direction = facing
@@ -205,13 +226,12 @@ def test_a_gull_is_seen_for_most_of_its_flight_and_on_its_perch(captain, facing,
     seen = perched = 0
     for f in range(g.flight + PERCH_FRAMES + 1):
         grid = compose_harbor(agents, boats, W, H, f, captain=captain, weather=weather, gulls=flock.gulls)
-        x, y = position(g)
-        row, col = H - 1 - round(y), round(x)
-        if grid[max(row, 0)][col][0] == look(g):
+        if drawn_whole(grid, g):
             seen += 1
             if g.perched:
                 perched += 1
-                assert grid[row + 1][col] != BLANK  # sitting on the mast tip
+                left, row = span(g, H)
+                assert grid[row + 1][left + GULL_W // 2] != BLANK  # sitting on the mast tip
         flock.advance(agents, boats, W, H, f + 1)
     # It passes behind what it crosses (the lane above's boats and flag, here), so not every frame.
     assert seen >= 0.6 * (g.flight + PERCH_FRAMES + 1) and perched >= PERCH_FRAMES
@@ -224,7 +244,7 @@ def test_a_gull_flies_in_a_short_harbor_without_weather():
     shown = 0
     for f in range(30):
         grid = compose_harbor(agents, boats, W, 8, f, weather=ALL, gulls=flock.gulls)
-        shown += bool(cells(grid, WINGS_UP) + cells(grid, WINGS_DOWN))
+        shown += drawn_whole(grid, flock.gulls[0]) if flock.gulls else 0
         flock.advance(agents, boats, W, 8, f + 1)
     assert shown >= 15
 

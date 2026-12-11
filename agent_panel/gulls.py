@@ -5,8 +5,9 @@ A gull is drawn last by the composer, after the weather, on blank cells only (we
 boat, flag, label, dock, shot, cloud, fog or the sun or moon: it passes behind them. It flies at any harbor height
 the harbor shows (it carries news, so it isn't dropped with the weather). Positions are kept in cells above the
 waterline, as a Shot's are, and the flagship's masthead is looked up again every frame, so a gull follows a sailing
-flagship and survives a resize. Several check-ins at once launch several gulls, each perching on its own cell beside
-the flagship's mast (PERCH_DX), up to len(PERCH_DX) at a time."""
+flagship and survives a resize. A gull is GULL_W cells wide, centred on its position, and drawn whole or not at all:
+where any of its cells is taken, it is hidden that frame. Several check-ins at once launch several gulls, each
+perching on its own place by the flagship's mast (PERCH_DX), up to len(PERCH_DX) at a time."""
 from dataclasses import dataclass
 
 from agent_panel.lanes import labelled
@@ -19,11 +20,19 @@ SPEED = 2.0  # cells per frame (the panel runs at 10 fps while a gull flies): a 
 MIN_FLIGHT = 10  # frames: a short hop still reads as a flight
 ARC = 3.0  # rows the flight rises above the straight line at its middle, at most
 PERCH_FRAMES = 10  # frames it sits on the flagship's masthead before it goes (1 s at 10 fps)
-PERCH_DX = (0, -2, 2, -4, 4)  # perches beside the flagship's mast, one per gull: also the most gulls at once
+GULL_W = 3  # cells
+PERCH_DX = (0, -GULL_W - 1, GULL_W + 1)  # perches over and beside the flagship's mast, a cell apart: the most gulls
 FLAP_FRAMES = 2  # frames per wing beat
-WINGS_UP = "v"
-WINGS_DOWN = "^"
-PERCHED = "v"
+# The looks Nate is choosing from: (wings up, wings down, perched), each GULL_W cells with no blanks. One stays.
+LOOKS = {
+    "v.v": ("v.v", "^.^", ".v."),
+    "\\,/": ("\\,/", "/'\\", "','"),
+    "\\v/": ("\\v/", "/^\\", "-v-"),
+    "~v~": ("~v~", "-v-", "_v_"),
+    "\\_/": ("\\_/", "/-\\", ".v."),
+    "`v'": ("`v'", ",v,", "'v'"),
+}
+LOOK = "\\v/"  # the look drawn (the preview switches it)
 GULL_STYLE = "bold bright_white"
 
 
@@ -69,10 +78,11 @@ def position(g: Gull) -> tuple[float, float]:
 
 
 def look(g: Gull) -> str:
-    """Its wings: beating in the air, folded on the perch."""
+    """Its GULL_W cells this frame: wings beating in the air, folded on the perch."""
+    up, down, perched = LOOKS[LOOK]
     if g.perched:
-        return PERCHED
-    return WINGS_UP if (g.age // FLAP_FRAMES) % 2 == 0 else WINGS_DOWN
+        return perched
+    return up if (g.age // FLAP_FRAMES) % 2 == 0 else down
 
 
 def launch(ship: str, src: Boat, main: Boat, height: int, lab: bool, frame: int, slot: int = 0) -> Gull:
@@ -100,15 +110,21 @@ def advance(gulls: list[Gull], boats: dict[str, Boat], height: int, lab: bool, f
     return out
 
 
+def span(g: Gull, height: int) -> tuple[int, int]:
+    """(left column, row) of the gull's cells on a grid `height` rows tall, centred on its position; a gull above the
+    grid is on its top row."""
+    x, y = position(g)
+    return int(round(x)) - GULL_W // 2, max(height - 1 - int(round(y)), 0)
+
+
 def draw_gulls(grid, gulls) -> None:
-    """Each gull onto its cell when that cell is blank (weather._blank); a gull above the grid is drawn on its top
-    row. Read-only on the gulls: the composer may draw a frame more than once."""
-    height = len(grid)
+    """Each gull onto its cells, whole, when every one of them is blank (weather._blank); else not at all. Read-only
+    on the gulls: the composer may draw a frame more than once."""
     for g in gulls:
-        x, y = position(g)
-        col, row = int(round(x)), max(height - 1 - int(round(y)), 0)
-        if _blank(grid, col, row):
-            grid[row][col] = (look(g), GULL_STYLE)
+        left, row = span(g, len(grid))
+        if all(_blank(grid, left + i, row) for i in range(GULL_W)):
+            for i, ch in enumerate(look(g)):
+                grid[row][left + i] = (ch, GULL_STYLE)
 
 
 class Flock:
