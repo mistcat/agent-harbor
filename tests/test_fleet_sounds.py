@@ -490,3 +490,94 @@ def test_landing_checks_origin_base_without_a_local_copy(tmp_path):
     git("commit", "-q", "--allow-empty", "-m", "unmerged", cwd=clone)
     head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=clone, capture_output=True, text=True).stdout.strip()
     assert not git_landed(clone, None, head)
+
+
+# ---- def-2: one check-in detector for the cannon, the log and the gulls; an --also-repo ship's own first read ----
+
+def rex_snap(*roots, rex_age=0.0, controller=True):
+    """A flagship plus the given roots (made with `root`), as Fleet sets a snapshot."""
+    return Snapshot("ctrl", [ag("main", None, 0, status="idle"), *roots], 0, None, controller=controller,
+                    rex_age=rex_age, rex_expected=rex_age is not None)
+
+
+def root(key, status="idle", ended=False, rex=None, blocked_at=None, **kw):
+    """A ship's root. rex: its Rex state (None: no Rex read lists it yet); blocked is Rex's too."""
+    if status == "blocked":
+        rex = "blocked"
+    return ag(f"{key}/main", None, 0, status=status, ship=key, turn_ended=ended, rex_state=rex,
+              rex_open=True if rex is not None else None, blocked_kind="question" if status == "blocked" else None,
+              blocked_at=blocked_at if status == "blocked" else None, **kw)
+
+
+def both(*snaps, start=1_796_668_800.0):
+    """Each snapshot's check-ins, as the cannon (FleetCalls) and the ship's log (whose check-ins launch the gulls)
+    see them, fed the same snapshots at the same times."""
+    from agent_panel.shipslog import ShipsLog
+    fc, log, cannon, logged = FleetCalls(), ShipsLog(), [], []
+    for i, s in enumerate(snaps):
+        cannon.append("checkin" in fc.update(s, start + i))
+        logged.append(any(e.kind == "checkin" for e in log.update(s, start + i)))
+    return cannon, logged
+
+
+def test_a_check_in_seen_only_through_rex_done_rings_the_cannon_and_the_log_agrees():
+    cannon, logged = both(rex_snap(root("a", rex="working")), rex_snap(root("a", rex="done")))
+    assert cannon == logged == [False, True]
+
+
+def test_a_bare_ships_rex_done_rings_the_cannon():
+    cannon, logged = both(rex_snap(root("a", rex="working", has_transcript=False)),
+                          rex_snap(root("a", rex="done", has_transcript=False)))
+    assert cannon == logged == [False, True]
+
+
+@pytest.mark.parametrize("snaps", [
+    # A turn that ends while the ship is missing from a snapshot (a failed listing): it checks in when it's back.
+    [rex_snap(root("a")), rex_snap(), rex_snap(root("a", ended=True))],
+    # A known ship's turn end on the first snapshot with a Rex read (the baseline): quiet.
+    [rex_snap(root("a"), rex_age=None), rex_snap(root("a", ended=True))],
+    # A ship that joins with its turn ended after the first poll, before any Rex read: it checks in.
+    [rex_snap(rex_age=None), rex_snap(root("a", ended=True), rex_age=None)],
+    # A keyed root that is the controller: its turn end is no check-in.
+    [rex_snap(root("a", controller=True)), rex_snap(root("a", ended=True, controller=True))],
+    # A snapshot that isn't a controller's: the next one is a new baseline.
+    [rex_snap(root("a")), rex_snap(root("a"), controller=False), rex_snap(root("a", ended=True))],
+    # A late Rex done of a turn already checked in, after the next prompt: no second check-in.
+    [rex_snap(root("a", rex="working")), rex_snap(root("a", ended=True, rex="working")),
+     rex_snap(root("a", rex="working")), rex_snap(root("a", rex="done", rex_since="2026-12-07T18:40:01.500Z"))],
+])
+def test_the_cannon_and_the_log_agree_on_every_check_in(snaps):
+    cannon, logged = both(*snaps)
+    assert cannon == logged
+
+
+def test_an_also_repo_ship_blocked_at_its_own_first_read_stays_quiet():
+    """Each --also-repo is read in its own checkout: its read can land after the fleet's first one (rex_age). A ship
+    already blocked when its own repo's first read lands is no new episode: no thunder, no lightning."""
+    from agent_panel.weather import Lightning
+    unread = root("x", status="running", other_repo=True)  # its repo not read yet: no Rex fields
+    snaps = [rex_snap(unread, rex_age=None), rex_snap(unread),  # the fleet's first read: not its repo's
+             rex_snap(root("x", "blocked", blocked_at="t1", other_repo=True)),  # its repo's first read
+             rex_snap(root("x", "blocked", blocked_at="t1", other_repo=True)),
+             rex_snap(root("x", "blocked", blocked_at="t2", other_repo=True))]  # a new episode, watched
+    fc, sky = FleetCalls(), Lightning()
+    thunder, storms = [], []
+    for i, s in enumerate(snaps):
+        thunder.append("blocked" in fc.update(s))
+        fc.blocked_rang()
+        sky.update(s, float(i))
+        storms.append(sky.busy(float(i)))
+    assert thunder == [False, False, False, False, True]
+    assert storms == [False, False, False, False, True]
+
+
+def test_an_also_repo_ship_that_joins_later_blocked_still_rings():
+    got = calls(FleetCalls(), rex_snap(), rex_snap(root("x", "blocked", blocked_at="t1", other_repo=True)))
+    assert got == [set(), {"blocked"}]
+
+
+def test_an_also_repo_ships_done_at_its_own_first_read_is_no_check_in():
+    unread = root("x", status="running", other_repo=True)
+    cannon, logged = both(rex_snap(unread, rex_age=None), rex_snap(unread),
+                          rex_snap(root("x", rex="done", other_repo=True)))
+    assert cannon == logged == [False, False, False]

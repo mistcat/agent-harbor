@@ -494,3 +494,18 @@ def test_a_checkin_line_is_plain(tmp_path):
     from agent_panel.shipslog import _checkin
     assert _checkin("a1", "Your answer: **Red**") == "a1 checked in: Your answer: Red"
     assert _checkin("a1", "**") == "a1 checked in"  # nothing left: the bare form
+
+
+# ---- def-2: an --also-repo ship's own first Rex read ----
+
+def test_an_also_repo_ship_blocked_at_its_own_first_read_is_listed_not_new():
+    """Its repo is read in its own checkout, and that read can land after the fleet's first one."""
+    log = ShipsLog()
+    unread = ship("x", "running", other_repo=True)
+    blocked = ship("x", "blocked", rex="blocked", blocked_at=iso(NOW - 120), msg="Which port?", other_repo=True)
+    got = feed(log, snap(unread, rex=False), snap(unread), snap(blocked), snap(blocked))
+    assert got == [[], [], [], []]
+    shown = log.newest()
+    assert [e.line for e in shown] == ["x blocked: Which port?"] and shown[0].at == NOW - 120
+    later = ship("x", "blocked", rex="blocked", blocked_at=iso(NOW + 9), msg="And now?", other_repo=True)
+    assert feed(log, snap(later), start=NOW + 9) == [["x blocked: And now?"]]

@@ -7,9 +7,11 @@ fleet's sounds (spec decision 6, see FleetCalls): thunder when any ship turns bl
 when an agent's merged work lands."""
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
-from agent_panel.episodes import FORGET_AFTER, BlockedEpisodes  # FORGET_AFTER: shipslog reads it here
+from agent_panel.checkins import CheckIns
+from agent_panel.episodes import FORGET_AFTER, BlockedEpisodes  # noqa: F401 (tests read FORGET_AFTER here)
 
 ASSETS = Path(__file__).parent / "assets"
 WAV = ASSETS / "cannon.wav"
@@ -134,65 +136,44 @@ class Attention:
 class FleetCalls:
     """What the fleet asks of a controller's panel, per snapshot: a set of "blocked" (any ship's Rex status turned
     blocked, the controller included: thunder), "checkin" (another ship's turn ended: the cannon) and "landed" (an agent's
-    merged worktree went away: "Ahoy, matey"). Pure: feed it snapshots.
+    merged worktree went away: "Ahoy, matey"). Pure: feed it snapshots (and the time, for the check-ins).
 
-    A panel beside an agent (snap.controller False) gets nothing. The baseline is the first snapshot that carries a
-    Rex read (snap.rex_age set; the read lands in the background, after the panel's first snapshot): every ship
-    seen up to then, and every blocked episode it shows, is quiet, so a panel opening on a fleet already blocked or
-    idle stays quiet. Until then a known ship's check-in still rings, so a panel without Rex keeps its cannon. A
-    ship that joins after the baseline already blocked sounds thunder, and one that joins with its turn
-    already ended checks in, once each. A ship that drops out of a snapshot and returns (a failed worktree listing,
-    a stale Rex read) hasn't joined, unless it landed or stayed away FORGET_AFTER snapshots: then a ship with its
-    name is a new one (a worktree name reused). Which blocked episodes began is episodes.BlockedEpisodes' to say
-    (the same updated_at is the same episode, across a failed Rex read or a ship missing from a snapshot).
+    A panel beside an agent (snap.controller False) gets nothing, and its next controller snapshot is a new baseline.
+    Which turns checked in is checkins.CheckIns' to say, the ship's log's rule too, so the cannon rings for every
+    check-in the log lists and its gull flies (a transcript's turn end, or Rex's `done` alone). Which blocked episodes
+    began is episodes.BlockedEpisodes' to say (the same updated_at is the same episode, across a failed Rex read or a
+    ship missing from a snapshot). Both share the baseline: the first snapshot that carries a Rex read (snap.rex_age
+    set; the read lands in the background, after the panel's first snapshot), and an --also-repo ship's own first
+    read, are quiet, so a panel opening on a fleet already blocked or idle stays quiet. Until then a known ship's
+    check-in still rings, so a panel without Rex keeps its cannon. A ship that joins later already blocked sounds
+    thunder, and one that joins with its turn already ended checks in, once each.
     "blocked" is asked for on every snapshot until `blocked_rang()` says it was answered, or until no unannounced
     episode is still blocked. The app answers on the first ask, whether thunder sounded or not: one held by
     thunder's own short gap (a burst of blocks) is dropped, not retried, and a muted or missing player is answered
     the same way rather than asked forever."""
 
     def __init__(self):
-        self._ended: dict[str, bool] = {}
+        self._checkins = CheckIns()
         self._episodes = BlockedEpisodes()
         self._unrung: set[str] = set()  # ships with a blocked episode thunder hasn't announced yet
-        self._started = False  # the baseline (the first snapshot with a Rex read) has been seen
-        self._seen: set[str] = set()  # every ship key seen so far: one that drops out and returns hasn't joined
-        self._missing: dict[str, int] = {}  # seen ships absent from the latest snapshots: how many in a row
 
     def blocked_rang(self) -> None:
         self._unrung.clear()
 
-    def update(self, snap) -> set[str]:
+    def update(self, snap, now: float | None = None) -> set[str]:
+        """This snapshot's calls; `now` (epoch seconds, the time.time() of the call by default) times its check-ins."""
+        checkins = self._checkins.update(snap, time.time() if now is None else now)
         if not snap.controller:
-            self._ended, self._unrung, self._started, self._seen = {}, set(), False, set()
-            self._episodes = BlockedEpisodes()
-            self._missing = {}
+            self._episodes, self._unrung = BlockedEpisodes(), set()
             return set()
         out = {"landed"} if snap.landed else set()
+        if checkins:
+            out.add("checkin")
         # Every ship's root, the flagship's (the controller's, key "") too: its blocked episodes ring like any
-        # other ship's, while its turn end stays Attention's (no check-in for it).
+        # other ship's.
         ships = {a.ship: a for a in snap.agents if a.parent_id is None}
-        baseline = not self._started and getattr(snap, "rex_age", None) is not None
         self._unrung |= set(self._episodes.update(snap))
-        for key, a in ships.items():
-            joined = self._started and key not in self._seen  # first seen after the baseline, in either state
-            if (key in self._ended or joined) and key and a.turn_ended and not self._ended.get(key, False):
-                out.add("checkin")
-            self._ended[key] = a.turn_ended
-            if a.status != "blocked":
-                self._unrung.discard(key)
-        for k in [k for k in self._ended if k not in ships]:
-            del self._ended[k]
-        self._unrung &= set(ships)
-        self._seen |= set(ships)
-        for key in self._seen - set(ships):
-            self._missing[key] = self._missing.get(key, 0) + 1
-        for key in set(ships):
-            self._missing.pop(key, None)
-        gone = {k for k, n in self._missing.items() if n >= FORGET_AFTER} | (set(snap.landed) - set(ships))
-        self._seen -= gone
-        for key in gone:
-            self._missing.pop(key, None)
-        self._started = self._started or baseline
+        self._unrung = {k for k in self._unrung if k in ships and ships[k].status == "blocked"}
         if self._unrung:
             out.add("blocked")
         return out
