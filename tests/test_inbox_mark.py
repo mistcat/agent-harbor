@@ -1,5 +1,5 @@
-"""The controller's panel marks whether the inbox follower runs, from its heartbeat file (<inbox>.heartbeat, found
-through the `inbox` key of `agent-session __ships --json`). Read-only, through a fake runner: no Rex server."""
+"""The controller's panel marks whether the inbox follower runs, from its heartbeat file (named by the `heartbeat` key
+of `agent-session __ships --json --wide`, else <inbox>.heartbeat for an older agent-session). Read-only, through a fake runner: no Rex server."""
 import asyncio
 import json
 import os
