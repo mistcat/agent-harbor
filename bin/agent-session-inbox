@@ -311,7 +311,10 @@ get_ships() { # get_ships: REPLY = `agent-session __ships --json`, or fail (erro
       rm -f "$out"
       return 1
     fi
-    sleep 0.1
+    # In the background, then waited for: macOS's bash 3.2 can lose a SIGINT that lands while a foreground
+    # child runs, and this poll is where a pass spends its time.
+    sleep 0.1 &
+    wait "$!" 2>/dev/null || true
     ticks=$((ticks + 1))
   done
   wait "$ships_pid" 2>/dev/null || status=$?
@@ -405,9 +408,13 @@ sweep_old_beat() { # remove an older follower's <inbox>.heartbeat (and its temp 
 }
 
 follow_inbox() { # follow_inbox <interval>: print reports as they land until SIGINT/SIGTERM
-  local interval="$1" sleeper=""
+  local interval="$1" sleeper="" n SLICES SLICE
   # A __ships call may take the larger of 10 seconds or 3 intervals; past that the pass skips it.
   SHIPS_TICKS="$(awk -v i="$interval" 'BEGIN { t = int(i * 30 + 0.999); print (t < 100 ? 100 : t) }')"
+  # The interval as SLICES equal sleeps of SLICE seconds, each at most 1 (see the wait below).
+  SLICES="$(awk -v i="$interval" 'BEGIN { n = int(i); if (n < i) n++; if (n < 1) n = 1; print n, i / n }')"
+  SLICE="${SLICES#* }"
+  SLICES="${SLICES%% *}"
   # The trap only sets a flag (and cuts the sleep short), so a report being printed is
   # always finished before we exit. print_reports claims each report before printing it,
   # so one running alongside a plain `inbox` never prints a report twice.
@@ -426,11 +433,17 @@ follow_inbox() { # follow_inbox <interval>: print reports as they land until SIG
     [[ "$stop" == 0 ]] || break # a stopping follower claims nothing more
     print_inbox
     [[ "$stop" == 0 ]] || break
-    sleep "$interval" &
-    sleeper=$!
-    [[ "$stop" == 0 ]] || kill "$sleeper" 2>/dev/null || true # a signal that beat $! being set
-    wait "$sleeper" 2>/dev/null || true
-    sleeper=""
+    # The wait, in SLICES slices of at most a second: a signal landing just before `wait` blocks runs its
+    # trap only once that sleep ends (macOS's /bin/bash 3.2), so a slice bounds how long it can hold us.
+    n=0
+    while [[ "$stop" == 0 ]] && ((n < SLICES)); do
+      sleep "$SLICE" &
+      sleeper=$!
+      [[ "$stop" == 0 ]] || kill "$sleeper" 2>/dev/null || true # a signal that beat $! being set
+      wait "$sleeper" 2>/dev/null || true
+      sleeper=""
+      n=$((n + 1))
+    done
   done
   # Calls still running finish on their own (bounded); their results have nowhere to go.
   [[ -z "$jobdir" ]] || rm -rf "$jobdir" 2>/dev/null || true
