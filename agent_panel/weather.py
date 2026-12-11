@@ -5,8 +5,9 @@ or moon by the clock.
 
 Pure: the caller passes the hour and which clouds are lit; nothing here reads the time. Weather is decoration, so it
 is the first thing to go: below WEATHER_MIN_ROWS rows the harbor shows none of it. Of the drawing modules it imports
-only vessels.signal_at, for where a ship's signal is drawn, and of them only gulls imports from it (`blank`, the
-blank-cell test gulls are drawn with too). The composer (harbor) and the panel (app) import it as well."""
+only vessels.signal_at, for where a ship's signal is drawn, and of them only gulls and pennants import from it
+(`blank`, the blank-cell test they are drawn with too). The composer (harbor) and the panel (app) import it as
+well."""
 from dataclasses import dataclass, field
 
 from rich.cells import cell_len
