@@ -7,7 +7,7 @@ from agent_panel.gulls import (CLIMB, GULL_W, MIN_FLIGHT, PERCH_FRAMES, PERCH_ST
                                WAIT_MARGIN, WINGS_DOWN, WINGS_UP, Flock, Gull, launch, look, masthead, position,
                                settle, span)
 from agent_panel.harbor import compose_harbor, render_harbor
-from agent_panel.lanes import labelled
+from agent_panel.lanes import WALL, labelled
 from agent_panel.sailing import Boat, flagship_boat, layout
 from agent_panel.vessels import placed
 from agent_panel.weather import BLANK, Weather
@@ -287,6 +287,8 @@ def test_no_gulls_draws_the_same_harbor(scene):
 def test_a_gull_is_seen_for_most_of_its_flight_and_on_its_perch(captain, facing, weather):
     agents = fleet()
     boats, _ = layout(agents, W, H, {})
+    for b in boats.values():  # the ships where this was tuned, at the wall (before lanes.WALL): v's flight over them
+        b.x = b.x if b.flagship else b.x - WALL
     boats["main"].direction = facing
     flock = flying(agents, boats, captain=captain)  # v is idle: zzz over its sail
     (g,) = flock.gulls
@@ -381,7 +383,7 @@ def test_a_blocked_flagship_s_lifted_call_out_takes_the_mast_perch_and_the_gull_
     the masthead row, over the mast. The gull perches clear of it and of the cloud."""
     agents = fleet(1, flagship_blocked=True)
     boats, _ = layout(agents, W, H, {})
-    boats["main"].x, boats["main"].direction = 30.0, 1  # mid-harbor, facing right: the call-out ends over the mast
+    boats["main"].x, boats["main"].direction = 32.0, 1  # mid-harbor, facing right: the call-out ends over the mast
     sky = Weather(hour=12, lit=frozenset())
     flock, f, grid = perched_flock(agents, boats, n=1, weather=sky)
     (g,) = flock.gulls

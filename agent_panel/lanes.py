@@ -5,6 +5,7 @@ from agent_panel.model import Agent
 
 LANE_H = 7  # tallest sprite plus a row of clear water above it
 SLOT_W = 10  # widest sprite plus a gap
+WALL = 2  # open water starts this many columns in from the left wall: room for a stern's rank pennant (pennants)
 PILE_STEP = 3  # docked boats fan out like a deck of cards, this many columns apart: a covered card shows \_/
 PILE_W = 7  # the widest subagent sprite: the first card of the pile
 LABEL_MIN_W = 50  # narrower harbors drop the labels first
@@ -54,7 +55,7 @@ def dock_x(width: int) -> int:
 
 
 def lane_width(lane: int, width: int) -> int:
-    """Open water in a lane: lane 0 ends at the dock."""
+    """Where a lane's open water ends: lane 0 at the dock. It starts at WALL."""
     return dock_x(width) if lane == 0 else width
 
 

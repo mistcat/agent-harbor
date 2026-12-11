@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 from agent_panel.boats import sprite_key, sprite_width, tier
 from agent_panel.labels import boat_label, ship_labels
-from agent_panel.lanes import SLOT_W, _lanes, labelled, lane_width
+from agent_panel.lanes import SLOT_W, WALL, _lanes, labelled, lane_width
 from agent_panel.model import Agent
 
 SPEED = 6.0  # cells per second for a running boat
@@ -30,6 +30,12 @@ def footprint(flagship: bool, boat_tier: str, label: str = "") -> int:
 
 def _width(b: Boat) -> int:
     return footprint(b.flagship, b.tier, b.label)
+
+
+def wall(flagship: bool) -> int:
+    """Where a boat's open water starts: WALL columns in from the left wall, room astern for a rank pennant
+    (pennants), for every boat but the flagship, which is never ranked."""
+    return 0 if flagship else WALL
 
 
 def flagship_boat(boats: dict[str, Boat]) -> Boat | None:
@@ -97,7 +103,9 @@ def _blocked(b: Boat, x: float, w: int, boats) -> bool:
 def layout(agents: list[Agent], width: int, height: int, prev: dict[str, Boat]) -> tuple[dict[str, Boat], int]:
     """Place one boat per sailing agent, keeping earlier positions. Finished subagents dock instead (see
     `docked`). Lane 0 is the flagship's (and the dock's) unless it is the only lane. No two boats in a lane
-    ever overlap: an agent with no room left joins the overflow count. Returns (boats, overflow count)."""
+    ever overlap: an agent with no room left joins the overflow count. A boat's open water starts at `wall` (WALL
+    columns in, but the flagship's at the wall), so a ship facing right there still has room astern for its rank
+    pennant. Returns (boats, overflow count)."""
     lab = labelled(agents, width, height)
     names = ship_labels(agents) if lab else {}
     lanes, _ = _lanes(width, height, lab)
@@ -119,9 +127,10 @@ def layout(agents: list[Agent], width: int, height: int, prev: dict[str, Boat]) 
         t = tier(a.burn)
         label = boat_label(a, names)
         w = footprint(a.flagship, t, label)
-        if old and old.lane in allowed(a) and 0 <= old.x and lane_width(old.lane, width) - w >= 0:
+        start = wall(a.flagship)
+        if old and old.lane in allowed(a) and 0 <= old.x and lane_width(old.lane, width) - w >= start:
             # A boat that grew (a tier upgrade, a longer label) at the right end moves left just enough.
-            x = min(old.x, float(lane_width(old.lane, width) - w))
+            x = max(min(old.x, float(lane_width(old.lane, width) - w)), float(start))
             return Boat(a.id, x, old.lane, old.direction, t, a.flagship, label, lab)
         return None
 
@@ -151,11 +160,13 @@ def layout(agents: list[Agent], width: int, height: int, prev: dict[str, Boat]) 
                 order = [pref] + [l for l in order if l != pref] if pref in order else order
             label = boat_label(a, names)
             w = footprint(a.flagship, t, label)
+            start = wall(a.flagship)
             spot = None
             for others in ([*boats.values(), *later], list(boats.values())):
-                spot = next(((lane, float(s * SLOT_W)) for lane in order for s in range(lane_width(lane, width) // SLOT_W + 1)
-                             if s * SLOT_W + w <= lane_width(lane, width)
-                             and lane_clear(s * SLOT_W, w, lane, others)), None)
+                spot = next(((lane, float(start + s * SLOT_W)) for lane in order
+                             for s in range(lane_width(lane, width) // SLOT_W + 1)
+                             if start + s * SLOT_W + w <= lane_width(lane, width)
+                             and lane_clear(start + s * SLOT_W, w, lane, others)), None)
                 if spot is not None:
                     break
             if spot is not None:
@@ -189,9 +200,9 @@ def step(boats: dict[str, Boat], agents: list[Agent], dt: float, width: int) -> 
             b.direction = parent.direction
             target = parent.x - parent.direction * SLOT_W * k + (lead if parent.direction < 0 else 0)
             room = lane_width(b.lane, width) - w
-            if not 0 <= target <= room:  # out of range (leader at an edge): hold, don't pile up
+            if not WALL <= target <= room:  # out of range (leader at an edge): hold, don't pile up
                 continue
-            x = min(max(b.x + (target - b.x) * min(1.0, 4 * dt), 0.0), float(max(room, 0)))
+            x = min(max(b.x + (target - b.x) * min(1.0, 4 * dt), float(WALL)), float(max(room, WALL)))
             if not _blocked(b, x, w, boats.values()):
                 b.x = x
 
@@ -199,10 +210,11 @@ def step(boats: dict[str, Boat], agents: list[Agent], dt: float, width: int) -> 
 def _sail(b: Boat, dt: float, room: int, others) -> None:
     w = _width(b)
     x = b.x + b.direction * SPEED * dt
+    start = wall(b.flagship)
     if x > room - w:
-        x, turn = float(max(room - w, 0)), True
-    elif x < 0:
-        x, turn = 0.0, True
+        x, turn = float(max(room - w, start)), True
+    elif x < start:
+        x, turn = float(start), True
     else:
         turn = False
     if _blocked(b, x, w, others):  # another boat ahead: turn around, as at an edge
@@ -210,4 +222,4 @@ def _sail(b: Boat, dt: float, room: int, others) -> None:
         return
     b.x = x
     if turn:
-        b.direction = -1 if x > 0 else 1
+        b.direction = -1 if x > start else 1

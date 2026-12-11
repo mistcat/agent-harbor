@@ -307,3 +307,49 @@ def test_two_subagents_that_name_each_other_as_parent_end_the_walk():
     from tests.upnexthelp import item, view
     agents = queue_fleet() + [ag("x", "y", 1, "x"), ag("y", "x", 1, "y")]
     assert "x" not in pn.ranks_from(view(items=(item("f-1", agent="ui"),)), agents)
+
+
+# ---- room at the left wall (follow-up 5): open water starts lanes.WALL columns in, but the flagship's ----
+
+def test_the_leftmost_anchored_ship_flies_its_pennant():
+    """A lane's first ship sits at the left wall facing right; WALL columns of water astern keep its pennant on the
+    harbor, so an idle ship there flies it too."""
+    from agent_panel.lanes import WALL
+    from tests.upnexthelp import flagship, ship
+    for n in (3, 5, 8):
+        agents = [flagship()] + [ship(f"s{i}", "idle") for i in range(n)]
+        for w in (60, 90, 120):
+            boats, _ = layout(agents, w, 30, {})
+            lab = labelled(agents, w, 30)
+            first = [b for b in boats.values() if not b.flagship and b.direction > 0 and b.x <= WALL]
+            assert first, (n, w)
+            ranks = {b.agent_id: k for k, b in enumerate(first[:3], 1)}
+            grid = compose_harbor(agents, boats, w, 30, 0, ranks=ranks)
+            for b in first[:3]:
+                assert b.x == WALL
+                assert shown(grid, pennant_cells(b, 0, 30, lab), RANK_STYLES[ranks[b.agent_id]]), (n, w)
+
+
+def test_open_water_starts_at_the_wall_margin_for_every_boat_but_the_flagship():
+    from agent_panel.lanes import WALL
+    from agent_panel.sailing import step
+    agents = runners() + [ag("r0/main/s", "r0/main", 1, "Opus review", ship="r0")]
+    for w in (50, 72, 100):
+        boats, _ = layout(agents, w, 24, {})
+        assert boats["main"].x == 0  # the flagship, never ranked, still at the wall
+        lowest = float("inf")
+        for _ in range(400):  # long enough for every runner to reach the left wall and turn
+            step(boats, agents, 0.1, w)
+            lowest = min(lowest, *(b.x for b in boats.values() if not b.flagship))
+            assert lowest >= WALL, w
+        assert lowest == WALL  # some boat got there, and turned there
+
+
+def test_a_boat_from_before_the_margin_moves_in_once():
+    from agent_panel.lanes import WALL
+    agents = fleet()
+    boats, _ = layout(agents, 72, 24, {})
+    old = {i: dataclasses.replace(b, x=0.0) if b.x == WALL else b for i, b in boats.items()}
+    again, _ = layout(agents, 72, 24, old)
+    assert all(b.x >= WALL for b in again.values() if not b.flagship)
+    assert layout(agents, 72, 24, again)[0] == again
