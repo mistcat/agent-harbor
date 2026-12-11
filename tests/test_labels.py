@@ -160,3 +160,20 @@ def test_a_ticket_id_wider_than_the_clash_cap_is_not_a_label():
     assert all(len(v) <= CLASH_LABEL_MAX for v in labels.values()), labels
     assert len(set(labels.values())) == len(labels), labels
     assert ship_labels(ships("feat-12345678-x"))["feat-12345678-x"] == "feat"   # 13 > 11: the first word
+
+
+def test_a_name_that_is_another_ships_cut_label_reads_whole():
+    # def-3: deps-playwr's own name is unique; only deps-playwright's cut reads like it, so only that one is numbered
+    assert ship_labels(ships("deps-playwr", "deps-playwright")) == {
+        "": "Captain", "deps-playwr": "deps-playwr", "deps-playwright": "deps-playwr-1"}
+    assert ship_labels(ships("deps-gems", "deps-playwr", "deps-playwright")) == {
+        "": "Captain", "deps-gems": "deps-gems", "deps-playwr": "deps-playwr", "deps-playwright": "deps-playwr-1"}
+
+
+def test_a_long_one_word_name_widens_to_its_cut_word_on_a_clash():
+    # def-3: a one-word name past the clash cap reads "agent" alone, but its cut word beside a real "agent" worktree
+    assert ship_labels(ships("observability"))["observability"] == "agent"
+    assert ship_labels(ships("agent", "observability")) == {
+        "": "Captain", "agent": "agent", "observability": "observabili"}
+    assert ship_labels(ships("observability", "orchestration")) == {
+        "": "Captain", "observability": "observabili", "orchestration": "orchestrati"}

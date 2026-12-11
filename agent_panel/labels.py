@@ -51,19 +51,31 @@ def _ship_word(name: str) -> str:
     return word if 0 < len(word) <= LABEL_MAX else SHIP_LABEL
 
 
+def _name_words(name: str) -> list[str]:
+    """A worktree name's words, a ticket id counting as one."""
+    m = _ticket(name)
+    return ([m.group(0)] if m else []) + [w for w in name[m.end() if m else 0:].split("-") if w]
+
+
+def _uncut(name: str, label: str) -> bool:
+    """Whether a label is a whole run of the name's words from the start, nothing cut and not the fixed "agent"."""
+    words = _name_words(name)
+    return any(label == "-".join(words[:k]) for k in range(1, len(words) + 1))
+
+
 def _candidates(name: str) -> list[str]:
     """A worktree name's possible labels, shortest first: its short label (`_ship_word`), then runs of its words from
     the start, a ticket id counting as one word, up to CLASH_LABEL_MAX. Only the last word may be cut to fit, and only
-    when CLASH_MIN_CUT of its letters fit (all of a shorter word); a cut run is the last candidate."""
-    m = _ticket(name)
-    words = ([m.group(0)] if m else []) + [w for w in name[m.end() if m else 0:].split("-") if w]
+    when CLASH_MIN_CUT of its letters fit (all of a shorter word); a cut run is the last candidate. A first word is cut
+    only when it is the whole name: a longer name keeps "agent" rather than a cut first word."""
+    words = _name_words(name)
     out = [_ship_word(name)]
     for k in range(1, len(words) + 1):
         label = "-".join(words[:k])
         cut = len(label) > CLASH_LABEL_MAX
         if cut:
             room = CLASH_LABEL_MAX - len(label) + len(words[k - 1])
-            if k == 1 or room < min(CLASH_MIN_CUT, len(words[k - 1])):
+            if (k == 1 and len(words) > 1) or room < min(CLASH_MIN_CUT, len(words[k - 1])):
                 break
             label = label[:CLASH_LABEL_MAX]
         if label != out[-1]:
@@ -80,7 +92,9 @@ def ship_labels(agents: list[Agent]) -> dict[str, str]:
     its worktree name (after any "<repo>:") starts with, "def-127", or the name up to its first "-" when that fits
     LABEL_MAX, or the fixed "agent"; then, while it clashes, more of its words ("deps-gems", "deps-playwr"), up to
     CLASH_LABEL_MAX. Never a word cut short with an ellipsis. Ships still alike with all of that (the same worktree
-    name in two repos, say) add a number to it, "harbor-prun-1" and "harbor-prun-2"."""
+    name in two repos, say) add a number to it, "harbor-prun-1" and "harbor-prun-2", unless just one of them reads its
+    words uncut: that one keeps the label, so "deps-playwr" beside "deps-playwright" reads "deps-playwr" and the other
+    "deps-playwr-1"."""
     roots = {a.ship: a for a in agents if a.parent_id is None}
     names = {a.ship: a.ship.rsplit(":", 1)[-1] for a in agents}
     # One Captain: the controller ship if there is one, else the flagship unless it is known to be an agent's worktree.
@@ -108,7 +122,14 @@ def ship_labels(agents: list[Agent]) -> dict[str, str]:
                 if at[k] < len(cands[k]) - 1:
                     at[k] += 1
                     moved = True
-    stuck = {k for keys in groups() for k in keys}
+    stuck = set()
+    for keys in groups():
+        # A ship that reads its own words uncut keeps them when every other ship in the clash only reaches that label
+        # by a cut or by "agent": `deps-playwr` beside `deps-playwright`, `agent` beside an over-long one-word name.
+        whole = [k for k in keys if _uncut(src[k], cands[k][at[k]])]
+        if len(whole) == 1 and cands[whole[0]][at[whole[0]]].lower() not in reserved:
+            keys = [k for k in keys if k != whole[0]]
+        stuck.update(keys)
     taken = reserved | {name.lower() for name in src.values()}  # a number never makes another worktree's name
     for k in cands:
         if k not in stuck:
