@@ -475,3 +475,16 @@ def test_writers_racing_on_one_new_block_report_it_once(tmp_path):
         go.write_text("")
         assert all(p.wait(timeout=30) == 0 for p in procs)
         assert len(reports(inbox)) == round_ + 1, (round_, reports(inbox))
+
+
+def test_new_code_reads_an_old_one_line_marker(tmp_path):
+    """Markers written before follow-up 1 hold the episode alone: still the same episode (no report again), and
+    counted as written long ago, so a read showing the agent unblocked removes it."""
+    state, inbox, feed = setup(tmp_path)
+    (state / "blocked").mkdir(parents=True)
+    (state / "blocked" / "alpha").write_text(T1 + "\n")
+    feed.step(view(state, ship("alpha", "blocked")))
+    assert reports(inbox) == []
+    assert BlockFeed(inbox).step(view(state, ship("alpha", "blocked"))) is not None and reports(inbox) == []
+    feed.step(view(state, ship("alpha", "idle")))
+    assert marker(state, "alpha") is None

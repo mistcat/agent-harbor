@@ -483,8 +483,12 @@ def test_a_once_that_cannot_read_rex_skips_the_pass(rig):
     assert rig.stop() == 0
 
 
-def test_a_once_that_cannot_run_falls_back_to_the_bash_check(rig):
-    rig.ctl("feed-view", "none\n")  # once-rc unset: the stub's --once exits 5
+@pytest.mark.parametrize("rc", ["1", "5"])
+def test_a_once_that_cannot_run_falls_back_to_the_bash_check(rig, rc):
+    """A present but broken agent-panel (it exits 1, as a Python dying on import does) drops that same pass to the
+    pure-bash check: the block is still reported."""
+    rig.ctl("feed-view", "none\n")
+    rig.ctl("once-rc", rc + "\n")
     rig.set_ships([ship("a1", "session:s1")])
     rig.start()
     wait_until(lambda: reports(rig))
@@ -516,4 +520,26 @@ def test_the_feeds_temp_files_are_swept_by_dead_pid(rig):
     rig.start(feed="")
     wait_until(lambda: not any(f.exists() for f in gone))
     assert kept.exists()  # its writer is alive
+    assert rig.stop() == 0
+
+
+# ---- upgrade: an old follower and the new markers ----------------------------------------------------------
+
+PRE_FEAT_9 = "5f130e0"  # master before feat-9: its follower wrote one-line markers
+
+
+def test_an_old_follower_reads_new_markers_as_reported(rig):
+    """A follower started before the upgrade keeps running: it reads a marker's first line, the episode, so the new
+    two-line marker (episode, then when) reads as already reported."""
+    old = subprocess.run(["git", "-C", str(INBOX_SCRIPT.parent.parent), "show", f"{PRE_FEAT_9}:bin/agent-session-inbox"],
+                         capture_output=True, text=True)
+    if old.returncode != 0:
+        pytest.skip(f"{PRE_FEAT_9} isn't in this clone's history")
+    (rig.dir / "agent-session-inbox").write_text(old.stdout)
+    (rig.state / "blocked").mkdir()
+    (rig.state / "blocked" / "a1").write_text("2026-12-07T10:00:00Z\n1797040000.000000\n")
+    rig.set_ships([ship("a1", "session:s1")])
+    rig.start(feed="")
+    rig.wait_polls(3)
+    assert reports(rig) == []
     assert rig.stop() == 0

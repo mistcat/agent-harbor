@@ -198,3 +198,26 @@ def test_done_removes_the_marker_and_the_claims(world, status, feed_env, followe
     assert r.returncode == 0, r.stderr
     assert not blocked_dedupe(world, "a1").exists() and not list(claims.glob("a1@*"))
     assert f.stop() == 0
+
+
+def test_an_agent_panel_that_breaks_mid_run_drops_to_the_bash_check(world, status, feed_env, followers, tmp_path):
+    """Present but broken: the agent-panel answered the probe and ran the feed, then its Python breaks (an upgrade
+    under it: it now dies on import). The feed dies, every --once dies, and the pure-bash check reports the block in
+    the same pass."""
+    broken = tmp_path / "broken"
+    wrapper = Path(feed_env["AGENT_HARBOR_BLOCKFEED"])
+    body = wrapper.read_text()
+    wrapper.write_text(body.replace("#!/bin/sh\n", f"#!/bin/sh\n[ -e {broken} ] && exec {sys.executable} -c "
+                                                   "'import agent_panel_gone_after_an_upgrade'\n", 1))
+    controller(world)
+    new(world, "a1")
+    f = start(world, feed_env, followers)
+    pid = feed_pid(world)
+    broken.write_text("")
+    os.kill(pid, signal.SIGKILL)  # the running feed goes too
+    status.set("a1", "blocked", "question", "Still reported?")
+    m = read_report(f)
+    assert m["body"] == "blocked (question): Still reported?"
+    wait_until(lambda: beat(world).get("detector") == "bash")
+    assert f.quiet(1.5)
+    assert f.stop() == 0
