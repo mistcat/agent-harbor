@@ -24,12 +24,6 @@ ALL = Weather(hour=12, fog=True, lit=frozenset({"w/main", "main"}))
 SIZES = [(72, 15), (72, 24), (100, 24), (60, 12)]
 
 
-@pytest.fixture(autouse=True)
-def still(monkeypatch):
-    """The pennant's shape and place, without its flutter (the flutter's own tests turn it on)."""
-    monkeypatch.setattr(pn, "FLUTTER", False)
-
-
 def all_ranked(agents, n=3):
     """The first `n` ships (the flagship included) ranked 1..n: more than the panel would rank, to test the most."""
     ids = [a.id for a in agents if a.parent_id is None]
@@ -57,8 +51,13 @@ def hull_row(b, frame, h, lab):
     return x0, len(sprite[0]), top + len(sprite) - 1
 
 
+def flown(cell, ch, style) -> bool:
+    """`cell` shows pennant glyph `ch` in `style`, solid or open (the flutter opens one now and then)."""
+    return cell[1] == style and cell[0] in (ch, pn.LIGHT[pn.PENNANT.index(ch)])
+
+
 def shown(grid, cells, style):
-    return all(grid[y][x] == (ch, style) for x, y, ch in cells)
+    return all(flown(grid[y][x], ch, style) for x, y, ch in cells)
 
 
 def test_no_ranks_by_default_and_an_empty_map_draws_nothing_new():
@@ -398,8 +397,7 @@ def test_no_boat_but_the_flagship_comes_within_the_margin_of_either_wall_facing_
 
 # ---- flutter and hoist ----
 
-def test_flutter_ripples_the_pair_in_place_faster_under_sail(monkeypatch):
-    monkeypatch.setattr(pn, "FLUTTER", True)
+def test_flutter_ripples_the_pair_in_place_faster_under_sail():
     agents = runners()
     w, h = 100, 24
     boats = harbor(agents, w, h)
@@ -421,8 +419,7 @@ def test_flutter_ripples_the_pair_in_place_faster_under_sail(monkeypatch):
     assert looks[True][1] > looks[False][1] > 0  # sailing ripples faster
 
 
-def test_flutter_and_hoist_take_only_blank_cells(monkeypatch):
-    monkeypatch.setattr(pn, "FLUTTER", True)
+def test_flutter_and_hoist_take_only_blank_cells():
     for agents in (fleet(), runners()):
         w, h = 100, 24
         boats = harbor(agents, w, h)
@@ -452,7 +449,7 @@ def test_a_hoist_runs_the_pennant_out_in_its_own_row_and_a_sailing_ship_shows_ev
     for f in range(10, 10 + pn.HOIST_FRAMES + 2):
         grid = compose_harbor(agents, boats, w, h, f, ranks={"r1/main": Rank(2)}, hoists=hoists)
         full = pennant_cells(b, f, h, lab)
-        counts.append(sum(grid[y][x] == (ch, RANK_STYLES[2]) for x, y, ch in full))
+        counts.append(sum(flown(grid[y][x], ch, RANK_STYLES[2]) for x, y, ch in full))
         assert all(grid[y][x] == BLANK for x, y, _ in full[counts[-1]:])  # nothing past the cells shown
         x0, _, hull = hull_row(b, f, h, lab)
         assert "".join(grid[hull][x0 - 1 - k][0] for k in range(len(WAKE))) == WAKE  # its wake, under it
@@ -482,13 +479,6 @@ def test_a_bad_read_between_two_good_ones_hoists_nothing():
     from tests.upnexthelp import ROADMAP, item, view
     assert not pn.trusted(None) and not pn.trusted(UNREAD)
     assert not pn.trusted(view(source={**ROADMAP, "stale": True})) and pn.trusted(view(items=(item("f-1"),)))
-
-
-def test_the_hoist_switch_turns_it_off(monkeypatch):
-    monkeypatch.setattr(pn, "HOIST", False)
-    hoists = pn.Hoists()
-    hoists.update({"v/main": Rank(1)}, 0)
-    assert hoists.stage("v/main", 0) is None and not hoists.busy(0)
 
 
 def test_a_subagent_takes_its_ships_rank_by_ship():

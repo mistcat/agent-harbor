@@ -2,22 +2,13 @@
 Up next's top three items, they follow the queue's order, and no boat moves when they change."""
 from pathlib import Path
 
-import pytest
-
 import agent_panel.app as app_mod
 import agent_panel.pennants as pn
 from agent_panel.app import AgentPanelApp
-from agent_panel.pennants import PENNANT, RANK_STYLES, Rank
+from agent_panel.pennants import LIGHT, PENNANT, RANK_STYLES, Rank
 from tests.helpers import polled
 from tests.test_app import OneSnapshot, controller_snap, run
 from tests.upnexthelp import flagship, item, ship, view
-
-
-@pytest.fixture(autouse=True)
-def still(monkeypatch):
-    """The pennants as they stand, read just after a poll: no flutter, no hoist (pennants' own tests cover those)."""
-    monkeypatch.setattr(pn, "FLUTTER", False)
-    monkeypatch.setattr(pn, "HOIST", False)
 
 
 def fleet():
@@ -53,9 +44,12 @@ def drive(monkeypatch, snaps, size=(110, 44)):
     return run(go())
 
 
+GLYPHS = set(PENNANT + LIGHT)  # a pennant's triangles, solid or open (flutter)
+
+
 def pennant_styles(text):
     """The styles the harbor's pennant glyphs are drawn in."""
-    return {str(s.style) for s in text.spans if s.end > s.start and set(text.plain[s.start:s.end]) <= set(PENNANT)}
+    return {str(s.style) for s in text.spans if s.end > s.start and set(text.plain[s.start:s.end]) <= GLYPHS}
 
 
 def test_a_controller_harbor_gets_the_up_next_ranks_and_they_follow_the_queue_order(monkeypatch):
@@ -66,7 +60,7 @@ def test_a_controller_harbor_gets_the_up_next_ranks_and_they_follow_the_queue_or
     assert first[0] == {"ui/main": Rank(1), "api/main": Rank(2), "db/main": Rank(3)}
     assert second[0] == {"db/main": Rank(1), "docs/main": Rank(2), "ui/main": Rank(3)}  # api left the top 3
     assert third[0] == {"docs/main": Rank(1)}
-    assert PENNANT[0] * 2 in first[2].plain or PENNANT[1] * 2 in first[2].plain
+    assert GLYPHS & set(first[2].plain)
     assert pennant_styles(first[2]) and pennant_styles(first[2]) <= set(RANK_STYLES.values())
     # No boat moved while the ranks changed (every ship is idle: anchored).
     assert first[1] == second[1] == third[1]
@@ -79,11 +73,10 @@ def test_no_ranks_on_an_agent_panel_or_without_a_queue(monkeypatch):
     (a,), = [drive(monkeypatch, [agent_panel])]
     (b,), = [drive(monkeypatch, [controller_snap(None, agents=agents)])]
     assert not a[0] and not b[0]
-    assert PENNANT[0] * 2 not in a[2].plain and PENNANT[1] * 2 not in a[2].plain
+    assert not GLYPHS & set(a[2].plain)
 
 
-def test_a_reorder_hoists_the_ships_new_to_the_top_three_or_at_a_new_rank(monkeypatch):
-    monkeypatch.setattr(pn, "HOIST", True)
+def test_a_reorder_hoists_the_ships_new_to_the_top_three_or_at_a_new_rank():
     agents = fleet()
     source = OneSnapshot(controller_snap(queue("ui", "api", "db"), agents=agents))
 

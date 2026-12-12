@@ -12,10 +12,10 @@ wall a stern can face, so a ship there still has room astern. The composer draws
 label, wake, signal, cloud, fog, sun, gull, shot or count, and nothing drawn before it is decided with it. Where any
 of its cells is taken (a neighbour close astern, a passing gull) or off the harbor, it is hidden that frame.
 
-Two motions, each behind a switch, both counted in frames (nothing here reads the clock):
-  FLUTTER  the pair ripples, ◂◂ ◃◂ ◂◃, a step every FLUTTER_SAILING frames while the ship sails, every
+Two motions, both counted in frames (nothing here reads the clock):
+  flutter  the pair ripples, ◂◂ ◃◂ ◂◃, a step every FLUTTER_SAILING frames while the ship sails, every
            FLUTTER_ANCHORED while it is anchored; each ship at its own point in the ripple.
-  HOIST    a ship that comes into the top three, or changes rank, runs its pennant out at its own row (which the
+  hoist    a ship that comes into the top three, or changes rank, runs its pennant out at its own row (which the
            wake never uses, so a sailing ship shows it too): one triangle by the stern, then the pair (HOIST_STEP
            frames each). Hoists tracks when each began, and only a good read of the queue can start one; the panel
            runs at full speed while one is under way."""
@@ -45,13 +45,11 @@ LIGHT = (_one("◃", "<"), _one("▹", ">"))  # the same, open: a triangle catch
 PENNANT_W = 2  # cells, astern of the stern
 PENNANT_UP = 1  # rows above the hull row (the wake's)
 
-FLUTTER = True  # the switch
 # Each step of the ripple: which of the two cells (the one by the stern, the outer one) shows open.
 RIPPLE = ((False, False), (False, True), (True, False))
 FLUTTER_SAILING = 2  # frames a step holds while the ship sails
 FLUTTER_ANCHORED = 6  # and while it is anchored
 
-HOIST = True  # the switch
 HOIST_STAGES = (1, PENNANT_W)  # cells shown at each stage of a hoist, from the stern out
 HOIST_STEP = 3  # frames a stage holds
 HOIST_FRAMES = len(HOIST_STAGES) * HOIST_STEP
@@ -121,17 +119,15 @@ class Hoists:
     def stage(self, i: str, frame: int) -> int | None:
         """The hoist stage ship `i` is at this frame (an index into HOIST_STAGES), or None: hoisted."""
         f = self.start.get(i)
-        if not HOIST or f is None or not 0 <= frame - f < HOIST_FRAMES:
+        if f is None or not 0 <= frame - f < HOIST_FRAMES:
             return None
         return (frame - f) // HOIST_STEP
 
     def busy(self, frame: int) -> bool:
-        return HOIST and any(0 <= frame - f < HOIST_FRAMES for f in self.start.values())
+        return any(0 <= frame - f < HOIST_FRAMES for f in self.start.values())
 
 
 def _ripple(i: str, frame: int, sailing: bool) -> tuple[bool, bool]:
-    if not FLUTTER:
-        return RIPPLE[0]
     step = FLUTTER_SAILING if sailing else FLUTTER_ANCHORED
     return RIPPLE[(frame // step + sum(map(ord, i))) % len(RIPPLE)]
 
