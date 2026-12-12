@@ -106,8 +106,8 @@ def _line(left: list[str], marks: Text) -> Text:
 
 def fit_header(parts: HeaderParts, snap: Snapshot, width: int, cues: tuple[str, ...] = ()) -> Text:
     """The header in `width` cells (0: unknown, the full form): the left parts, then the Rex mark, the inbox mark and
-    `cues` (the coal cue, then a stale source), each a warning. Whole parts drop in the user's order (fleet queue
-    seam 3, decision 10): the session id, `K done`, `N ships`, the word `agent-panel`; then the healthy inbox mark
+    `cues` (an unrecognised transcript format, then the coal cue, then a stale source), each a warning. Whole parts
+    drop in the user's order (fleet queue seam 3, decision 10): the session id, `K done`, `N ships`, the word `agent-panel`; then the healthy inbox mark
     shortens to `inbox ●`; the repo name is cut with `…`, then goes; then the healthy mark is the dot alone. Warnings
     never drop: when they alone don't fit, `inbox ○ not watching` shortens to `inbox ○`, then `○`, and the rest is
     cut at the right."""
@@ -369,7 +369,7 @@ class AgentPanelApp(App):
         # The coal and stale-source cues only while Up next is hidden: shown, its nudge and title say the same.
         cues = (coal_cue(view, idle), source_cue(view)) if view is not None and not upnext else ()
         # A transcript the panel can't read (Claude Code changed its fields): always, first, or the fleet looks frozen.
-        cues = (next((a.format_cue for a in snap.agents if a.format_cue), None),) + cues
+        cues = (next((a.format_cue for a in agents if a.format_cue), None),) + cues
         self._show(header, fit_header(parts, snap, header.size.width, cues))
         self._show(tree, rendered)
         coal = unstarted(view) if view is not None and not view.unread else None

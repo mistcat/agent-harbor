@@ -73,12 +73,16 @@ class FileStats:
     text_line: tuple[str, str] | None = None  # (message id, first line) of the latest assistant text seen
     # The format canary (see `unrecognised`): streaks that a normal transcript keeps short, whatever its pace.
     version: str | None = None  # the Claude Code version the latest entry carried
-    since_reply: int = 0  # entries since the last assistant entry that folded (a message with a content list)
+    since_reply: int = 0  # entries owing a reply (assistant, or a user prompt or tool result) since a reply last folded
     replies_no_usage: int = 0  # assistant entries in a row with no usage
     replies_no_model: int = 0  # assistant entries in a row with no model
     replies_no_stop: int = 0  # assistant entries in a row with no stop_reason key (turn end)
     replies_no_time: int = 0  # assistant entries in a row with no timestamp
-    fold_errors: int = 0  # entries that raised since an assistant entry last folded whole
+    # Entries that failed to fold, each kind on its own: an assistant entry since one last folded, a user entry since
+    # one last folded, and an entry whose type isn't even a string since any user or assistant entry folded.
+    reply_errors: int = 0
+    user_errors: int = 0
+    other_errors: int = 0
     calls_unanswered: int = 0  # tool calls opened since a tool_result last closed one
 
 
@@ -101,38 +105,84 @@ def tool_text(name: str, inp: dict) -> str:
     return text if len(text) <= TOOL_TEXT_MAX else text[:TOOL_TEXT_MAX - 1] + "…"
 
 
-def _close_all(stats: FileStats) -> None:
+def _close_all(stats: FileStats, interrupted: bool = False) -> None:
+    """No client call is open any more. An interrupt also takes its open calls off the canary's unanswered count: an
+    interrupted call may never get a result. A turn's end doesn't: calls left without results at end_turn are what a
+    renamed tool_result looks like."""
+    if interrupted:
+        stats.calls_unanswered = max(stats.calls_unanswered - len(stats.open_tools), 0)
     stats.open_tools.clear()
     stats.tools.clear()
 
 
-# Entry types Claude Code writes in bursts that say nothing about a turn (a request's blobs, file history, session
-# settings). The canary doesn't count them: a resume can write a hundred request blobs before the first reply.
-BOOKKEEPING = frozenset({
-    "api-request", "api-request-blob", "api-request-shape", "file-history-snapshot", "file-history-delta",
-    "data-flow-records", "queue-operation", "last-prompt", "mode", "permission-mode", "atis-latch", "ai-title",
-    "agent-name", "session-owner", "bridge-session", "pr-link", "tools-used", "cost-state", "continued-in",
-    "derived-from",
-})
-
-
 def fold(stats: FileStats, entries: list[dict], skip_sidechain: bool) -> int:
-    """Fold entries into stats; return the number of new advisor calls."""
+    """Fold entries into stats; return the number of new advisor calls. An entry that can't fold (see _well_formed)
+    is skipped whole and counted by the canary; the rest of the batch still folds."""
     new_advisor = 0
     for e in entries:
         if not isinstance(e, dict) or skip_sidechain and e.get("isSidechain"):
             continue
+        kind = e.get("type") if isinstance(e.get("type"), str) else None
         if isinstance(e.get("version"), str):
             stats.version = e["version"]
-        if e.get("type") not in BOOKKEEPING:
-            stats.since_reply += 1
+        if kind == "assistant" or kind == "user" and _owes_reply(e):
+            stats.since_reply += 1  # a reply that folds sets it back to 0
+        if not _well_formed(e):
+            _failed(stats, kind)
+            continue
         try:
             new_advisor += _fold_entry(stats, e)
-            if e.get("type") == "assistant":
-                stats.fold_errors = 0
-        except Exception:  # an entry of a shape we didn't expect: it doesn't fold, and the canary counts it
-            stats.fold_errors += 1
+        except Exception:  # a shape _well_formed didn't foresee: this one entry may be half-applied; the canary counts it
+            _failed(stats, kind)
+            continue
+        if kind == "assistant":
+            stats.reply_errors = stats.other_errors = 0
+        elif kind == "user":
+            stats.user_errors = stats.other_errors = 0
     return new_advisor
+
+
+def _failed(stats: FileStats, kind: str | None) -> None:
+    if kind == "assistant":
+        stats.reply_errors += 1
+    elif kind == "user":
+        stats.user_errors += 1
+    elif kind is None:
+        stats.other_errors += 1
+
+
+def _hashable(v) -> bool:
+    try:
+        hash(v)
+    except TypeError:
+        return False
+    return True
+
+
+def _well_formed(e: dict) -> bool:
+    """Every value fold uses as a set member or dict key is hashable (the type, the message id, each block's id and
+    tool_use_id), so an entry folds whole or not at all. Everything else fold reads is type-checked where it's read."""
+    if not _hashable(e.get("type")):
+        return False
+    msg = e.get("message")
+    if not isinstance(msg, dict):
+        return True
+    if not _hashable(msg.get("id")):
+        return False
+    content = msg.get("content")
+    return all(_hashable(b.get("id")) and _hashable(b.get("tool_use_id"))
+               for b in (content if isinstance(content, list) else []) if isinstance(b, dict))
+
+
+def _owes_reply(e: dict) -> bool:
+    """A user entry the model answers: a prompt, a tool result or a task notification (not a hook's meta entry, a
+    `!` command or an interrupt). One whose message doesn't parse counts too: the panel expected to fold it."""
+    if e.get("isMeta") is True:
+        return False
+    msg = e.get("message")
+    if not isinstance(msg, dict):
+        return True
+    return not _text(msg.get("content")).lstrip().startswith(NO_REPLY + (INTERRUPT,))
 
 
 def _fold_entry(stats: FileStats, e: dict) -> int:
@@ -162,11 +212,11 @@ def _fold_entry(stats: FileStats, e: dict) -> int:
         stats.last_message = stats.text_line[1] if stats.text_line and stats.text_line[0] == mid else None
     if stats.turn_ended:  # an ended turn has no client call open, even if a result never got written
         _close_all(stats)
-    if msg.get("model"):
+    if isinstance(msg.get("model"), str) and msg["model"]:  # the panel formats these as text later: strings only
         stats.model = msg["model"]
-    if e.get("effort"):
+    if isinstance(e.get("effort"), str) and e["effort"]:
         stats.effort = e["effort"]
-    if e.get("advisorModel"):
+    if isinstance(e.get("advisorModel"), str) and e["advisorModel"]:
         stats.advisor_model = e["advisorModel"]
     usage = msg.get("usage")
     if isinstance(usage, dict):
@@ -246,7 +296,7 @@ def _fold_user(stats: FileStats, e: dict, content, ts) -> None:
     if text.startswith("<task-notification>") and (m := TASK_ID.search(text)) and TASK_ENDED.search(text):
         stats.watches.pop(m.group(1).strip(), None)
     if text.startswith(INTERRUPT):
-        _close_all(stats)
+        _close_all(stats, interrupted=True)
         stats.turn_ended = stats.awaiting_reply = False  # as before: no end_turn, so no attention call
         return
     if e.get("isMeta"):
@@ -285,21 +335,24 @@ def short_model(model_id: str | None) -> str:
 
 
 # The format canary's thresholds, each well past the longest streak seen when replaying every prefix of every real
-# main and subagent transcript of this repo (206 files, Claude Code 2.1.311 to 2.1.332, on 2026-12-11): 31 entries
-# with no reply, 0 replies missing a field or raising, 13 unanswered tool calls.
-NO_REPLY_AFTER = 200  # entries with no assistant entry that folds
-NO_FIELD_AFTER = 30  # assistant entries in a row without usage, a model, a stop_reason or a timestamp, or that raised
+# main and subagent transcript of this repo (209 files, Claude Code 2.1.311 to 2.1.332, on 2026-12-11): 13 entries
+# owing a reply with none folding, 0 replies missing a field, 0 entries that failed to fold, 13 unanswered tool calls.
+NO_REPLY_AFTER = 60  # prompts, tool results and assistant entries with no assistant message folding
+NO_FIELD_AFTER = 30  # assistant entries in a row without usage, a model, a stop_reason or a timestamp; failed folds
 UNANSWERED_AFTER = 60  # tool calls with no tool_result closing any of them
 
 
 def unrecognised(stats: FileStats) -> str | None:
     """Why this transcript's format looks unrecognised, or None. Claude Code changing its fields shows as a streak
-    a normal transcript never builds: many entries and no assistant message folds; assistant messages but never a
-    usage, a model, a stop_reason or a timestamp (burn, model, turn end or idle time freeze); entries that raise; tool
-    calls that no tool_result ever closes (always busy). A quiet session writes nothing, so it builds no streak."""
+    a normal transcript never builds: prompts and tool results keep coming and no assistant message folds; assistant
+    messages but never a usage, a model, a stop_reason or a timestamp (burn, model, turn end or idle time freeze);
+    entries that fail to fold; tool calls that no tool_result ever closes (always busy). The streaks count entries
+    the panel expects to fold, never bookkeeping or types it doesn't know, so a long quiet stretch (a foreground
+    subagent, a long Bash run, a session left open) builds none."""
     if stats.since_reply >= NO_REPLY_AFTER:
         return "no assistant messages"
-    for streak, reason in ((stats.fold_errors, "entries that don't fold"), (stats.replies_no_usage, "no usage"),
+    for streak, reason in ((stats.reply_errors, "entries that don't fold"), (stats.user_errors, "entries that don't fold"),
+                           (stats.other_errors, "entries that don't fold"), (stats.replies_no_usage, "no usage"),
                            (stats.replies_no_model, "no model"), (stats.replies_no_stop, "no stop_reason"),
                            (stats.replies_no_time, "no timestamp")):
         if streak >= NO_FIELD_AFTER:

@@ -158,7 +158,7 @@ def test_thresholds_take_more_than_a_few_turns():
     """One fixture's worth of a broken format is not enough: the canary waits for a streak no real session builds."""
     rows = rename(entries(FIXTURES / VERSIONS[-1] / "session.jsonl"), _type)
     assert unrecognised(folded(rows, 1)) is None
-    assert NO_REPLY_AFTER > 100 and NO_FIELD_AFTER > 10 and UNANSWERED_AFTER > 20
+    assert NO_REPLY_AFTER > 40 and NO_FIELD_AFTER > 10 and UNANSWERED_AFTER > 20
 
 
 # --- the fixtures hold placeholders only (the repo is public)
@@ -254,6 +254,53 @@ def test_sanitiser_keeps_shape_and_links_ids():
     assert s.entry({"type": "mode", "mode": "x"}) == {"type": "mode", "mode": "text"}  # main() drops such entries
 
 
+def _run_sanitiser(*args) -> "subprocess.CompletedProcess":
+    import subprocess
+    import sys
+    script = Path(__file__).parents[1] / "scripts" / "sanitize-transcript.py"
+    return subprocess.run([sys.executable, str(script), *map(str, args)], capture_output=True, text=True)
+
+
+def _tiny_session(path: Path, version: str | None = "1.2.3") -> None:
+    """A finished turn: a prompt, a tool call, its result, the reply that ends the turn."""
+    v = {"version": version} if version else {}
+    rows = [{"type": "user", **v, "message": {"role": "user", "content": "go"}},
+            {"type": "assistant", **v, "message": {"id": "msg_01AbCdEfGhIjKlMnOpQrSt", "role": "assistant",
+             "stop_reason": "tool_use", "content": [{"type": "tool_use", "id": "toolu_01AbCdEfGhIjKlMnOpQrSt",
+                                                     "name": "Bash", "input": {"command": "ls"}}]}},
+            {"type": "user", **v, "message": {"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": "toolu_01AbCdEfGhIjKlMnOpQrSt", "content": "x"}]}},
+            {"type": "assistant", **v, "message": {"id": "msg_02AbCdEfGhIjKlMnOpQrSt", "role": "assistant",
+             "stop_reason": "end_turn", "content": [{"type": "text", "text": "done"}]}}]
+    path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+
+
+def test_sanitiser_writes_a_whole_fixture_or_nothing(tmp_path):
+    src = tmp_path / "src" / "s1.jsonl"
+    src.parent.mkdir()
+    _tiny_session(src)
+    out = tmp_path / "out" / "1.2.3"
+    done = _run_sanitiser(src, out)
+    assert done.returncode == 0, done.stderr
+    assert [e["type"] for e in entries(out / "session.jsonl")] == ["user", "assistant", "user", "assistant"]
+    again = _run_sanitiser(src, out)  # never over an existing fixture
+    assert again.returncode != 0 and "already exists" in again.stderr
+
+    sub = tmp_path / "src" / "agent-a0123456789abcdef.jsonl"
+    _tiny_session(sub)
+    sub.with_suffix(".meta.json").write_text("[1, 2]")  # a meta file that isn't an object
+    bad = _run_sanitiser(src, tmp_path / "out" / "bad", "--subagent", sub)
+    assert bad.returncode != 0 and "not an object" in bad.stderr
+    assert sorted(p.name for p in (tmp_path / "out").iterdir()) == ["1.2.3"]  # no half-written or temp folder
+
+
+def test_sanitiser_needs_a_version(tmp_path):
+    src = tmp_path / "s1.jsonl"
+    _tiny_session(src, version=None)
+    done = _run_sanitiser(src, tmp_path / "out")
+    assert done.returncode != 0 and "pass --version" in done.stderr and not (tmp_path / "out").exists()
+
+
 # --- the panel shows it
 
 def test_header_shows_the_cue():
@@ -273,3 +320,24 @@ def test_header_shows_the_cue():
             return str(app.query_one("#header").content)
 
     assert asyncio.run(header()) == "agent-panel · abcdef12 · demo · transcript format not recognised (9.9.9)"
+
+
+def test_a_retired_subagent_takes_its_cue_with_it():
+    """The header reads the rows it shows: a subagent retired from the table leaves no cue behind."""
+    from agent_panel.app import AgentPanelApp
+    from agent_panel.session import Snapshot
+    from tests.helpers import polled
+    from tests.test_app import OneSnapshot
+    from tests.test_tree import ag
+
+    old = ag("a1", "main", 1, "old task", status="done", finished_at=time.time() - 24 * 3600,
+             format_cue="transcript format not recognised (9.9.9)")
+
+    async def header():
+        app = AgentPanelApp(OneSnapshot(Snapshot("abcdef123456", [ag("main", None, 0, "main"), old], 0, None)),
+                            Path("/proj/demo"))
+        async with app.run_test(size=(100, 20)) as pilot:
+            await polled(pilot)
+            return str(app.query_one("#header").content)
+
+    assert asyncio.run(header()) == "agent-panel · abcdef12 · demo · 1 done"

@@ -380,11 +380,28 @@ def test_canary_counts_neither_bookkeeping_nor_sidechains_it_skips():
     assert unrecognised(s) is None
 
 
-def test_canary_no_assistant_entry_folds():
+def test_canary_a_long_quiet_stretch_is_no_alarm():
+    """A long foreground subagent or Bash run writes progress, attachments and system entries, never a reply: the
+    streak counts only entries owing a reply, so none of these (nor a type the panel has never seen) moves it."""
     s = FileStats()
-    fold(s, [{"type": "model_turn", "version": "9.0.0", "payload": {}}] * (NO_REPLY_AFTER - 1), False)
+    fold(s, _turn(0), False)
+    noise = [{"type": "progress", "data": {}}, {"type": "attachment", "attachment": {}},
+             {"type": "system", "subtype": "informational"}, {"type": "summary"}, {"type": "custom-title"},
+             {"type": "some-new-bookkeeping", "v": 1},
+             {"type": "user", "isMeta": True, "message": {"role": "user", "content": "hook context"}},
+             {"type": "user", "message": {"role": "user", "content": "<bash-input>ls</bash-input>"}}]
+    fold(s, noise * 200, False)
+    assert s.since_reply == 0 and unrecognised(s) is None
+
+
+def test_canary_no_assistant_entry_folds():
+    """Prompts and tool results keep coming, and the replies are in a type the panel doesn't know."""
+    prompt = {"type": "user", "version": "9.0.0", "message": {"role": "user", "content": "go"}}
+    reply = {"type": "model_turn", "version": "9.0.0", "payload": {}}
+    s = FileStats()
+    fold(s, [prompt, reply] * (NO_REPLY_AFTER - 1), False)
     assert unrecognised(s) is None
-    fold(s, [{"type": "model_turn", "version": "9.0.0", "payload": {}}], False)
+    fold(s, [prompt, reply], False)
     assert unrecognised(s) == "no assistant messages"
     assert format_cue(s) == "transcript format not recognised (9.0.0)"
     fold(s, _turn(1), False)  # a reply that folds: the streak is over
@@ -427,18 +444,61 @@ def test_canary_no_stop_reason_no_timestamp():
     assert unrecognised(s) == "no timestamp"
 
 
-def test_an_entry_that_raises_is_skipped_and_the_rest_fold():
+def test_an_entry_that_cannot_fold_is_skipped_whole_and_the_rest_fold():
+    """Checked before anything applies: none of the bad entry lands (not its model, burn or open call)."""
     s = FileStats()
-    bad = assistant(["unhashable"], "claude-sonnet-5-5", U1)
+    bad = assistant(["unhashable"], "claude-haiku-5-5", U1, blocks=[{"type": "tool_use", "id": "t1", "name": "Bash"}])
     fold(s, [bad, assistant("m2", "claude-opus-5-5", U1)], False)
-    assert s.model == "claude-opus-5-5" and "m2" in s.seen_ids
-
-
-def test_canary_entries_that_keep_raising():
-    bad = assistant(["unhashable"], "claude-sonnet-5-5", U1)
-    bad["message"]["stop_reason"] = "end_turn"
+    assert s.model == "claude-opus-5-5" and s.seen_ids == {"m2"} and s.burn == 115 and not s.open_tools
+    assert s.reply_errors == 0  # the good reply after it ends the streak
     s = FileStats()
-    fold(s, [bad] * (NO_FIELD_AFTER - 1), False)
-    assert unrecognised(s) is None
-    fold(s, [bad], False)
+    fold(s, [assistant("m1", "claude-sonnet-5-5", U1, blocks=[{"type": "tool_use", "id": "t1", "name": "Bash"}]),
+             {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t1"},
+                                                      {"type": "tool_result", "tool_use_id": ["x"]}]}}], False)
+    assert s.open_tools == {"t1"} and not s.awaiting_reply and s.user_errors == 1  # neither result applied
+
+
+def test_an_entry_whose_type_is_a_list_is_counted_and_the_batch_goes_on():
+    s = FileStats()
+    weird = {"type": ["assistant"], "message": {"id": "m1"}}
+    fold(s, [weird, assistant("m2", "claude-opus-5-5", U1)], False)
+    assert s.model == "claude-opus-5-5"
+    s = FileStats()
+    fold(s, [weird] * NO_FIELD_AFTER, False)
     assert unrecognised(s) == "entries that don't fold"
+
+
+def test_canary_user_errors_are_their_own_streak():
+    """A good reply between broken tool results doesn't reset them: they are a different kind of entry."""
+    bad_result = {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": {"id": "t"}}]}}
+    good_reply = assistant("m1", "claude-sonnet-5-5", U1)
+    good_reply["message"]["stop_reason"] = "tool_use"
+    s = FileStats()
+    fold(s, [bad_result, good_reply] * NO_FIELD_AFTER, False)
+    assert unrecognised(s) == "entries that don't fold"
+
+
+def test_canary_interrupted_calls_are_forgiven_but_turn_ends_are_not():
+    def calls(n, start):
+        e = assistant(f"m{start}", "claude-sonnet-5-5", U1, blocks=[{"type": "tool_use", "id": f"t{start + k}",
+                                                                     "name": "Bash"} for k in range(n)])
+        e["message"]["stop_reason"] = "tool_use"
+        return e
+    interrupt = {"type": "user", "message": {"role": "user", "content": "[Request interrupted by user for tool use]"}}
+    s = FileStats()
+    for i in range(UNANSWERED_AFTER):
+        fold(s, [calls(3, i * 3), interrupt], False)
+    assert s.calls_unanswered == 0 and unrecognised(s) is None
+    s = FileStats()
+    for i in range(UNANSWERED_AFTER // 3):  # every turn ends with its calls never answered: a renamed tool_result
+        end = calls(3, i * 3)
+        end["message"]["stop_reason"] = "end_turn"
+        fold(s, [end], False)
+    assert unrecognised(s) == "no tool results"
+
+
+def test_a_model_that_is_not_text_is_ignored():
+    s = FileStats()
+    e = assistant("m1", {"name": "x"}, U1, effort=["high"])
+    fold(s, [assistant("m0", "claude-opus-5-5", U1), e], False)
+    assert (s.model, s.effort) == ("claude-opus-5-5", "medium")

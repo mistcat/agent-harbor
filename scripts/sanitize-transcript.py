@@ -6,7 +6,9 @@
 It picks one finished turn of the main session (a typed prompt, a tool call and its result, an Agent call when the
 turn has one, the message that ends the turn and the system entry after it) and one subagent, then writes
 OUTDIR/session.jsonl, OUTDIR/session/subagents/agent-a01.jsonl and agent-a01.meta.json, the layout the panel reads.
-Every entry of the slice carries the --version given (default: the version of the session's first entry).
+Only a turn whose user, assistant and system entries all carry --version (or no version at all) is picked, and the
+subagent's entries must too. Without --version it is the first version the session file names. OUTDIR must not
+exist yet: the fixture is built in a temporary folder beside it and moved into place only once it is complete.
 
 The fixture keeps the shape, not the content:
 - every kept key, and the JSON type of every value, stays as it was;
@@ -27,8 +29,14 @@ import argparse
 import json
 import math
 import re
+import shutil
+import sys
+import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from agent_panel.transcript import INTERRUPT, NO_REPLY, _is_prompt, _text  # noqa: E402  (the reader's own rules)
 
 KEEP_TYPES = {"user", "assistant", "system"}
 BLOCK_TYPES = {"text", "thinking", "redacted_thinking", "tool_use", "tool_result", "server_tool_use", "image"}
@@ -51,8 +59,8 @@ INPUT_KEYS = {"file_path", "command", "pattern", "description", "url", "prompt",
               "run_in_background", "timeout", "path"}
 RESULT_KEYS = {"taskId", "backgroundTaskId", "timeoutMs", "persistent", "task_id", "agentId", "status", "success",
                "interrupted", "stdout", "stderr", "isAsync", "totalTokens", "totalDurationMs", "totalToolUseCount"}
-MARKERS = ("[Request interrupted by user", "<task-notification>", "<bash-input>", "<bash-stdout>", "<bash-stderr>",
-           "<local-command-", "<command-name>", "<command-message>")
+# The user-text markers the panel reads (agent_panel.transcript): a fixture keeps the marker, not the text after it.
+MARKERS = (INTERRUPT, "<task-notification>") + NO_REPLY
 UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 PREFIXED_ID = re.compile(r"([a-z]+)_(?=[A-Za-z0-9]*[0-9])[A-Za-z0-9]{16,}")  # toolu_01AbC..., msg_..., req_...
 AGENT_ID = re.compile(r"a[0-9a-f]{15,17}")
@@ -180,12 +188,12 @@ def blocks(e: dict, kind: str) -> list[dict]:
 
 
 def is_prompt(e: dict) -> bool:
-    c = content(e)
+    """A prompt the person typed: what the panel calls a prompt (transcript._is_prompt), minus meta entries,
+    compaction summaries, sidechains and marked text (an interrupt, a `!` command, a task notification)."""
     if e.get("type") != "user" or e.get("isMeta") or e.get("isCompactSummary") or e.get("isSidechain"):
         return False
-    text = c if isinstance(c, str) else ""
-    return (isinstance(c, str) or isinstance(c, list) and not blocks(e, "tool_result")) \
-        and not text.startswith(MARKERS)
+    c = content(e)
+    return _is_prompt(c) and not _text(c).lstrip().startswith(MARKERS)
 
 
 def ends_turn(e: dict) -> bool:
@@ -264,11 +272,16 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("session", type=Path)
     ap.add_argument("outdir", type=Path)
-    ap.add_argument("--version")
+    ap.add_argument("--version", help="the Claude Code version to cut (default: the first the session file names)")
     ap.add_argument("--subagent", type=Path, help="the subagent file to use (default: the turn's own, if any)")
     args = ap.parse_args()
+    out_dir = args.outdir
+    if out_dir.exists():
+        raise SystemExit(f"{out_dir} already exists: remove it first")
     entries = load(args.session)
-    version = args.version or next(e["version"] for e in entries if isinstance(e.get("version"), str))
+    version = args.version or next((e["version"] for e in entries if isinstance(e.get("version"), str)), None)
+    if version is None:
+        raise SystemExit(f"no entry in {args.session} names a Claude Code version: pass --version")
     sub_dir = args.session.with_suffix("") / "subagents"
     sub_path = args.subagent
     candidates = {sub_path.stem.removeprefix("agent-")} if sub_path else \
@@ -280,26 +293,37 @@ def main() -> None:
                     and r.get("agentId") in candidates), None)
     if sub_path is None and spawned:
         sub_path = sub_dir / f"agent-{spawned}.jsonl"
-
-    s = Sanitiser()
-    out_dir = args.outdir
-    out_dir.mkdir(parents=True, exist_ok=True)
-    write(out_dir / "session.jsonl", [s.entry(entries[i]) for i in keep])
-    if sub_path is not None:
+    sub_entries, meta = [], {}
+    if sub_path is not None:  # read and check everything before writing anything
         sub_entries = load(sub_path)
         bad = {e.get("version") for e in sub_entries if e.get("type") in KEEP_TYPES} - {None, version}
         if bad:
             raise SystemExit(f"{sub_path.name} mixes versions {sorted(bad)} with {version}")
-        aid = s.id(sub_path.stem.removeprefix("agent-")) or "a01"
-        agents = out_dir / "session" / "subagents"
-        agents.mkdir(parents=True, exist_ok=True)
-        write(agents / f"agent-{aid}.jsonl", [s.entry(sub_entries[i]) for i in pick_subagent(sub_entries)])
         meta_path = sub_path.with_suffix(".meta.json")
-        meta = json.loads(meta_path.read_text()) if meta_path.exists() else {}
-        if meta.get("toolUseId") not in s.ids:
-            meta.pop("toolUseId", None)  # its Agent call isn't in the slice: don't point at nothing
-        clean = s.entry(meta)
-        (agents / f"agent-{aid}.meta.json").write_text(json.dumps(clean, indent=1) + "\n")
+        try:
+            meta = json.loads(meta_path.read_text()) if meta_path.exists() else {}
+        except ValueError as err:
+            raise SystemExit(f"{meta_path} is not JSON: {err}")
+        if not isinstance(meta, dict):
+            raise SystemExit(f"{meta_path} holds a {type(meta).__name__}, not an object")
+
+    out_dir.parent.mkdir(parents=True, exist_ok=True)
+    tmp = Path(tempfile.mkdtemp(prefix=f".{out_dir.name}-", dir=out_dir.parent))
+    try:
+        s = Sanitiser()
+        write(tmp / "session.jsonl", [s.entry(entries[i]) for i in keep])
+        if sub_path is not None:
+            aid = s.id(sub_path.stem.removeprefix("agent-")) or "a01"
+            agents = tmp / "session" / "subagents"
+            agents.mkdir(parents=True)
+            write(agents / f"agent-{aid}.jsonl", [s.entry(sub_entries[i]) for i in pick_subagent(sub_entries)])
+            if meta.get("toolUseId") not in s.ids:
+                meta.pop("toolUseId", None)  # its Agent call isn't in the slice: don't point at nothing
+            (agents / f"agent-{aid}.meta.json").write_text(json.dumps(s.entry(meta), indent=1) + "\n")
+        tmp.rename(out_dir)
+    except BaseException:
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise
     print(f"{version}: {len(keep)} main entries -> {out_dir}")
 
 
