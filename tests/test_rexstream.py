@@ -831,3 +831,107 @@ def test_the_exit_code_survives_the_snapshots_after_the_exit(tmp_path):
     clock.tick(RESNAP_MIN_S)
     a = next(a for a in fleet.poll().agents if a.label == "alpha")
     assert (a.claude_gone, a.exit_code) == (False, None)
+
+
+# ---- def-13: the panel's own session closed by hand ----
+
+def test_its_own_sessions_destroyed_line_marks_home_gone(tmp_path):
+    """A session closed by hand is held, hidden, for a minute or more so it can be undone, its panes still running;
+    `session_destroyed` goes out at once. Only the panel's own session counts."""
+    root, _, run, clock, live = make(tmp_path)
+    live.home = "session:mine"
+    live.read(root)
+    (stream,) = FakeStream.made
+    stream.push({"t": "hello", "v": 1}, {"t": "session", "sid": "session:other", "what": "destroyed"},
+                {"t": "session", "sid": "session:mine", "what": "label"})
+    live.read(root)
+    assert live.home_gone is False
+    stream.push({"t": "session", "sid": "session:mine", "what": "destroyed"})
+    live.read(root)
+    assert live.home_gone is True
+
+
+def test_without_its_own_session_nothing_is_home_gone(tmp_path):
+    root, _, run, clock, live = make(tmp_path)
+    assert live.home is None
+    live.read(root)
+    FakeStream.made[0].push({"t": "hello", "v": 1}, {"t": "session", "sid": None, "what": "destroyed"})
+    live.read(root)
+    assert live.home_gone is False
+
+
+def test_own_session_asks_whoami_only_inside_rex():
+    from agent_panel.rexstream import own_session
+    calls = []
+
+    def run(argv, **kw):
+        calls.append((argv, kw))
+        return subprocess.CompletedProcess(argv, 0, json.dumps({"session_id": "session:s1", "block_id": "block:b1"}),
+                                           "")
+    assert own_session("/opt/rex", {"REX_BLOCK": "block:b1"}, run) == "session:s1"
+    assert calls[0][0] == ["/opt/rex", "--autostart=false", "whoami", "--json"] and calls[0][1]["timeout"] > 0
+    assert own_session("/opt/rex", {}, run) is None  # not in a Rex pane
+    assert own_session(None, {"REX_BLOCK": "block:b1"}, run) is None  # no rex
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("result", [subprocess.CompletedProcess([], 1, "", "no server"),
+                                    subprocess.CompletedProcess([], 0, "not json", ""),
+                                    subprocess.CompletedProcess([], 0, '{"session_id": 7}', ""),
+                                    subprocess.TimeoutExpired([], 3), FileNotFoundError()])
+def test_own_session_is_none_when_rex_cannot_say(result):
+    from agent_panel.rexstream import own_session
+
+    def run(argv, **kw):
+        if isinstance(result, BaseException):
+            raise result
+        return result
+    assert own_session("/opt/rex", {"REX_BLOCK": "block:b1"}, run) is None
+
+
+def test_the_cli_gives_the_live_rex_its_own_session(monkeypatch):
+    from agent_panel import cli
+    seen = {}
+
+    class App:
+        def __init__(self, watcher, *a, **kw):
+            seen["rex"] = watcher.rex
+
+        def run(self):
+            pass
+
+    monkeypatch.setattr("agent_panel.rexstream.own_session", lambda rex: "session:s1")
+    monkeypatch.setattr("agent_panel.app.AgentPanelApp", App)
+    cli.main(["--no-sound"])
+    assert seen["rex"].home == "session:s1"
+
+
+def test_the_panel_exits_when_its_own_session_is_gone():
+    import asyncio
+    from agent_panel.app import AgentPanelApp
+    stopped = []
+
+    class Rex:
+        home_gone = False
+
+        def stop(self):
+            stopped.append(True)
+
+    class Watcher:
+        rex = Rex()
+
+        def poll(self, now=None):
+            return None
+
+    async def go():
+        app = AgentPanelApp(Watcher(), Path("/proj/demo"))
+        async with app.run_test(size=(60, 20)) as pilot:
+            await pilot.pause(0.7)
+            assert app.is_running  # a poll or two with the session still there
+            Watcher.rex.home_gone = True
+            deadline = time.monotonic() + WAIT_S  # the next poll (every 0.5 s) sees it; a loaded run may be slower
+            while app.is_running and time.monotonic() < deadline:
+                await pilot.pause(0.1)
+            assert not app.is_running
+    asyncio.run(go())
+    assert stopped and stopped[0] is True

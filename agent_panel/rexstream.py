@@ -47,6 +47,25 @@ def find_rex() -> str | None:
     return shutil.which("rex")
 
 
+WHOAMI_TIMEOUT_S = 3.0
+
+
+def own_session(rex: str | None, env=None, run: Callable[..., subprocess.CompletedProcess] = subprocess.run) -> str | None:
+    """The Rex session this panel's pane is in (`rex whoami --json`, never autostarting Rex), asked once at start so a
+    `session_destroyed` line for it can end the panel (def-13). None outside a Rex pane (no REX_BLOCK), without a
+    `rex`, or when Rex doesn't answer."""
+    env = os.environ if env is None else env
+    if not rex or not env.get("REX_BLOCK"):
+        return None
+    try:
+        r = run([rex, "--autostart=false", "whoami", "--json"], stdin=subprocess.DEVNULL, capture_output=True,
+                text=True, timeout=WHOAMI_TIMEOUT_S)
+        sid = json.loads(r.stdout).get("session_id") if r.returncode == 0 else None
+    except (OSError, ValueError, AttributeError, subprocess.SubprocessError):
+        return None
+    return sid if isinstance(sid, str) and sid else None
+
+
 def watch_argv(rex: str) -> list[str]:
     return [rex, "--autostart=false", "do", "--all", os.path.realpath(WATCH_LUA)]
 
@@ -136,9 +155,14 @@ class RexLive:
     """See the module docstring. `mode` is "stream" (live), "starting" (a child that hasn't said hello) or "poll"."""
 
     def __init__(self, status: RexStatus, rex: str | None = "", stream: Callable[..., Stream] = Stream,
-                 clock: Callable[[], float] = time.monotonic):
+                 clock: Callable[[], float] = time.monotonic, home: str | None = None):
         self.status = status
         self.rex = find_rex() if rex == "" else rex
+        # The panel's own Rex session (own_session), and whether the stream has said it was destroyed: a session
+        # closed by hand is held, hidden and still running, for a minute or more so it can be undone, but
+        # `session_destroyed` goes out at once. The app exits on it (def-13).
+        self.home = home
+        self.home_gone = False
         self._make = stream
         self.clock = clock
         self.mode = "poll"
@@ -330,6 +354,9 @@ class RexLive:
             return
         if kind not in ("status", "status_removed", "exit", "session", "changed"):
             return  # a heartbeat, or a line type this panel doesn't know
+        if kind == "session" and line.get("what") == "destroyed" and self.home is not None \
+                and line.get("sid") == self.home:
+            self.home_gone = True
         if kind == "exit" and isinstance(line.get("sid"), str) and isinstance(line.get("block"), str):
             for r in self._roots.values():
                 ship = _ship(r.view, line["sid"], line["block"]) if r.view is not None else None

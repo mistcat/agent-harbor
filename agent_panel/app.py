@@ -244,6 +244,9 @@ class AgentPanelApp(App):
             fresh = True
         except Exception:  # a transcript shape we didn't expect: keep the last view, retry next tick
             pass
+        if getattr(getattr(self.watcher, "rex", None), "home_gone", False) is True:
+            self.exit()  # this panel's own Rex session was closed (def-13): on_unmount stops the stream child
+            return
         # The poll's one look at the fleet's check-ins and blocks (a kept view replayed: none new).
         wall = time.time()
         events = self.fleet_events.update(self.snapshot, wall) if self.snapshot is not None else None
