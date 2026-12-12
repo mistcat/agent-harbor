@@ -11,7 +11,8 @@ sky's fog rows (weather.SKY_ROWS), so it drops on a harbor shorter than 10 rows 
 
 The composer draws it last of everything, on blank cells only (weather.blank): the tower whole or not at all, the beam
 cell by cell (it passes behind a mast or a flag on its row), and only with the tower. Nothing drawn before it is
-decided with it.
+decided with it. The cannon's shots can fly through its cells, so while they do the composer decides it on the
+harbor without them, as it does the storm clouds: a shot takes a cell for a frame, never the whole lighthouse.
 
 The beam turns as a lighthouse's does seen from the side: it reaches out to the left across the harbor and back as it
 comes round, flashes in the lantern as it faces you, glints once to the right, and is behind the tower for a moment.
@@ -134,21 +135,28 @@ def beam_cells(light: Light, x0: int, top: int, frame: int, width: int, look: Lo
     return out
 
 
-def draw_lighthouse(grid, light: Light | None, frame: int, lab: bool, look: Look = LOOK) -> None:
-    """The lighthouse onto the harbor: the tower whole when all its cells are blank, then the beam on the blank cells
-    of its row. None: no lighthouse (an agent's panel, or a snapshot with no heartbeat read). The composer calls it
-    last."""
+def stands(grid, light: Light | None, frame: int, lab: bool, look: Look = LOOK) -> bool:
+    """Whether the tower is drawn on `grid`: there is a light, the harbor has room for it, and all its cells are
+    blank."""
     if light is None:
+        return False
+    at = tower_at(len(grid[0]), len(grid), lab)
+    return at is not None and all(blank(grid, x, y) for x, y, _, _ in tower_cells(light, *at, frame, look))
+
+
+def draw_lighthouse(grid, light: Light | None, frame: int, lab: bool, look: Look = LOOK,
+                    shown: bool | None = None) -> None:
+    """The lighthouse onto the harbor: the tower when it `stands`, then the beam on the blank cells of its row. None:
+    no lighthouse (an agent's panel, or a snapshot with no heartbeat read). `shown`: whether it stands, when the
+    composer decided it on the harbor without the cannon's shots (None: decided here, on this grid); then every
+    cell, the tower's too, goes only on a blank one, so a shot passing takes a cell for a frame, not the whole
+    lighthouse (as a storm cloud does). The composer calls it last."""
+    if not (stands(grid, light, frame, lab, look) if shown is None else shown and light is not None):
         return
-    height, width = len(grid), len(grid[0])
-    at = tower_at(width, height, lab)
+    width = len(grid[0])
+    at = tower_at(width, len(grid), lab)
     if at is None:
         return
-    cells = tower_cells(light, *at, frame, look)
-    if not all(blank(grid, x, y) for x, y, _, _ in cells):
-        return
-    for x, y, ch, style in cells:
-        grid[y][x] = (ch, style)
-    for x, y, ch, style in beam_cells(light, *at, frame, width, look):
+    for x, y, ch, style in tower_cells(light, *at, frame, look) + beam_cells(light, *at, frame, width, look):
         if blank(grid, x, y):
             grid[y][x] = (ch, style)

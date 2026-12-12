@@ -10,7 +10,9 @@ from agent_panel.lanes import hull_row, labelled, lane_width
 from agent_panel.lighthouse import LOOK, TOWER_W, TURN, Light, beam_cells, tower_at, tower_cells
 from agent_panel.sailing import layout
 from agent_panel.weather import BLANK, SKY_ROWS, Weather
-from tests.test_gulls import flying
+from agent_panel.effects import Shot, advance, fire
+from agent_panel.sailing import flagship_boat
+from tests.test_gulls import flying, on
 from tests.test_pennants import all_ranked, runners
 from tests.test_tree import ag
 from tests.test_weather import blocked_fleet, fleet
@@ -38,11 +40,32 @@ def grid(agents, w, h, frame=0, light=None, **kw):
     return compose_harbor(agents, boats, w, h, frame, lighthouse=light, **kw)
 
 
+def test_the_broad_checks_do_throw_shots_and_fly_gulls():
+    """The extras are what they say: some frame has a shot in flight and some has a gull on the grid."""
+    agents = fleet(2, done=3)
+    assert any(extras(agents, 72, 15, f)["shots"] for f in range(TURN))
+    assert any(extras(agents, 72, 15, f)["gulls"] for f in range(TURN))
+
+
+def volley(boats, age):
+    """Three shots from the flagship, `age` frames out: they arc over the harbor towards the side it faces."""
+    main = flagship_boat(boats)
+    shots = [fire(main, i) for i in range(3)] if main else []
+    for _ in range(age):
+        shots = advance(shots)
+    return shots
+
+
 def extras(agents, w, h, frame):
-    """The rest of the sky at once: weather with fog and lit clouds, a gull in flight, ranks, a full coal pile."""
+    """The rest of the sky at once: weather with fog and lit clouds, gulls `frame` frames into their flight (TURN
+    frames reach the perch), ranks, a full coal pile, the cannon's shots and the gunport flash."""
     boats, _ = layout(agents, w, h, {})
     ships = [a.ship for a in agents if a.parent_id is None and a.ship != "main"][:2]
-    return dict(weather=SKY, gulls=flying(agents, boats, ships, w, h, frame).gulls, ranks=all_ranked(agents), coal=9)
+    flock = flying(agents, boats, ships, w, h, 0)
+    for f in range(1, 3 * frame + 1):  # three frames a step: a whole flight within the turn
+        on(flock, agents, boats, f, w, h)
+    return dict(weather=SKY, gulls=flock.gulls, ranks=all_ranked(agents), coal=9, shots=volley(boats, 2 * frame),
+                flash=frame % 3 == 0)
 
 
 def at(agents, w, h):
@@ -64,9 +87,9 @@ def test_it_only_ever_takes_blank_cells(w, h, light):
     """Whatever else the harbor shows, the lighthouse changes only cells that were blank without it."""
     for agents in fleets():
         for frame in range(TURN):
-            for kw in ({}, extras(agents, w, h, frame)):
+            for kw in ({}, {"captain": False}, extras(agents, w, h, frame)):
                 base = grid(agents, w, h, frame, None, **kw)
-                kw = extras(agents, w, h, frame) if kw else kw  # a fresh flock: drawing settles the gulls
+                kw = extras(agents, w, h, frame) if "gulls" in kw else kw  # a fresh flock: drawing settles the gulls
                 lit = grid(agents, w, h, frame, light, **kw)
                 assert all(lit[y][x] == base[y][x] or base[y][x] == BLANK
                            for y in range(h) for x in range(w)), (w, h, frame)
@@ -79,8 +102,11 @@ def test_the_tower_stands_whole_on_every_harbor_it_fits(w, h):
         spot = at(agents, w, h)
         assert spot is not None
         for frame in range(TURN):
-            g = grid(agents, w, h, frame, LIT, **extras(agents, w, h, frame))
-            assert all(g[y][x] == (ch, style) for x, y, ch, style in tower_cells(LIT, *spot, frame))
+            kw = extras(agents, w, h, frame)
+            g = grid(agents, w, h, frame, LIT, **kw)
+            shot = {(x, y) for x, y in shot_cells(kw["shots"], h)}
+            assert all(g[y][x] == (ch, style) for x, y, ch, style in tower_cells(LIT, *spot, frame)
+                       if (x, y) not in shot)
 
 
 def test_it_stands_beyond_lane_zeros_water_above_the_coal_and_below_the_fog():
@@ -194,3 +220,39 @@ def test_the_look_is_well_formed():
     assert len(LOOK.styles) == len(LOOK.dark) == len(LOOK.tower)
     assert all(isinstance(s, str) or len(s) == TOWER_W for s in LOOK.styles + LOOK.dark)
     assert LOOK.tower[LOOK.lantern[0]][LOOK.lantern[1]] != " "
+
+
+def shot_cells(shots, h):
+    """The grid cells the shots and their splashes may take (effects.overlay), generously."""
+    out = set()
+    for s in shots:
+        x = int(round(s.x))
+        out |= {(x + dx, h - 1 - 1) for dx in (-1, 0, 1)} if s.splash else {(x, h - 1 - int(round(s.y)))}
+    return out
+
+
+@pytest.mark.parametrize("weather", [None, SKY])
+def test_a_shot_through_the_tower_takes_one_cell_for_a_frame_not_the_lighthouse(weather):
+    """Shots can arc through its cells: it is decided on the harbor without them (as storm clouds are), so a shot
+    passing takes its one cell and the rest of the tower and the beam stay."""
+    agents = fleet(2, done=3)
+    w, h = 72, 15
+    x0, top = at(agents, w, h)
+    f = max(range(TURN), key=lambda k: len(beam_cells(LIT, x0, top, k, w)))
+    boats, _ = layout(agents, w, h, {})
+    hit = (x0 + 2, top + 1)
+    shot = Shot(x=hit[0], y=h - 1 - hit[1], vx=1.0)
+    g = compose_harbor(agents, boats, w, h, f, [shot], coal=4, weather=weather, lighthouse=LIT)
+    assert g[hit[1]][hit[0]] == ("*", "bold bright_yellow")
+    cells = tower_cells(LIT, x0, top, f) + beam_cells(LIT, x0, top, f, w)
+    assert all(g[y][x] == (ch, st) for x, y, ch, st in cells if (x, y) != hit)
+
+
+def test_without_shots_a_taken_cell_still_hides_it_whole():
+    """`shown` given by the composer only when shots fly; otherwise the grid decides, whole or not at all."""
+    agents = fleet(2, done=3)
+    boats, _ = layout(agents, 72, 15, {})
+    g = compose_harbor(agents, boats, 72, 15, 3, coal=4)
+    before = [row[:] for row in g]
+    lh.draw_lighthouse(g, LIT, 3, labelled(agents, 72, 15), shown=False)
+    assert g == before
