@@ -25,10 +25,11 @@ to two significant figures. `tests/test_transcript_formats.py` checks that no ot
 ## Adding the next version
 
 1. Find a session of this repo on the new version, ideally one with a finished turn that made an Agent call:
-   `grep -l '"version":"X.Y.Z"' ~/.claude-personal/projects/-Users-nate-Code-claude-tools-agent-harbor*/*.jsonl`.
+   `grep -l '"version":"X.Y.Z"' "$CLAUDE_CONFIG_DIR"/projects/<this repo's project folder>*/*.jsonl`.
    Use only this repo's sessions.
 2. `scripts/sanitize-transcript.py <session>.jsonl tests/fixtures/transcripts/X.Y.Z`. Add
    `--subagent <path to agent-*.jsonl>` when the turn it picks has no Agent call of its own.
 3. Read every file it wrote.
-4. Add the version's row to `VIEWS` in `tests/test_transcript_formats.py` (model, burn, subagent model, linked), and
-   run that file. If a row fails, Claude Code changed a field the panel reads. Fix `agent_panel/transcript.py`.
+4. Add the version's row to `VIEWS` in `tests/test_transcript_formats.py` (model, burn, subagent model, linked).
+   Add any new key to `KNOWN_KEYS` there, once you have read where it came from.
+5. Run that file. If a row fails, Claude Code changed a field the panel reads. Fix `agent_panel/transcript.py`.

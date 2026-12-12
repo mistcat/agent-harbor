@@ -19,7 +19,8 @@ The fixture keeps the shape, not the content:
 - anything it doesn't recognise goes: entry types other than user, assistant and system, content blocks of an
   unknown type, keys that aren't plain identifiers, and every key of a tool's input or result outside a short list.
 
-Only run it on this repo's own sessions (~/.claude-personal/projects/-Users-nate-Code-claude-tools-agent-harbor*/).
+Only run it on this repo's own sessions: $CLAUDE_CONFIG_DIR/projects/<this repo's project folder>*/, which
+also holds its worktrees' sessions.
 tests/test_transcript_formats.py checks every fixture holds placeholders only.
 """
 import argparse
@@ -243,7 +244,8 @@ def pick_turn(entries: list[dict], version: str, agent_ids: set[str]) -> list[in
 
 
 def pick_subagent(entries: list[dict]) -> list[int]:
-    """Its first prompt, up to its first tool result (at most 6 entries), and the message that ends its turn."""
+    """Its first prompt, up to its first tool result (at most 6 entries), and the message that ends its turn (or the
+    turn-ending tool call and its result)."""
     kept = [i for i, e in enumerate(entries) if e.get("type") in KEEP_TYPES]
     head = []
     for i in kept[:6]:
@@ -251,7 +253,11 @@ def pick_subagent(entries: list[dict]) -> list[int]:
         if blocks(entries[i], "tool_result"):
             break
     end = next((i for i in reversed(kept) if ends_turn(entries[i])), kept[-1] if kept else None)
-    return sorted(set(head) | ({end} if end is not None else set()))
+    keep = set(head) | ({end} if end is not None else set())
+    if end is not None:  # a run that ends on a tool's result (toolEndsTurn): keep the call that result answers
+        ids = {b.get("tool_use_id") for b in blocks(entries[end], "tool_result")}
+        keep |= {i for i in kept if i < end and any(b.get("id") in ids for b in blocks(entries[i], "tool_use"))}
+    return sorted(keep)
 
 
 def main() -> None:

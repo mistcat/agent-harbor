@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 from agent_panel.session import Watcher
-from agent_panel.transcript import (NO_REPLY_AFTER, NO_USAGE_AFTER, UNANSWERED_AFTER, FileStats, fold, format_cue,
+from agent_panel.transcript import (NO_REPLY_AFTER, NO_FIELD_AFTER, UNANSWERED_AFTER, FileStats, fold, format_cue,
                                     unrecognised)
 
 FIXTURES = Path(__file__).parent / "fixtures" / "transcripts"
@@ -117,6 +117,16 @@ def _result(e):  # tool_result blocks renamed: every call would stay open
             b["type"] = "tool_output"
 
 
+def _stop(e):  # stop_reason renamed: turn end would never show
+    if isinstance(e.get("message"), dict) and "stop_reason" in e["message"]:
+        e["message"]["finish_reason"] = e["message"].pop("stop_reason")
+
+
+def _time(e):  # timestamp renamed: idle time would freeze
+    if "timestamp" in e:
+        e["ts"] = e.pop("timestamp")
+
+
 def _message(e):  # message renamed on every entry
     if "message" in e:
         e["msg"] = e.pop("message")
@@ -124,7 +134,8 @@ def _message(e):  # message renamed on every entry
 
 @pytest.mark.parametrize("version", VERSIONS)
 @pytest.mark.parametrize("change,reason", [(_type, "no assistant messages"), (_message, "no assistant messages"),
-                                           (_usage, "no usage"), (_model, "no model"), (_result, "no tool results")])
+                                           (_usage, "no usage"), (_model, "no model"), (_stop, "no stop_reason"),
+                                           (_time, "no timestamp"), (_result, "no tool results")])
 def test_a_renamed_field_is_not_recognised(version, change, reason):
     rows = rename(entries(FIXTURES / version / "session.jsonl"), change)
     s = folded(rows, 200)
@@ -132,11 +143,22 @@ def test_a_renamed_field_is_not_recognised(version, change, reason):
     assert format_cue(s) == f"transcript format not recognised ({version})"
 
 
+def test_watcher_puts_the_cue_on_the_ship(tmp_path):
+    """The seam: a session in a changed format reaches the panel as the root agent's format_cue."""
+    version = VERSIONS[-1]
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    rows = rename(entries(FIXTURES / version / "session.jsonl"), _usage)
+    (proj / "session.jsonl").write_text("".join(json.dumps(e) + "\n" for e in rows * 20))
+    snap = Watcher(proj, pinned="session").poll()
+    assert snap.agents[0].format_cue == f"transcript format not recognised ({version})"
+
+
 def test_thresholds_take_more_than_a_few_turns():
     """One fixture's worth of a broken format is not enough: the canary waits for a streak no real session builds."""
     rows = rename(entries(FIXTURES / VERSIONS[-1] / "session.jsonl"), _type)
     assert unrecognised(folded(rows, 1)) is None
-    assert NO_REPLY_AFTER > 100 and NO_USAGE_AFTER > 10 and UNANSWERED_AFTER > 20
+    assert NO_REPLY_AFTER > 100 and NO_FIELD_AFTER > 10 and UNANSWERED_AFTER > 20
 
 
 # --- the fixtures hold placeholders only (the repo is public)
@@ -151,6 +173,33 @@ def _sanitiser():
 
 PLACEHOLDER = re.compile(r"text|2026-01-01T00:00:\d\d\.000Z|00000000-0000-4000-8000-\d{12}|[a-z]+_\d\d|a\d\d"
                          r"|\d+\.\d+\.\d+|\[Request interrupted by user\]|<[a-z-]+>text")
+
+
+# Every key the fixtures hold (besides ids used as keys). A new version's fixture with a key not listed here fails the
+# leak test: read where it came from, then add it.
+KNOWN_KEYS = frozenset({
+    "advisorModel", "agentId", "agentType", "apiBlockIndex", "attributionAgent", "attributionSkill", "branch",
+    "cache_creation", "cache_creation_input_tokens", "cache_read_input_tokens", "caller", "classifierBoundary",
+    "clean", "command", "container", "content", "context", "context_management", "counts", "cwd", "dataFlowOn",
+    "decision", "default_branch", "description", "diagnostics", "durationMs", "effort", "entrypoint",
+    "ephemeral_1h_input_tokens", "ephemeral_5m_input_tokens", "error", "failedHookErrorIndexes", "fallback_credit",
+    "file_path", "finished", "gitBranch", "git_state", "hasOutput", "hookAdditionalContext", "hookCount",
+    "hookErrors", "hookInfos", "host", "id", "inference_geo", "input", "input_tokens", "input_transformations",
+    "interrupted", "isAsync", "isBuiltIn", "isMeta", "isSidechain", "is_error", "iterations", "kind",
+    "launchedWithDefaults", "level", "live_cwd", "madeBy", "message", "model", "modified", "name", "origin",
+    "output_tokens", "output_tokens_details", "parentUuid", "perTurnEffort", "permissionDecision", "permissionMode",
+    "pickedEffortModel", "platform", "porcelain", "preventedContinuation", "prompt", "promptCacheRequested",
+    "promptId", "promptIndex", "promptSource", "push_remote", "reasonType", "remote", "remotes", "request",
+    "requestId", "requestNonInteractive", "requestRef", "requestShape", "requestedModel", "role", "root",
+    "rowSource", "sandboxed", "serverClassifierContext", "serverClassifierRequest", "server_tool_use",
+    "service_tier", "sessionId", "session_id", "signature", "source", "sourceToolAssistantUUID", "spawnDepth",
+    "speed", "staged", "status", "stderr", "stdout", "stopReason", "stop_details", "stop_reason", "stop_sequence",
+    "subagent_type", "subtype", "success", "text", "thinking", "thinkingDisplay", "thinkingDurationMs",
+    "thinking_tokens", "timestamp", "toolEndsTurn", "toolInputStreamMs", "toolUseID", "toolUseId", "toolUseResult",
+    "tool_use_id", "truncated", "turnIndex", "turnOrigin", "turnPosition", "turnPromptId", "type", "untracked",
+    "untracked_normal", "usage", "userType", "uuid", "version", "visibility", "visibility_cache",
+    "web_fetch_requests", "web_search_requests", "wireIngestContext", "wireToolInputs",
+})
 
 
 def _strings_and_keys(v, key="", out=None):
@@ -175,7 +224,7 @@ def test_fixture_holds_placeholders_only(version):
         docs = entries(path) if path.suffix == ".jsonl" else [json.loads(path.read_text())]
         for key, s in _strings_and_keys(docs):
             if key == "<key>":
-                assert san.IDENT.fullmatch(s) or PLACEHOLDER.fullmatch(s), (path.name, s)
+                assert s in KNOWN_KEYS or PLACEHOLDER.fullmatch(s), (path.name, s)
             else:
                 assert PLACEHOLDER.fullmatch(s) or s in vocab or key in san.ENUM_KEYS and san.WORD.fullmatch(s), \
                     (path.name, key, s)

@@ -76,6 +76,9 @@ class FileStats:
     since_reply: int = 0  # entries since the last assistant entry that folded (a message with a content list)
     replies_no_usage: int = 0  # assistant entries in a row with no usage
     replies_no_model: int = 0  # assistant entries in a row with no model
+    replies_no_stop: int = 0  # assistant entries in a row with no stop_reason key (turn end)
+    replies_no_time: int = 0  # assistant entries in a row with no timestamp
+    fold_errors: int = 0  # entries that raised since an assistant entry last folded whole
     calls_unanswered: int = 0  # tool calls opened since a tool_result last closed one
 
 
@@ -125,8 +128,10 @@ def fold(stats: FileStats, entries: list[dict], skip_sidechain: bool) -> int:
             stats.since_reply += 1
         try:
             new_advisor += _fold_entry(stats, e)
+            if e.get("type") == "assistant":
+                stats.fold_errors = 0
         except Exception:  # an entry of a shape we didn't expect: it doesn't fold, and the canary counts it
-            pass
+            stats.fold_errors += 1
     return new_advisor
 
 
@@ -145,6 +150,8 @@ def _fold_entry(stats: FileStats, e: dict) -> int:
         stats.since_reply = 0
     stats.replies_no_usage = 0 if isinstance(msg.get("usage"), dict) else stats.replies_no_usage + 1
     stats.replies_no_model = 0 if isinstance(msg.get("model"), str) else stats.replies_no_model + 1
+    stats.replies_no_stop = 0 if "stop_reason" in msg else stats.replies_no_stop + 1
+    stats.replies_no_time = 0 if isinstance(ts, str) else stats.replies_no_time + 1
     stats.turn_ended = msg.get("stop_reason") == "end_turn"
     stats.awaiting_reply = False
     mid = msg.get("id")
@@ -277,24 +284,26 @@ def short_model(model_id: str | None) -> str:
     return f"{m[1]} {m[2]}.{m[3]}" if m[3] else f"{m[1]} {m[2]}"
 
 
-# The format canary's thresholds, each well past the longest streak replayed over every real transcript of this repo
-# (every prefix of every main and subagent file; see tests/test_transcript_formats.py for the measured worst cases).
+# The format canary's thresholds, each well past the longest streak seen when replaying every prefix of every real
+# main and subagent transcript of this repo (206 files, Claude Code 2.1.311 to 2.1.332, on 2026-12-11): 31 entries
+# with no reply, 0 replies missing a field or raising, 13 unanswered tool calls.
 NO_REPLY_AFTER = 200  # entries with no assistant entry that folds
-NO_USAGE_AFTER = 30  # assistant entries in a row without usage, or without a model
+NO_FIELD_AFTER = 30  # assistant entries in a row without usage, a model, a stop_reason or a timestamp, or that raised
 UNANSWERED_AFTER = 60  # tool calls with no tool_result closing any of them
 
 
 def unrecognised(stats: FileStats) -> str | None:
     """Why this transcript's format looks unrecognised, or None. Claude Code changing its fields shows as a streak
     a normal transcript never builds: many entries and no assistant message folds; assistant messages but never a
-    usage or a model (burn and model freeze); tool calls that no tool_result ever closes (always busy). A quiet
-    session writes nothing, so it builds no streak."""
+    usage, a model, a stop_reason or a timestamp (burn, model, turn end or idle time freeze); entries that raise; tool
+    calls that no tool_result ever closes (always busy). A quiet session writes nothing, so it builds no streak."""
     if stats.since_reply >= NO_REPLY_AFTER:
         return "no assistant messages"
-    if stats.replies_no_usage >= NO_USAGE_AFTER:
-        return "no usage"
-    if stats.replies_no_model >= NO_USAGE_AFTER:
-        return "no model"
+    for streak, reason in ((stats.fold_errors, "entries that don't fold"), (stats.replies_no_usage, "no usage"),
+                           (stats.replies_no_model, "no model"), (stats.replies_no_stop, "no stop_reason"),
+                           (stats.replies_no_time, "no timestamp")):
+        if streak >= NO_FIELD_AFTER:
+            return reason
     if stats.calls_unanswered >= UNANSWERED_AFTER:
         return "no tool results"
     return None

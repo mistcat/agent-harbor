@@ -1,6 +1,6 @@
 import json
 
-from agent_panel.transcript import (NO_REPLY_AFTER, NO_USAGE_AFTER, UNANSWERED_AFTER, FileStats, Tail, fold, format_cue,
+from agent_panel.transcript import (NO_REPLY_AFTER, NO_FIELD_AFTER, UNANSWERED_AFTER, FileStats, Tail, fold, format_cue,
                                     short_model, unrecognised)
 from tests.helpers import advisor_call, agent_call, assistant, write_jsonl
 
@@ -396,17 +396,35 @@ def test_canary_no_usage_no_model_no_results():
     del no_usage["message"]["usage"]
     no_model = assistant("m1", None, U1)
     s = FileStats()
-    fold(s, [no_usage] * NO_USAGE_AFTER, False)
+    fold(s, [no_usage] * NO_FIELD_AFTER, False)
     assert unrecognised(s) == "no usage"
     s = FileStats()
-    fold(s, [no_model] * NO_USAGE_AFTER, False)
+    fold(s, [no_model] * NO_FIELD_AFTER, False)
     assert unrecognised(s) == "no model"
     s = FileStats()
     for i in range(UNANSWERED_AFTER):  # results arrive, but in a shape that closes nothing
-        fold(s, [assistant(f"m{i}", "claude-sonnet-5-5", U1, blocks=[{"type": "tool_use", "id": f"t{i}", "name": "Bash"}]),
-                 {"type": "user", "message": {"content": [{"type": "tool_output", "tool_use_id": f"t{i}"}]}}], False)
+        call = assistant(f"m{i}", "claude-sonnet-5-5", U1, blocks=[{"type": "tool_use", "id": f"t{i}", "name": "Bash"}])
+        call["message"]["stop_reason"] = "tool_use"
+        fold(s, [call, {"type": "user", "message": {"content": [{"type": "tool_output", "tool_use_id": f"t{i}"}]}}], False)
     assert unrecognised(s) == "no tool results"
     assert format_cue(s) == "transcript format not recognised"  # no version seen
+
+
+def test_canary_no_stop_reason_no_timestamp():
+    with_null = assistant("m1", "claude-sonnet-5-5", U1)
+    with_null["message"]["stop_reason"] = None  # a message still streaming carries the key with null: recognised
+    s = FileStats()
+    fold(s, [with_null] * NO_FIELD_AFTER, False)
+    assert unrecognised(s) is None
+    s = FileStats()
+    fold(s, [assistant("m1", "claude-sonnet-5-5", U1)] * NO_FIELD_AFTER, False)  # no stop_reason key at all
+    assert unrecognised(s) == "no stop_reason"
+    no_time = assistant("m1", "claude-sonnet-5-5", U1)
+    no_time["message"]["stop_reason"] = "end_turn"
+    del no_time["timestamp"]
+    s = FileStats()
+    fold(s, [no_time] * NO_FIELD_AFTER, False)
+    assert unrecognised(s) == "no timestamp"
 
 
 def test_an_entry_that_raises_is_skipped_and_the_rest_fold():
@@ -414,3 +432,13 @@ def test_an_entry_that_raises_is_skipped_and_the_rest_fold():
     bad = assistant(["unhashable"], "claude-sonnet-5-5", U1)
     fold(s, [bad, assistant("m2", "claude-opus-5-5", U1)], False)
     assert s.model == "claude-opus-5-5" and "m2" in s.seen_ids
+
+
+def test_canary_entries_that_keep_raising():
+    bad = assistant(["unhashable"], "claude-sonnet-5-5", U1)
+    bad["message"]["stop_reason"] = "end_turn"
+    s = FileStats()
+    fold(s, [bad] * (NO_FIELD_AFTER - 1), False)
+    assert unrecognised(s) is None
+    fold(s, [bad], False)
+    assert unrecognised(s) == "entries that don't fold"
