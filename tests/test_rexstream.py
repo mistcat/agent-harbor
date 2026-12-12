@@ -1083,3 +1083,29 @@ def test_the_panel_exits_once_its_session_is_gone_for_good():
             assert not app.is_running
     asyncio.run(go())
     assert stopped
+
+
+def test_a_rexlive_without_home_never_looks_its_session_up(tmp_path, monkeypatch):
+    """The inbox follower's block feed (`agent-panel __blockfeed`) builds its RexLive without `home`: no `whoami`, and
+    never dormant or ended, so it doesn't pay for the lookup or inherit the panel's exit."""
+    import agent_panel.rexstream as rexstream
+
+    def no_whoami(*a, **kw):
+        raise AssertionError("whoami asked without home")
+    monkeypatch.setattr(rexstream, "whoami", no_whoami)
+    root, _, run, clock, live = make(tmp_path)
+    assert live.home is None
+    for _ in range(3):
+        live.read(root)
+        FakeStream.made[0].push({"t": "hello", "v": 1}, {"t": "session", "sid": HOME_SID, "what": "destroyed"})
+        clock.tick(20)
+    assert live.home_state() == "here"
+
+
+def test_the_block_feed_returns_before_the_panel_builds_its_home(monkeypatch):
+    from agent_panel import cli
+    import agent_panel.rexstream as rexstream
+    built = []
+    monkeypatch.setattr(rexstream, "Home", lambda *a, **kw: built.append(True))
+    monkeypatch.setattr("agent_panel.blockfeed.main", lambda argv: 0)
+    assert cli.main(["__blockfeed"]) == 0 and built == []
