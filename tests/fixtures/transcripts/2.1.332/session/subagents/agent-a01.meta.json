@@ -1,0 +1,11 @@
+{
+ "model": "haiku",
+ "agentType": "general-purpose",
+ "isBuiltIn": true,
+ "description": "text",
+ "spawnDepth": 1,
+ "requestShape": "text",
+ "requestNonInteractive": true,
+ "pickedEffortModel": "claude-opus-5-5",
+ "finished": true
+}

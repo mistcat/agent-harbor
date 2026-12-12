@@ -11,7 +11,7 @@ from typing import NamedTuple
 
 from agent_panel.model import Agent
 from agent_panel.queuedata import UpNextView
-from agent_panel.transcript import TOOL_STALE_S, FileStats, Tail, fold, short_model
+from agent_panel.transcript import TOOL_STALE_S, FileStats, Tail, fold, format_cue, short_model
 
 # A session is running while it is busy: a tool call is open, the model owes a reply, a background watch it started
 # is live, or its transcript was written very recently. Each busy state has a bound, so a crash or a killed tool
@@ -299,5 +299,5 @@ class Watcher:
             model=short_model(stats.model) if stats.model else (meta_model or "?"),
             effort=stats.effort, status=status, burn=stats.burn, cache_read=stats.cache_read,
             advisor_calls=stats.advisor_calls, last_advisor_at=stats.last_advisor_at, linked=linked,
-            tool=next(reversed(stats.tools.values()), None), context=stats.context,
+            tool=next(reversed(stats.tools.values()), None), context=stats.context, format_cue=format_cue(stats),
         )

@@ -1,0 +1,12 @@
+{
+ "agentType": "general-purpose",
+ "isBuiltIn": true,
+ "launchedWithDefaults": true,
+ "description": "text",
+ "toolUseId": "toolu_02",
+ "spawnDepth": 1,
+ "requestShape": "text",
+ "requestNonInteractive": true,
+ "pickedEffortModel": "claude-opus-5-5",
+ "finished": true
+}

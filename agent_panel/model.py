@@ -53,6 +53,7 @@ class Agent:
     checkin_at: float | None = None
     tool: str | None = None  # the newest open tool call, as transcript.tool_text (from the transcript)
     context: int = 0  # the prompt size of its transcript's last assistant message, in tokens
+    format_cue: str | None = None  # its transcript's format isn't recognised: the header's warning (transcript.format_cue)
 
     @property
     def flagship(self) -> bool:

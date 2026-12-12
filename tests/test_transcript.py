@@ -1,6 +1,7 @@
 import json
 
-from agent_panel.transcript import FileStats, Tail, fold, short_model
+from agent_panel.transcript import (NO_REPLY_AFTER, NO_USAGE_AFTER, UNANSWERED_AFTER, FileStats, Tail, fold, format_cue,
+                                    short_model, unrecognised)
 from tests.helpers import advisor_call, agent_call, assistant, write_jsonl
 
 U1 = {"input_tokens": 10, "cache_creation_input_tokens": 100, "cache_read_input_tokens": 1000, "output_tokens": 5}
@@ -348,3 +349,68 @@ def test_a_synthetic_message_keeps_the_context_size():
     fold(s, [assistant("m1", "claude-opus-5-5", {"input_tokens": 3, "cache_read_input_tokens": 40_000}),
              assistant("m2", "<synthetic>", {})], skip_sidechain=False)
     assert s.context == 40_003
+
+
+# The format canary (feat-8): tests/test_transcript_formats.py runs it on real shapes; these pin its rules.
+
+
+def _turn(i):
+    """One ordinary turn: a prompt, a tool call, its result, and the reply that ends it."""
+    call = {"type": "tool_use", "id": f"toolu_{i}", "name": "Bash", "input": {"command": "ls"}}
+    done = assistant(f"m{i}b", "claude-sonnet-5-5", U1, blocks=[{"type": "text", "text": "done"}])
+    done["message"]["stop_reason"] = "end_turn"
+    return [{"type": "user", "message": {"role": "user", "content": "go"}},
+            assistant(f"m{i}a", "claude-sonnet-5-5", U1, blocks=[call]),
+            {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": f"toolu_{i}"}]}},
+            done]
+
+
+def test_canary_quiet_and_long_normal_sessions_are_recognised():
+    assert unrecognised(FileStats()) is None  # nothing written yet: no alarm
+    s = FileStats()
+    for i in range(500):
+        fold(s, _turn(i), False)
+    assert unrecognised(s) is None and format_cue(s) is None
+
+
+def test_canary_counts_neither_bookkeeping_nor_sidechains_it_skips():
+    s = FileStats()
+    fold(s, [{"type": "api-request-blob", "hash": "x"}] * (NO_REPLY_AFTER * 2), False)
+    fold(s, [assistant("m1", "claude-sonnet-5-5", U1, sidechain=True)] * NO_REPLY_AFTER, skip_sidechain=True)
+    assert unrecognised(s) is None
+
+
+def test_canary_no_assistant_entry_folds():
+    s = FileStats()
+    fold(s, [{"type": "model_turn", "version": "9.0.0", "payload": {}}] * (NO_REPLY_AFTER - 1), False)
+    assert unrecognised(s) is None
+    fold(s, [{"type": "model_turn", "version": "9.0.0", "payload": {}}], False)
+    assert unrecognised(s) == "no assistant messages"
+    assert format_cue(s) == "transcript format not recognised (9.0.0)"
+    fold(s, _turn(1), False)  # a reply that folds: the streak is over
+    assert unrecognised(s) is None
+
+
+def test_canary_no_usage_no_model_no_results():
+    no_usage = assistant("m1", "claude-sonnet-5-5", U1)
+    del no_usage["message"]["usage"]
+    no_model = assistant("m1", None, U1)
+    s = FileStats()
+    fold(s, [no_usage] * NO_USAGE_AFTER, False)
+    assert unrecognised(s) == "no usage"
+    s = FileStats()
+    fold(s, [no_model] * NO_USAGE_AFTER, False)
+    assert unrecognised(s) == "no model"
+    s = FileStats()
+    for i in range(UNANSWERED_AFTER):  # results arrive, but in a shape that closes nothing
+        fold(s, [assistant(f"m{i}", "claude-sonnet-5-5", U1, blocks=[{"type": "tool_use", "id": f"t{i}", "name": "Bash"}]),
+                 {"type": "user", "message": {"content": [{"type": "tool_output", "tool_use_id": f"t{i}"}]}}], False)
+    assert unrecognised(s) == "no tool results"
+    assert format_cue(s) == "transcript format not recognised"  # no version seen
+
+
+def test_an_entry_that_raises_is_skipped_and_the_rest_fold():
+    s = FileStats()
+    bad = assistant(["unhashable"], "claude-sonnet-5-5", U1)
+    fold(s, [bad, assistant("m2", "claude-opus-5-5", U1)], False)
+    assert s.model == "claude-opus-5-5" and "m2" in s.seen_ids

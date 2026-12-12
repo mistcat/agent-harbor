@@ -368,6 +368,8 @@ class AgentPanelApp(App):
         self.query_one("#upnext", Static).display = upnext > 0
         # The coal and stale-source cues only while Up next is hidden: shown, its nudge and title say the same.
         cues = (coal_cue(view, idle), source_cue(view)) if view is not None and not upnext else ()
+        # A transcript the panel can't read (Claude Code changed its fields): always, first, or the fleet looks frozen.
+        cues = (next((a.format_cue for a in snap.agents if a.format_cue), None),) + cues
         self._show(header, fit_header(parts, snap, header.size.width, cues))
         self._show(tree, rendered)
         coal = unstarted(view) if view is not None and not view.unread else None

@@ -1,0 +1,10 @@
+{
+ "name": "text",
+ "agentType": "general-purpose",
+ "isBuiltIn": true,
+ "description": "text",
+ "spawnDepth": 1,
+ "requestShape": "text",
+ "requestNonInteractive": true,
+ "finished": true
+}
