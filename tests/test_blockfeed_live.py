@@ -1,6 +1,7 @@
 """The real block feed under the real follower (feat-9), end to end on the suite's private Rex server: `agent-session
 inbox --follow` runs this checkout's `agent-panel __blockfeed` (through a wrapper named by AGENT_HARBOR_BLOCKFEED),
 which reads the server's event stream with the packaged watch.lua. Fake Claudes report their status (STATUS_CLAUDE)."""
+import json
 import os
 import signal
 import subprocess
@@ -183,20 +184,19 @@ def test_a_follower_killed_hard_takes_its_feed_and_the_next_sweeps_its_files(wor
     assert g.stop() == 0
 
 
-def test_done_removes_the_marker_and_the_claims(world, status, feed_env, followers):
-    """Markers end only on a read showing the agent unblocked, or by `done`: done clears the agent's marker and its
-    report claims, so a re-made agent of that name starts clean."""
+def test_done_removes_the_marker(world, status, feed_env, followers):
+    """A missing ship never ends an episode, so `done` does: it removes its agent's marker, and a re-made agent of
+    that name starts clean."""
     controller(world)
     new(world, "a1")
     f = start(world, feed_env, followers)
     feed_pid(world)
     status.set("a1", "blocked", "question", "Done soon?")
     read_report(f)
-    claims = state_dir(world) / "blocked" / "claims"
-    wait_until(lambda: blocked_dedupe(world, "a1").exists() and list(claims.glob("a1@*")))
+    wait_until(blocked_dedupe(world, "a1").exists)
     r = world.session("done", "a1", "--force")
     assert r.returncode == 0, r.stderr
-    assert not blocked_dedupe(world, "a1").exists() and not list(claims.glob("a1@*"))
+    assert not blocked_dedupe(world, "a1").exists()
     assert f.stop() == 0
 
 
@@ -221,3 +221,23 @@ def test_an_agent_panel_that_breaks_mid_run_drops_to_the_bash_check(world, statu
     wait_until(lambda: beat(world).get("detector") == "bash")
     assert f.quiet(1.5)
     assert f.stop() == 0
+
+
+def test_a_gone_agents_marker_is_swept(world, status, feed_env, followers):
+    """With the real launcher's `__ships`: a marker of an agent that is neither listed nor has a worktree goes when
+    the feed first reads, and the launcher's layout (each worktree under `worktrees`) is the one the sweep relies on.
+    (A not-listed agent whose worktree is there keeps its marker: tests/test_blockfeed.py.)"""
+    controller(world)
+    new(world, "a1")
+    blocked = state_dir(world) / "blocked"
+    blocked.mkdir(parents=True, exist_ok=True)
+    (blocked / "ghost").write_text("2026-12-01T00:00:00Z\n")
+    (blocked / "a1").write_text("2026-12-01T00:00:00Z\n")
+    status.set("a1", "working")
+    status.wait("a1", "working")
+    start(world, feed_env, followers)
+    wait_until(lambda: not (blocked / "ghost").exists())
+    ships = json.loads(world.session("__ships", "--json").stdout)
+    a1 = next(s for s in ships["ships"] if s["name"] == "a1")
+    assert Path(a1["path"]).parent == Path(ships["worktrees"])  # the layout the sweep relies on
+    assert followers[0].stop() == 0

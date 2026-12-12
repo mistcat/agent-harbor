@@ -22,26 +22,27 @@
 # files like any other. (Every form still needs Rex once, before this script starts: bin/agent-session checks
 # the server and resolves the config and inbox path in Lua.)
 #
-# Who checks (feat-9): one rule, the panel's (agent_panel/episodes.py EpisodeRule, run by
+# Who checks (feat-9): one writer at a time, and one rule, the panel's (agent_panel/episodes.py EpisodeRule, run by
 # agent_panel/blockfeed.py), in all but the last case:
 # - The block feed, `agent-panel __blockfeed`, a child of `--follow` (with a heartbeat path, below). It reads the
 #   panel's Rex event stream, polling `__ships` itself while the stream is down. Each pass the follower reads its
 #   beat, <state>/blockfeed.<pid>.beat; while its pid is the child's, it is under FEED_STALE_S (10 s) old and it
-#   says view=ok, the follower trusts it, makes no check of its own and unfurls from the feed's blocked sessions
-#   (<state>/blocked.<pid>.now). A pass that doesn't trust it checks itself (next). Only a feed that exits, or has
-#   had no good beat for FEED_GRACE_S (15 s, since it started or since its last good beat), is stopped (SIGTERM,
-#   SIGKILL a second later) and started again after 2, 4, 8, 15, 30, then every 60 s (back to 2 s once a feed has
-#   been trusted for a minute).
-# - Otherwise the pass runs the same rule once, `agent-panel __blockfeed --once`: one `__ships` read, the same
-#   reports, markers and blocked sessions.
+#   says view=ok, the follower trusts it and unfurls from the feed's blocked sessions (<state>/blocked.<pid>.now).
+#   While a feed it doesn't trust yet lives (starting up: its first good beat comes about 1.5 s after it starts;
+#   or a hiccup), the follower makes no check beside it: the feed gets FEED_GRACE_S (5 s) from its start or its
+#   last good beat. A block that began meanwhile is reported by the feed's first good read. A feed that exits, or
+#   outlives the grace without a good beat, is stopped first (SIGTERM, SIGKILL a second later); then that pass
+#   checks itself, and the feed is started again after 2, 4, 8, 15, 30, then every 60 s (back to 2 s once a feed
+#   has been trusted for a minute).
+# - With no feed running (between restarts), the pass runs the same rule once, `agent-panel __blockfeed --once`:
+#   one `__ships` read, the same reports, markers and blocked sessions.
 # - The pure-bash check below (bash_check: `__ships` and jq) runs only when there is no agent-panel that answers
 #   `__blockfeed --probe` (asked once at start; a failure is said once on stderr), or when a `--once` can't run
 #   at all. It keeps the follower reporting without Python; it writes the same markers and honours theirs.
-# The markers are safe for those writers at once (see blockfeed.py): a report is claimed exclusively, and a read
-# can't remove a marker written after it. The agent-panel is AGENT_HARBOR_BLOCKFEED's command when that is set
-# (set but empty: none), else the one of the launcher's own install (beside it in a venv's bin/, or the clone's
-# .venv), else the one on PATH. The follower's end stops the feed and removes its files; files (and the feed's
-# temp files) a killed follower left are swept by the next one.
+# The agent-panel is AGENT_HARBOR_BLOCKFEED's command when that is set (set but empty: none), else the one of the
+# launcher's own install (beside it in a venv's bin/, or the clone's .venv), else the one on PATH. The follower's
+# end stops the feed and removes its files; files (and the feed's temp files) a killed follower left are swept by
+# the next one.
 #
 # With COLLAPSE_AGENTS=1 (the default, also when AGENT_SESSION_COLLAPSE_AGENTS is unset; bin/agent-session
 # passes the key for --follow), `--follow` also unfurls a blocked agent in the Rex app's sidebar, where
@@ -67,8 +68,8 @@
 # panel gets the same one from `__ships --json`), so the rule lives in one place; without it (an absolute
 # path) the follower writes no beat. It holds four lines: pid=<the follower's pid>, at=<epoch seconds>,
 # interval=<--interval>, inbox=<the inbox it watches, absolute, trailing slashes dropped>; from the second pass a
-# fifth, detector=<stream|poll|bash>: what made the last pass's block check (the feed on its stream, the feed
-# polling, or this script's own poll). Every follower of
+# fifth, detector=<stream|poll|once|bash|waiting>: what made the last pass's block check (the feed on its stream,
+# the feed polling, `--once`, the pure-bash check, or nothing while a new feed starts). Every follower of
 # a state dir writes the same file, so the panel reads it as watching only when that inbox is its own. The
 # write is a temp file, <heartbeat>.<pid>.tmp, then mv. A write that fails is skipped silently and changes
 # nothing else. The file stays when the follower exits: the panel judges the pid in it and the beat's age,
@@ -319,30 +320,14 @@ end_ships_call() { # stop the __ships call in flight: its children (rex do) firs
 }
 
 get_ships() { # get_ships: REPLY = `agent-session __ships --json`, or fail (error, stop, or too slow)
-  local out ticks=0 status=0
+  local out
   REPLY=""
   out="$(mktemp "${TMPDIR:-/tmp}/agent-session-ships.XXXXXX")" || return 1
-  # In the background, so a signal or a wedged Rex never holds the follower: the trap only sets
-  # `stop`, which this loop sees within a tenth of a second. Never autostarts Rex.
-  AGENT_SESSION_NO_AUTOSTART=1 "$LAUNCHER" __ships --json >"$out" 2>/dev/null </dev/null &
-  ships_pid=$!
-  while kill -0 "$ships_pid" 2>/dev/null; do
-    if [[ "$stop" != 0 ]] || ((ticks >= SHIPS_TICKS)); then
-      end_ships_call
-      rm -f "$out"
-      return 1
-    fi
-    # In the background, then waited for: macOS's bash 3.2 can lose a SIGINT that lands while a foreground
-    # child runs, and this poll is where a pass spends its time.
-    sleep 0.1 &
-    wait "$!" 2>/dev/null || true
-    ticks=$((ticks + 1))
-  done
-  wait "$ships_pid" 2>/dev/null || status=$?
-  ships_pid=""
-  if [[ "$status" == 0 ]]; then REPLY="$(cat "$out")" || status=1; fi
+  # In the background (run_bounded_bg), so a signal or a wedged Rex never holds the follower. Never autostarts Rex.
+  run_bounded_bg "$SHIPS_TICKS" "$out" env AGENT_SESSION_NO_AUTOSTART=1 "$LAUNCHER" __ships --json
+  if [[ "$REPLY" == 0 ]]; then REPLY="$(cat "$out")" || { rm -f "$out"; return 1; }; rm -f "$out"; return 0; fi
   rm -f "$out"
-  return "$status"
+  return 1
 }
 
 bash_check() { # one pass of the pure-bash check, for when no agent-panel answers (see the header)
@@ -372,21 +357,21 @@ bash_check() { # one pass of the pure-bash check, for when no agent-panel answer
     [[ "$seen" != "$updated" ]] || continue # the same episode: Claude hasn't reported blocked again
     mkdir -p "$INBOX" "$state/blocked" 2>/dev/null || continue
     write_blocked_report "$ships" "$name" 2>/dev/null || continue
-    printf '%s\n%s\n' "$updated" "$(date +%s)" >"$dedupe.tmp" 2>/dev/null && mv "$dedupe.tmp" "$dedupe" 2>/dev/null || true
+    printf '%s\n' "$updated" >"$dedupe.tmp" 2>/dev/null && mv "$dedupe.tmp" "$dedupe" 2>/dev/null || true
   done <<<"$listing"
   # Unfurl each newly blocked agent's session, and fold away the ones this follower unfurled that
   # aren't blocked any more (by session ID).
   [[ "$COLLAPSE" != 1 ]] || unfurl "$blocked_sids" "$all_blocked"
   # An agent listed not blocked this pass (working, idle, closed) has ended its episode: forget it, so the
-  # same question asked again is a new one. One missing from the listing keeps its marker (a failed worktree
-  # listing must not repeat the report); `done` removes it.
+  # same question asked again is a new one. One missing from the listing, or listed with no status record (a
+  # gap in the reads), keeps its marker (a failed worktree listing must not repeat the report); `done` removes it.
   for f in "$state/blocked"/*; do
     [[ -f "$f" ]] || continue
     name="${f##*/}"
     [[ "$name" != *.key ]] || { rm -f "$f" 2>/dev/null || true; continue; }
     [[ "$blocked_now" != *$'\n'"$name"$'\n'* ]] || continue
     if [[ -z "$listed" ]]; then # every listed agent's name, read once, only when a marker needs it
-      listed="$(jq -r '.ships[] | select(.role == "agent") | .name // "" | tostring' <<<"$ships" 2>/dev/null)" ||
+      listed="$(jq -r '.ships[] | select(.role == "agent" and .status != null) | .name // "" | tostring' <<<"$ships" 2>/dev/null)" ||
         return 0
       listed=$'\n'"$listed"$'\n'
     fi
@@ -406,7 +391,7 @@ find_feed() {
 }
 FEED="${AGENT_HARBOR_BLOCKFEED-$(find_feed)}"
 FEED_STALE_S=10  # a feed beat older than this, or not view=ok, isn't trusted: the follower polls that pass
-FEED_GRACE_S="${AGENT_HARBOR_FEED_GRACE_S:-15}" # how long a feed may go without a good beat (since it started,
+FEED_GRACE_S="${AGENT_HARBOR_FEED_GRACE_S:-5}" # how long a feed may go without a good beat (since it started,
                                                 # or its last good one) before it is stopped and started again
                                                 # (the variable is for tests)
 FEED_STABLE_S=60 # a feed trusted this long resets the restart backoff
@@ -414,7 +399,8 @@ FEED_BACKOFF=(2 4 8 15 30 60) # seconds before the next start, after each failur
 feed_pid="" feed_last_ok=0 feed_next=0 feed_fails=0 feed_ok_since=0
 PROBE_REPLY="blockfeed 1" # what `agent-panel __blockfeed --probe` prints (blockfeed.py's PROBE_REPLY)
 once_dir=""      # where `--once` writes its blocked sessions (follow_inbox makes it)
-detector=""      # which detector the last pass used: stream or poll (the feed's mode), bash; "" before any
+detector=""      # what made the last pass's check: stream or poll (the feed, by its mode), once (`--once`), bash (the
+                 # pure-bash check), waiting (a live feed not yet trusted: no check); "" before any
 
 feed_beat() { # feed_beat <now>: whether the feed's beat is fresh, its pid the child's and view=ok; FEED_MODE = its mode
   local line pid="" at="" view="" mode=""
@@ -432,7 +418,7 @@ feed_beat() { # feed_beat <now>: whether the feed's beat is fresh, its pid the c
 start_feed() { # start_feed <now> <interval>: the feed in the background, when one is set and its backoff is over
   [[ -n "$FEED" && -n "$BEAT" && -z "$feed_pid" ]] && (($1 >= feed_next)) || return 0
   "$FEED" __blockfeed --inbox "$INBOX" --launcher "$LAUNCHER" --root "$PWD" --beat "$FEED_BEAT" \
-    --now "$FEED_NOW" --interval "$2" </dev/null >/dev/null 2>&1 &
+    --now "$FEED_NOW" --interval "$2" --timeout "$(ships_secs "$2")" </dev/null >/dev/null 2>&1 &
   feed_pid=$! feed_last_ok=$1 feed_ok_since=0
 }
 
@@ -490,17 +476,21 @@ run_bounded_bg() { # run_bounded_bg <ticks> <out> <cmd...>: run cmd in the backg
   REPLY="$status"
 }
 
+ships_secs() { # ships_secs <interval>: the bound on one __ships read, in seconds: 10, or 3 intervals when longer
+  awk -v i="$1" 'BEGIN { t = i * 3; print (t < 10 ? 10 : t) }'
+}
+
 once_check() { # once_check <interval>: the follower's own pass, by the feed's rule (`__blockfeed --once`); a once
                # that can't run (not a read failure, which it reports as 3) falls back to the pure-bash check
   local secs
-  secs="$(awk -v i="$1" 'BEGIN { t = i * 3; print (t < 10 ? 10 : t) }')"
+  secs="$(ships_secs "$1")"
   rm -f "$once_dir/now" 2>/dev/null || true
   run_bounded_bg "$((SHIPS_TICKS + 50))" /dev/null env AGENT_SESSION_NO_AUTOSTART=1 "$FEED" __blockfeed --once \
     --inbox "$INBOX" --launcher "$LAUNCHER" --root "$PWD" --now "$once_dir/now" --timeout "$secs"
   case "$REPLY" in
-    0) feed_unfurl "$once_dir/now" ;;
-    3) ;; # Rex couldn't be read: the pass is skipped, as the bash check skips it
-    *) [[ "$stop" != 0 ]] || bash_check ;;
+    0) detector=once; feed_unfurl "$once_dir/now" ;;
+    3) detector=once ;; # Rex couldn't be read: the pass is skipped, as the bash check skips it
+    *) detector=bash; [[ "$stop" != 0 ]] || bash_check ;;
   esac
 }
 
@@ -531,13 +521,16 @@ detect_blocked() { # detect_blocked <interval>: one pass of block detection, by 
       feed_unfurl "$FEED_NOW"
       return 0
     else
-      feed_ok_since=0 # trust lapsed: this pass checks itself; only a feed with no good beat for the grace restarts
-      ((now - feed_last_ok <= FEED_GRACE_S)) || feed_failed "$now"
+      # Not trusted (starting up, or a hiccup). One writer at a time: nothing checks beside a live feed. It gets
+      # FEED_GRACE_S from its start or its last good beat; after that it is stopped first, and this pass checks.
+      feed_ok_since=0
+      if ((now - feed_last_ok <= FEED_GRACE_S)); then detector=waiting; return 0; fi
+      feed_failed "$now"
     fi
   fi
   start_feed "$now" "$1"
-  detector=bash
-  if [[ -n "$FEED" ]]; then once_check "$1"; else bash_check; fi
+  if [[ -n "$feed_pid" ]]; then detector=waiting; return 0; fi # just started: the feed is the writer now
+  if [[ -n "$FEED" ]]; then once_check "$1"; else detector=bash; bash_check; fi
 }
 
 sweep_feed_files() { # remove blockfeed.<pid>.beat and blocked.<pid>.now files whose follower is gone, and the

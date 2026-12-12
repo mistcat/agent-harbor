@@ -40,12 +40,12 @@ while [ $# -gt 0 ]; do
   case "$1" in --beat) beat="$2"; shift 2 ;; --now) now="$2"; shift 2 ;; *) shift ;; esac
 done
 if [ -n "$once" ]; then  # one check: the rc in once-rc (5, can't run, unless set), --now from once-now
-  echo "once" >>"$d/once.log"
+  echo "once" >>"$d/once.log"; echo "once" >>"$d/events.log"
   [ -e "$d/once-now" ] && cp "$d/once-now" "$now"
   exit "$(cat "$d/once-rc" 2>/dev/null || echo 5)"
 fi
 echo "start $$ $all" >>"$d/feed.log"
-trap 'echo "term $$" >>"$d/feed.log"; rm -f "$beat" "$now"; exit 0' TERM INT
+trap 'echo "term $$" >>"$d/feed.log"; echo "term $$" >>"$d/events.log"; rm -f "$beat" "$now"; exit 0' TERM INT
 while :; do
   if [ -e "$d/feed-die" ]; then echo "die $$" >>"$d/feed.log"; exit 3; fi
   if [ ! -e "$d/feed-silent" ]; then
@@ -406,12 +406,27 @@ def test_a_missing_ship_keeps_its_marker_however_long(rig):
     assert rig.stop() == 0
 
 
-def test_the_bash_check_marker_records_episode_and_time(rig):
+def test_the_bash_check_marker_is_the_episode_alone(rig):
     rig.set_ships([ship("a1", "session:s1")])
     rig.start(feed="")
     wait_until(lambda: (rig.state / "blocked" / "a1").exists())
-    lines = (rig.state / "blocked" / "a1").read_text().splitlines()
-    assert lines[0] == "2026-12-07T10:00:00Z" and lines[1].isdigit()
+    assert (rig.state / "blocked" / "a1").read_text() == "2026-12-07T10:00:00Z\n"
+    assert rig.stop() == 0
+
+
+def test_the_bash_check_keeps_the_marker_of_a_ship_with_no_status(rig):
+    """A listed ship with `status: null` is a gap in the reads, not an end (as the feed's rule)."""
+    rig.set_ships([ship("a1", "session:s1")])
+    rig.start(feed="")
+    wait_until(lambda: (rig.state / "blocked" / "a1").exists())
+    gap = ship("a1", "session:s1")
+    gap["status"] = None
+    rig.set_ships([gap])
+    rig.wait_polls(3)
+    assert (rig.state / "blocked" / "a1").exists()
+    rig.set_ships([ship("a1", "session:s1")])
+    rig.wait_polls(3)
+    assert len(reports(rig)) == 1
     assert rig.stop() == 0
 
 
@@ -447,17 +462,34 @@ def test_unset_finds_the_clones_venv(rig):
 
 def test_one_untrusted_beat_after_long_trust_does_not_kill_the_feed(rig):
     """The grace runs from the last good beat, not the feed's start: a feed trusted past the grace window survives a
-    hiccup (that pass checks itself, nothing more)."""
-    rig.start(grace=2)
+    hiccup shorter than the grace (the follower waits it out: no check of its own beside a live feed)."""
+    rig.start(grace=4)
     trusted(rig)
     t0 = time.monotonic()
-    while time.monotonic() - t0 < 3:  # trusted for longer than the grace
+    while time.monotonic() - t0 < 5:  # trusted for longer than the grace
         rig.wait_beats(1)
     rig.ctl("feed-old")  # its beats read old: not trusted
-    wait_until(lambda: rig.beat_of().get("detector") == "bash")
+    wait_until(lambda: rig.beat_of().get("detector") == "waiting")
     rig.unctl("feed-old")
     wait_until(lambda: rig.beat_of().get("detector") == "stream")
     assert len(rig.starts()) == 1 and not [l for l in rig.feed_log() if l.startswith("term ")]
+    assert rig.ships_calls() == 0 and rig._lines("once.log") == []  # nothing checked beside it
+    assert rig.stop() == 0
+
+
+def test_nothing_checks_beside_a_live_untrusted_feed_and_it_is_stopped_first(rig):
+    """One writer at a time: while a feed it doesn't trust lives, the follower runs neither --once nor the bash
+    check; when the grace is over it stops the feed, and only then checks."""
+    rig.ctl("feed-view", "none\n")
+    rig.ctl("once-rc", "0\n")
+    rig.start(grace=3)
+    wait_until(lambda: list(rig.state.glob("blockfeed.*.beat")))
+    wait_until(lambda: rig.beat_of().get("detector") == "waiting")
+    assert rig._lines("once.log") == [] and rig.ships_calls() == 0
+    wait_until(lambda: rig._lines("once.log"), timeout=WAIT_S + 5)
+    events = rig._lines("events.log")
+    first = int(rig.starts()[0].split()[1])
+    assert events[0] == f"term {first}" and events[1] == "once", events  # stopped first, then checked
     assert rig.stop() == 0
 
 
