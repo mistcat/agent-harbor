@@ -70,7 +70,7 @@ def rex_mark(snap: Snapshot) -> str:
 def inbox_mark(snap: Snapshot, short: bool = False, hint: bool = False) -> Text:
     """The header's inbox follower mark (Snapshot.inbox_watching): empty when the snapshot has none. `short` leaves
     out the words after the dot; `hint` adds which detector a watching follower's last block check used
-    (Snapshot.inbox_detector: `(stream)`, `(poll)` or `(bash)`), when it names one."""
+    (Snapshot.inbox_detector: `(stream)`, `(poll)`, `(once)`, `(bash)` or `(waiting)`), when it names one."""
     if snap.inbox_watching is None:
         return Text("")
     t = Text(" · inbox ")

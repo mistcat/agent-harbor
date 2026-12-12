@@ -56,7 +56,7 @@ def read_bounded(path: Path, limit: int) -> bytes | None:
         return None
 
 
-DETECTORS = ("stream", "poll", "bash")  # what made the follower's last block check (bin/agent-session-inbox)
+DETECTORS = ("stream", "poll", "once", "bash", "waiting")  # what made the follower's last block check (bin/agent-session-inbox)
 
 
 def read_heartbeat(path: Path) -> dict | None:

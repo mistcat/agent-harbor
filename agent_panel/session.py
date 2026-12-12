@@ -156,7 +156,7 @@ class Snapshot:
     rex_expected: bool = False  # Rex should be answering: the panel runs in Rex, or has read it before (set by Fleet)
     rex_fresh_s: float | None = None  # a read up to this old still decides state, and isn't stale (set by Fleet)
     inbox_watching: bool | None = None  # a controller's inbox follower beats; None: no mark (set by Fleet)
-    inbox_detector: str | None = None  # a watching follower's last block check: stream, poll or bash (set by Fleet)
+    inbox_detector: str | None = None  # a watching follower's last block check: stream, poll, once, bash or waiting (Fleet)
     todo: tuple[dict, ...] | None = None  # a controller's asks from todo.json ({"id", "line", "added_at"}) (set by Fleet)
     todo_stale: bool = False  # the last read of todo.json failed after a good one: `todo` may be out of date (Fleet)
     # A controller's fleet queue (`queue --json`): the last good view, UNREAD once a read was tried and none is good in

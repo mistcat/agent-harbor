@@ -493,3 +493,11 @@ def test_the_hint_is_the_first_thing_to_drop():
     one_short = fit_header(P, hinted("stream"), len(full) - 1).plain
     assert one_short == FULL + " · inbox ● watching"  # the hint went; every part stayed
     assert fit_header(P, hinted("poll"), 12).plain == "a… · inbox ●"
+
+
+def test_once_and_waiting_are_known_detectors(tmp_path):
+    p = tmp_path / "hb"
+    for d in ("once", "waiting"):
+        p.write_text(f"pid=1\nat=5\ninterval=2\ndetector={d}\n")
+        assert read_heartbeat(p)["detector"] == d
+    assert inbox_mark(hinted("once"), hint=True).plain == " · inbox ● watching (once)"
