@@ -17,12 +17,26 @@
 # inbox report like the Stop hook's, then records the episode: its Rex updated_at in
 # <state>/blocked/<name>. One report per time Claude reports it's blocked: a record whose updated_at
 # differs from the stored one is a new episode (even with the same question); an episode's marker is
-# removed when a pass sees that agent not blocked (or gone). A stale <name>.key (an earlier scheme) is
+# removed when a pass lists that agent not blocked (working, idle, closed); one missing from a listing keeps
+# its marker (a failed worktree listing must not repeat the report) until FORGET_AFTER (20) listings in a
+# row have missed it. A stale <name>.key (an earlier scheme) is
 # deleted when seen. Report first, record second: an interrupt can only repeat a report, never lose
 # one. The report prints in the same pass. A failed call (Rex down, say) or one slower than 10 seconds or 3 intervals skips the check
 # for that pass, silently. Plain `inbox`, --wait, --peek and --count don't poll Rex: they only read the
 # inbox, and see these reports as files like any other. (Every form still needs Rex once, before this
 # script starts: bin/agent-session checks the server and resolves the config and inbox path in Lua.)
+#
+# The block feed (feat-9). With a heartbeat path (below), `--follow` also starts the block feed as its child:
+# `agent-panel __blockfeed` (agent_panel/blockfeed.py; the agent-panel of the launcher's own install, else on
+# PATH; AGENT_HARBOR_BLOCKFEED names another command, and set but empty turns the feed off). The feed makes the
+# check above from the panel's Rex event stream (polling `__ships` itself while the stream is down), by the
+# panel's own episode rule, and writes the same reports and markers. Each pass the follower reads the feed's beat,
+# <state>/blockfeed.<pid>.beat. While its pid is the child's, it is under FEED_STALE_S (10 s) old and it says
+# view=ok, the follower trusts the feed: it skips its own `__ships` call and unfurls from the feed's blocked
+# sessions (<state>/blocked.<pid>.now). Otherwise that same pass polls as above. A feed that exits, or has no
+# good beat FEED_GRACE_S (15 s) after it started, is stopped (SIGTERM, SIGKILL a second later) and started again
+# after 2, 4, 8, 15, 30, then every 60 s (back to 2 s once a feed has been trusted for a minute). The follower's
+# end stops the feed and removes both files; files a killed follower left are swept by the next one.
 #
 # With COLLAPSE_AGENTS=1 (the default, also when AGENT_SESSION_COLLAPSE_AGENTS is unset; bin/agent-session
 # passes the key for --follow), `--follow` also unfurls a blocked agent in the Rex app's sidebar, where
@@ -47,7 +61,9 @@
 # <state>/inbox.heartbeat, whatever the inbox. bin/agent-session gets that path from the Lua config (the
 # panel gets the same one from `__ships --json`), so the rule lives in one place; without it (an absolute
 # path) the follower writes no beat. It holds four lines: pid=<the follower's pid>, at=<epoch seconds>,
-# interval=<--interval>, inbox=<the inbox it watches, absolute, trailing slashes dropped>. Every follower of
+# interval=<--interval>, inbox=<the inbox it watches, absolute, trailing slashes dropped>; from the second pass a
+# fifth, detector=<stream|poll|bash>: what made the last pass's block check (the feed on its stream, the feed
+# polling, or this script's own poll). Every follower of
 # a state dir writes the same file, so the panel reads it as watching only when that inbox is its own. The
 # write is a temp file, <heartbeat>.<pid>.tmp, then mv. A write that fails is skipped silently and changes
 # nothing else. The file stays when the follower exits: the panel judges the pid in it and the beat's age,
@@ -325,7 +341,7 @@ get_ships() { # get_ships: REPLY = `agent-session __ships --json`, or fail (erro
 }
 
 report_blocked() { # one pass: an inbox report for each agent newly blocked in Rex (see the header)
-  local ships state listing name updated sid dedupe seen f blocked_now=$'\n' blocked_sids=$'\n' all_blocked=$'\n'
+  local ships state listing listed="" name updated sid dedupe seen f blocked_now=$'\n' blocked_sids=$'\n' all_blocked=$'\n'
   get_ships || return 0
   ships="$REPLY"
   state="$(jq -r '.state // empty' <<<"$ships" 2>/dev/null)" || return 0
@@ -356,13 +372,135 @@ report_blocked() { # one pass: an inbox report for each agent newly blocked in R
   # Unfurl each newly blocked agent's session, and fold away the ones this follower unfurled that
   # aren't blocked any more (by session ID).
   [[ "$COLLAPSE" != 1 ]] || unfurl "$blocked_sids" "$all_blocked"
-  # An agent not blocked this pass (working, idle, closed or gone) has ended its episode: forget it, so
-  # the same question asked again is a new one.
+  # An agent listed not blocked this pass (working, idle, closed) has ended its episode: forget it, so the
+  # same question asked again is a new one. One missing from the listing keeps its marker (a failed worktree
+  # listing must not repeat the report), until it has been missing FORGET_AFTER passes in a row.
+  local kept=$'\n' n
   for f in "$state/blocked"/*; do
     [[ -f "$f" ]] || continue
     name="${f##*/}"
     [[ "$name" != *.key ]] || { rm -f "$f" 2>/dev/null || true; continue; }
-    [[ "$blocked_now" == *$'\n'"$name"$'\n'* ]] || rm -f "$f" 2>/dev/null || true
+    [[ "$blocked_now" != *$'\n'"$name"$'\n'* ]] || continue
+    if [[ -z "$listed" ]]; then # every listed agent's name, read once, only when a marker needs it
+      listed="$(jq -r '.ships[] | select(.role == "agent") | .name // "" | tostring' <<<"$ships" 2>/dev/null)" ||
+        return 0
+      listed=$'\n'"$listed"$'\n'
+    fi
+    if [[ "$listed" == *$'\n'"$name"$'\n'* ]]; then rm -f "$f" 2>/dev/null || true; continue; fi
+    absent_of "$name"
+    n=$((REPLY + 1))
+    if ((n >= FORGET_AFTER)); then rm -f "$f" 2>/dev/null || true; else kept+="$name"$'\t'"$n"$'\n'; fi
+  done
+  absent="$kept"
+}
+
+FORGET_AFTER=20 # passes a blocked agent may be missing from the listing before its marker goes (episodes.py's)
+absent=$'\n'    # "<name>\t<n>": markers whose agent the last n listings missed
+
+absent_of() { # absent_of <name>: REPLY = the listings in a row that missed it
+  local line
+  REPLY=0
+  while IFS= read -r line; do
+    [[ "${line%%$'\t'*}" != "$1" || -z "$line" ]] || REPLY="${line#*$'\t'}"
+  done <<<"$absent"
+}
+
+# The block feed (agent-panel __blockfeed, agent_panel/blockfeed.py): see the header. AGENT_HARBOR_BLOCKFEED names
+# its command (tests, a checkout); set but empty, there is no feed. Unset: the agent-panel of the launcher's own
+# install (beside it in a venv's bin/, or the clone's .venv), else the one on PATH.
+find_feed() {
+  local d="${LAUNCHER%/*}" f
+  for f in "$d/agent-panel" "$d/../.venv/bin/agent-panel"; do
+    [[ -x "$f" ]] && { echo "$f"; return 0; }
+  done
+  command -v agent-panel 2>/dev/null || true
+}
+FEED="${AGENT_HARBOR_BLOCKFEED-$(find_feed)}"
+FEED_STALE_S=10  # a feed beat older than this, or not view=ok, isn't trusted: the follower polls that pass
+FEED_GRACE_S="${AGENT_HARBOR_FEED_GRACE_S:-15}" # how long a started feed may go without a good beat before it
+                                                # is stopped and started again (the variable is for tests)
+FEED_STABLE_S=60 # a feed trusted this long resets the restart backoff
+FEED_BACKOFF=(2 4 8 15 30 60) # seconds before the next start, after each failure in a row (the last repeats)
+feed_pid="" feed_started=0 feed_next=0 feed_fails=0 feed_ok_since=0
+detector=""      # which detector the last pass used: stream or poll (the feed's mode), bash; "" before any
+
+feed_beat() { # feed_beat <now>: whether the feed's beat is fresh, its pid the child's and view=ok; FEED_MODE = its mode
+  local line pid="" at="" view="" mode=""
+  [[ -f "$FEED_BEAT" ]] || return 1
+  while IFS= read -r line; do
+    case "$line" in
+      pid=*) pid="${line#pid=}" ;; at=*) at="${line#at=}" ;; view=*) view="${line#view=}" ;; mode=*) mode="${line#mode=}" ;;
+    esac
+  done <"$FEED_BEAT" 2>/dev/null || return 1
+  [[ "$pid" == "$feed_pid" && "$view" == ok && "$at" =~ ^[0-9]+$ ]] || return 1
+  (($1 - at <= FEED_STALE_S && at - $1 <= 5)) || return 1
+  FEED_MODE="$mode"
+}
+
+start_feed() { # start_feed <now> <interval>: the feed in the background, when one is set and its backoff is over
+  [[ -n "$FEED" && -n "$BEAT" && -z "$feed_pid" ]] && (($1 >= feed_next)) || return 0
+  "$FEED" __blockfeed --inbox "$INBOX" --launcher "$LAUNCHER" --root "$PWD" --beat "$FEED_BEAT" \
+    --now "$FEED_NOW" --interval "$2" </dev/null >/dev/null 2>&1 &
+  feed_pid=$! feed_started=$1 feed_ok_since=0
+}
+
+stop_feed() { # stop the feed: SIGTERM (it finishes a report it started), then SIGKILL after a second
+  [[ -n "$feed_pid" ]] || return 0
+  local n=0
+  kill -TERM "$feed_pid" 2>/dev/null || true
+  while kill -0 "$feed_pid" 2>/dev/null && ((n < 10)); do sleep 0.1; n=$((n + 1)); done
+  kill -KILL "$feed_pid" 2>/dev/null || true
+  wait "$feed_pid" 2>/dev/null || true
+  feed_pid=""
+  rm -f "$FEED_BEAT" "$FEED_NOW" 2>/dev/null || true
+}
+
+feed_failed() { # feed_failed <now>: the feed exited or went stale: stopped, and started again after a backoff
+  local i=$((feed_fails < ${#FEED_BACKOFF[@]} ? feed_fails : ${#FEED_BACKOFF[@]} - 1))
+  stop_feed
+  feed_next=$(($1 + ${FEED_BACKOFF[$i]}))
+  feed_fails=$((feed_fails + 1))
+}
+
+feed_unfurl() { # unfurl from the feed's blocked sessions (its --now file); none to read: no change this pass
+  local line sids=$'\n' all=$'\n'
+  [[ "$COLLAPSE" == 1 && -f "$FEED_NOW" ]] || return 0
+  while IFS= read -r line; do
+    case "$line" in
+      "unfurl "*) sids+="${line#unfurl }"$'\n' ;; "blocked "*) all+="${line#blocked }"$'\n' ;;
+    esac
+  done <"$FEED_NOW" 2>/dev/null || return 0
+  unfurl "$sids" "$all"
+}
+
+detect_blocked() { # detect_blocked <interval>: one pass of block detection, by the feed while it is trusted, else here
+  local now
+  now="$(date +%s)"
+  if [[ -n "$feed_pid" ]]; then
+    if ! kill -0 "$feed_pid" 2>/dev/null; then
+      feed_failed "$now"
+    elif feed_beat "$now"; then
+      ((feed_ok_since > 0)) || feed_ok_since="$now"
+      ((now - feed_ok_since < FEED_STABLE_S)) || feed_fails=0
+      [[ "$FEED_MODE" == stream ]] && detector=stream || detector=poll
+      feed_unfurl
+      return 0
+    elif ((now - feed_started > FEED_GRACE_S)); then
+      feed_failed "$now"
+    fi
+  fi
+  start_feed "$now" "$1"
+  detector=bash
+  report_blocked
+}
+
+sweep_feed_files() { # remove blockfeed.<pid>.beat and blocked.<pid>.now files whose follower is gone; never fails
+  local f pid
+  for f in "$BEAT_DIR"/blockfeed.*.beat "$BEAT_DIR"/blocked.*.now; do
+    [[ -f "$f" ]] || continue
+    pid="${f%.*}"
+    pid="${pid##*.}"
+    if gone "$pid"; then rm -f "$f" 2>/dev/null || true; fi
   done
 }
 
@@ -370,14 +508,18 @@ BEAT="${AGENT_SESSION_HEARTBEAT:-}" # the heartbeat file, from bin/agent-session
 [[ "$BEAT" == /?* ]] || BEAT=""
 BEAT_DIR="${BEAT%/*}" # its directory, made once by follow_inbox
 BEAT_DIR="${BEAT_DIR:-/}"
+FEED_BEAT="$BEAT_DIR/blockfeed.$$.beat" # the feed's beat and blocked sessions (blockfeed.py), beside the heartbeat
+FEED_NOW="$BEAT_DIR/blocked.$$.now"
+[[ -n "$FEED" ]] && command -v "$FEED" >/dev/null 2>&1 || FEED="" # a command that isn't there: no feed
 WATCHED="$INBOX" # the inbox as the beat names it: absolute, without trailing slashes
 [[ "$WATCHED" == /* ]] || WATCHED="$PWD/$WATCHED"
 while [[ "$WATCHED" == */ && "$WATCHED" != / ]]; do WATCHED="${WATCHED%/}"; done
 
 beat() { # beat <interval>: write the heartbeat (see the header), atomically; never fails, never prints
   [[ -n "$BEAT" ]] || return 0
-  local tmp="$BEAT.$$.tmp"
-  { printf 'pid=%s\nat=%s\ninterval=%s\ninbox=%s\n' "$$" "$(date +%s)" "$1" "$WATCHED" >"$tmp" &&
+  local tmp="$BEAT.$$.tmp" extra=""
+  [[ -z "$detector" ]] || extra="detector=$detector"$'\n'
+  { printf 'pid=%s\nat=%s\ninterval=%s\ninbox=%s\n%s' "$$" "$(date +%s)" "$1" "$WATCHED" "$extra" >"$tmp" &&
       mv -f "$tmp" "$BEAT" || rm -f "$tmp"; } 2>/dev/null || true
 }
 
@@ -423,13 +565,14 @@ follow_inbox() { # follow_inbox <interval>: print reports as they land until SIG
     mkdir -p "$BEAT_DIR" 2>/dev/null || true # for the heartbeat; a failure only means no beats
     sweep_beat_temps "$BEAT"
     sweep_old_beat
+    sweep_feed_files
   fi
   if [[ "$COLLAPSE" == 1 ]]; then
     jobdir="$(mktemp -d "${TMPDIR:-/tmp}/agent-session-app.XXXXXX")" || COLLAPSE=0
   fi
   while [[ "$stop" == 0 ]]; do
     beat "$interval"
-    report_blocked || true
+    detect_blocked "$interval" || true
     [[ "$stop" == 0 ]] || break # a stopping follower claims nothing more
     print_inbox
     [[ "$stop" == 0 ]] || break
@@ -445,6 +588,7 @@ follow_inbox() { # follow_inbox <interval>: print reports as they land until SIG
       n=$((n + 1))
     done
   done
+  stop_feed # the feed goes with the follower
   # Calls still running finish on their own (bounded); their results have nowhere to go.
   [[ -z "$jobdir" ]] || rm -rf "$jobdir" 2>/dev/null || true
 }

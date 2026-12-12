@@ -93,6 +93,7 @@ def make_world(tmp_path, rex_server, fakes):
         "XDG_STATE_HOME": str(state),
         "SHELL": "/bin/sh",
         "LANG": "en_US.UTF-8",
+        "AGENT_HARBOR_BLOCKFEED": "",  # no block feed unless a test names one (tests/conftest.py no_block_feed)
     }
 
     class W:

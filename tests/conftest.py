@@ -15,6 +15,14 @@ def world(tmp_path, rex_server, fakes):  # noqa: F811
 
 
 @pytest.fixture(autouse=True)
+def no_block_feed(monkeypatch):
+    """A follower a test starts runs without the block feed (feat-9) unless the test names one: otherwise it would find
+    the installed agent-panel and read the user's real Rex server. Tests that build their env from scratch set it too
+    (tests/test_outcomes.py make_world)."""
+    monkeypatch.setenv("AGENT_HARBOR_BLOCKFEED", "")
+
+
+@pytest.fixture(autouse=True)
 def no_stream_on_the_real_rex(monkeypatch):
     """Tripwire: a RexLive built with the default `rex` (from PATH) would open an event stream on the user's real Rex
     server. In tests that lookup finds nothing, so only a test passing a private server's shim gets a stream."""

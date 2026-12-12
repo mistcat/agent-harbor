@@ -1,0 +1,359 @@
+"""The inbox follower with its block feed (feat-9): a copy of bin/agent-session-inbox beside a fake `agent-session`
+(as tests/test_follower_app.py's, logging each `__ships` call) and a stub feed named by AGENT_HARBOR_BLOCKFEED.
+
+The stub writes the --beat and --now files the real feed (agent_panel/blockfeed.py) writes, steered by control files
+beside it: feed-mode (stream|poll), feed-view (ok|none), feed-now (the --now contents), feed-old (beats 100 s old),
+feed-silent (alive, no beats), feed-die (exit 3). It logs `start`, `term` and `die` lines to feed.log. No Rex server is
+involved: the follower's choice between the feed and its own `__ships` poll is what is under test."""
+import json
+import os
+import queue
+import shutil
+import signal
+import subprocess
+import threading
+import time
+from pathlib import Path
+
+import pytest
+from tests.helpers import WAIT_S, wait_until
+
+INBOX_SCRIPT = Path(__file__).resolve().parent.parent / "bin" / "agent-session-inbox"
+
+FAKE_LAUNCHER = r"""#!/bin/sh
+d="$(cd "$(dirname "$0")" && pwd)"
+case "$1" in
+  __ships) echo ships >>"$d/ships.log"; cat "$d/ships.json" ;;
+  __app) echo "$2 $3" >>"$d/app.log"; exit 0 ;;
+  *) exit 2 ;;
+esac
+"""
+
+STUB_FEED = r"""#!/bin/sh
+d="$(cd "$(dirname "$0")" && pwd)"
+echo "start $$ $*" >>"$d/feed.log"
+beat="" now=""
+while [ $# -gt 0 ]; do
+  case "$1" in --beat) beat="$2"; shift 2 ;; --now) now="$2"; shift 2 ;; *) shift ;; esac
+done
+trap 'echo "term $$" >>"$d/feed.log"; rm -f "$beat" "$now"; exit 0' TERM INT
+while :; do
+  if [ -e "$d/feed-die" ]; then echo "die $$" >>"$d/feed.log"; exit 3; fi
+  if [ ! -e "$d/feed-silent" ]; then
+    at=$(date +%s); [ -e "$d/feed-old" ] && at=$((at - 100))
+    mode=$(cat "$d/feed-mode" 2>/dev/null || echo stream); view=$(cat "$d/feed-view" 2>/dev/null || echo ok)
+    printf 'pid=%s\nat=%s\nmode=%s\nview=%s\n' "$$" "$at" "$mode" "$view" >"$beat.t" && mv "$beat.t" "$beat"
+    if [ -e "$d/feed-now" ]; then cp "$d/feed-now" "$now.t" && mv "$now.t" "$now"; fi
+  fi
+  sleep 0.3 &
+  wait $!
+done
+"""
+
+
+class Rig:
+    def __init__(self, tmp):
+        self.dir = tmp / "bin"
+        self.dir.mkdir()
+        shutil.copy(INBOX_SCRIPT, self.dir / "agent-session-inbox")
+        for name, body in (("agent-session", FAKE_LAUNCHER), ("feed", STUB_FEED)):
+            (self.dir / name).write_text(body)
+            (self.dir / name).chmod(0o755)
+        self.state = tmp / "state"
+        self.state.mkdir()
+        self.inbox = tmp / "inbox"
+        self.inbox.mkdir()
+        self.beat = self.state / "inbox.heartbeat"
+        self.set_ships([])
+        self.proc = None
+        self.lines = queue.Queue()
+
+    def set_ships(self, ships):
+        tmp = self.dir / "ships.json.tmp"
+        tmp.write_text(json.dumps({"state": str(self.state), "ships": ships}))
+        tmp.rename(self.dir / "ships.json")
+
+    def ctl(self, name, text=""):
+        (self.dir / name).write_text(text)
+
+    def unctl(self, name):
+        (self.dir / name).unlink(missing_ok=True)
+
+    def _lines(self, name):
+        p = self.dir / name
+        return p.read_text().splitlines() if p.exists() else []
+
+    def ships_calls(self):
+        return len(self._lines("ships.log"))
+
+    def feed_log(self):
+        return self._lines("feed.log")
+
+    def app_log(self):
+        return self._lines("app.log")
+
+    def starts(self):
+        return [line for line in self.feed_log() if line.startswith("start ")]
+
+    def beat_of(self):
+        try:
+            return dict(line.split("=", 1) for line in self.beat.read_text().splitlines())
+        except FileNotFoundError:
+            return {}
+
+    def start(self, feed="stub", collapse="1", grace=None, beat=True):
+        env = {k: v for k, v in os.environ.items() if not k.startswith("AGENT_SESSION_")}
+        env["AGENT_HARBOR_BLOCKFEED"] = str(self.dir / "feed") if feed == "stub" else feed
+        env["AGENT_SESSION_COLLAPSE_AGENTS"] = collapse
+        if beat:
+            env["AGENT_SESSION_HEARTBEAT"] = str(self.beat)
+        if grace is not None:
+            env["AGENT_HARBOR_FEED_GRACE_S"] = str(grace)
+        self.proc = subprocess.Popen([str(self.dir / "agent-session-inbox"), str(self.inbox), "--follow",
+                                      "--interval", "0.2"], env=env, stdout=subprocess.PIPE,
+                                     stderr=subprocess.PIPE, text=True, cwd=self.dir)
+        threading.Thread(target=lambda: [self.lines.put(l) for l in self.proc.stdout], daemon=True).start()
+
+    def stop(self):
+        self.proc.send_signal(signal.SIGTERM)
+        return self.proc.wait(timeout=10)
+
+
+@pytest.fixture
+def rig(tmp_path):
+    r = Rig(tmp_path)
+    yield r
+    if r.proc and r.proc.poll() is None:
+        r.proc.kill()
+        r.proc.wait()
+    for line in r.starts():  # no stub left behind, whatever the test did
+        pid = int(line.split()[1])
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
+
+
+def ship(name, sid, state="blocked", updated="2026-12-07T10:00:00Z"):
+    status = {"state": state, "kind": "question", "msg": "Go?"}
+    if updated is not None:
+        status["updated_at"] = updated
+    return {"name": name, "role": "agent", "open": True, "session_id": sid, "status": status}
+
+
+def reports(rig):
+    return sorted(p.name for p in [*rig.inbox.glob("a*"), *(rig.inbox / "read").glob("a*")])
+
+
+def alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    return subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()[:1] \
+        not in ("", "Z")
+
+
+def feed_beating(rig):
+    """Wait until the feed has written beats for a few passes: a block set after this is seen by a pass that judged
+    the feed, not by the first pass (which polls before any beat exists)."""
+    wait_until(lambda: list(rig.state.glob("blockfeed.*.beat")))
+    time.sleep(0.8)
+
+
+def trusted(rig):
+    """Wait until the follower trusts the feed: its heartbeat names the feed's detector."""
+    wait_until(lambda: rig.beat_of().get("detector") in ("stream", "poll"))
+
+
+# ---- a healthy feed: the follower stops polling, names the detector, unfurls from --now --------------------
+
+def test_a_trusted_feed_replaces_the_poll(rig):
+    rig.set_ships([ship("a1", "session:s1")])  # a poll would report this: the feed (a stub) never does
+    rig.start()
+    trusted(rig)
+    assert rig.beat_of()["detector"] == "stream"
+    calls = rig.ships_calls()
+    time.sleep(1.5)  # several passes
+    assert rig.ships_calls() == calls  # no __ships call while the feed is trusted
+    (start,) = rig.starts()
+    args = start.split()
+    assert args[2] == "__blockfeed" and "--inbox" in args and "--launcher" in args and "--root" in args
+    assert args[args.index("--interval") + 1] == "0.2"
+    assert rig.stop() == 0
+
+
+def test_the_feeds_poll_mode_is_named(rig):
+    rig.ctl("feed-mode", "poll\n")
+    rig.start()
+    wait_until(lambda: rig.beat_of().get("detector") == "poll")
+    assert rig.stop() == 0
+
+
+def test_unfurl_and_collapse_follow_the_feeds_blocked_sessions(rig):
+    rig.ctl("feed-now", "unfurl session:s1\nblocked session:s1\nblocked session:s2\n")
+    rig.start()
+    wait_until(lambda: "expand session:s1" in rig.app_log())
+    assert "expand session:s2" not in rig.app_log()  # blocked, but not one to unfold (no report-able name)
+    rig.ctl("feed-now", "")
+    wait_until(lambda: "collapse session:s1" in rig.app_log())
+    assert rig.stop() == 0
+
+
+def test_no_now_file_changes_nothing(rig):
+    """A trusted feed whose --now file is missing for a pass must not read as "nothing blocked" (a collapse)."""
+    rig.ctl("feed-now", "unfurl session:s1\nblocked session:s1\n")
+    rig.start()
+    wait_until(lambda: "expand session:s1" in rig.app_log())
+    rig.unctl("feed-now")
+    (rig.state / f"blocked.{rig.proc.pid}.now").unlink()
+    time.sleep(1)
+    assert "collapse session:s1" not in rig.app_log()
+    assert rig.stop() == 0
+
+
+# ---- the fallback: killed, dying, stale, blind, missing ------------------------------------------------------
+
+def test_a_killed_feed_falls_back_to_the_poll_and_is_started_again(rig):
+    rig.start()
+    trusted(rig)
+    pid = int(rig.starts()[0].split()[1])
+    os.kill(pid, signal.SIGKILL)
+    rig.set_ships([ship("a1", "session:s1")])
+    wait_until(lambda: reports(rig) == ["a1-" + reports(rig)[0].split("-", 1)[1]] if reports(rig) else False)
+    assert rig.beat_of().get("detector") in ("bash", "stream")  # bash while it polled; the feed once back
+    wait_until(lambda: len(rig.starts()) == 2, timeout=WAIT_S + 5)  # after the first backoff (2 s)
+    trusted(rig)
+    assert len(reports(rig)) == 1  # reported once, by the poll
+    assert rig.stop() == 0
+
+
+def test_a_feed_that_keeps_dying_is_restarted_with_backoff(rig):
+    rig.ctl("feed-die")
+    rig.set_ships([ship("a1", "session:s1")])
+    rig.start()
+    wait_until(lambda: reports(rig))  # the poll reports meanwhile
+    time.sleep(7)
+    # Starts at 0, ~2, ~6 s (backoff 2 then 4): never one per pass.
+    assert 2 <= len(rig.starts()) <= 4
+    assert rig.beat_of().get("detector") == "bash"
+    assert rig.stop() == 0
+
+
+def test_a_stale_beat_falls_back_at_once_and_is_restarted_after_the_grace(rig):
+    rig.ctl("feed-old")
+    rig.start(grace=5)
+    feed_beating(rig)
+    rig.set_ships([ship("a1", "session:s1")])
+    wait_until(lambda: reports(rig))  # the beat is never trusted: the poll reports
+    first = int(rig.starts()[0].split()[1])
+    wait_until(lambda: f"term {first}" in rig.feed_log(), timeout=WAIT_S + 5)  # stopped after the grace
+    wait_until(lambda: len(rig.starts()) >= 2, timeout=WAIT_S + 5)
+    assert not alive(first)
+    assert rig.stop() == 0
+
+
+def test_a_silent_feed_is_stopped_after_the_grace(rig):
+    rig.start(grace=2)
+    trusted(rig)
+    rig.ctl("feed-silent")
+    first = int(rig.starts()[0].split()[1])
+    wait_until(lambda: rig.beat_of().get("detector") == "bash", timeout=WAIT_S + 5)  # stale after FEED_STALE_S
+    wait_until(lambda: f"term {first}" in rig.feed_log(), timeout=WAIT_S + 5)
+    assert rig.stop() == 0
+
+
+def test_a_blind_feed_is_not_trusted(rig):
+    rig.ctl("feed-view", "none\n")
+    rig.start()
+    feed_beating(rig)
+    rig.set_ships([ship("a1", "session:s1")])
+    wait_until(lambda: reports(rig))
+    wait_until(lambda: rig.beat_of().get("detector") == "bash")  # the beat after the pass that reported
+    assert rig.stop() == 0
+
+
+def test_a_missing_feed_command_is_the_plain_poll(rig):
+    rig.set_ships([ship("a1", "session:s1")])
+    rig.start(feed=str(rig.dir / "no-such-feed"))
+    wait_until(lambda: reports(rig))
+    wait_until(lambda: rig.beat_of().get("detector") == "bash")
+    assert rig.feed_log() == []
+    assert rig.stop() == 0
+    assert rig.proc.stderr.read() == ""
+
+
+def test_an_empty_switch_means_no_feed(rig):
+    rig.start(feed="")
+    wait_until(lambda: rig.beat_of().get("detector") == "bash")
+    assert rig.feed_log() == []
+    assert rig.stop() == 0
+
+
+def test_no_heartbeat_path_means_no_feed(rig):
+    rig.set_ships([ship("a1", "session:s1")])
+    rig.start(beat=False)
+    wait_until(lambda: reports(rig))
+    time.sleep(0.5)
+    assert rig.feed_log() == []
+    assert rig.stop() == 0
+
+
+# ---- the follower's end takes the feed with it -----------------------------------------------------------------
+
+def test_sigterm_stops_the_feed_and_removes_its_files(rig):
+    rig.ctl("feed-now", "")
+    rig.start()
+    trusted(rig)
+    pid = int(rig.starts()[0].split()[1])
+    assert rig.stop() == 0
+    assert f"term {pid}" in rig.feed_log()
+    assert not alive(pid)
+    assert list(rig.state.glob("blockfeed.*")) == [] and list(rig.state.glob("blocked.*.now")) == []
+
+
+def test_a_stuck_feed_is_killed_when_the_follower_stops(rig):
+    stubborn = STUB_FEED.replace("trap 'echo \"term $$\" >>\"$d/feed.log\"; rm -f \"$beat\" \"$now\"; exit 0' TERM INT",
+                                 "trap '' TERM INT")
+    (rig.dir / "feed").write_text(stubborn)
+    rig.start()
+    trusted(rig)
+    pid = int(rig.starts()[0].split()[1])
+    assert rig.stop() == 0
+    wait_until(lambda: not alive(pid))
+
+
+def test_files_of_a_gone_follower_are_swept_at_start(rig):
+    dead = subprocess.Popen(["true"])
+    dead.wait()
+    for name in (f"blockfeed.{dead.pid}.beat", f"blocked.{dead.pid}.now"):
+        (rig.state / name).write_text("x\n")
+    rig.start(feed="")
+    wait_until(lambda: not list(rig.state.glob(f"*.{dead.pid}.*")))
+    assert rig.stop() == 0
+
+
+# ---- the poll's absent-listing fix (the feed's rule, in the fallback too) ------------------------------------
+
+def test_a_ship_missing_from_one_listing_keeps_its_marker_in_the_poll(rig):
+    rig.set_ships([ship("a1", "session:s1")])
+    rig.start(feed="")
+    wait_until(lambda: len(reports(rig)) == 1)
+    rig.set_ships([])  # a listing without a1 (a failed worktree listing)
+    time.sleep(1)
+    assert (rig.state / "blocked" / "a1").exists()
+    rig.set_ships([ship("a1", "session:s1")])
+    time.sleep(1)
+    assert len(reports(rig)) == 1  # not reported again
+    rig.set_ships([ship("a1", "session:s1", state="working")])
+    wait_until(lambda: not (rig.state / "blocked" / "a1").exists())  # listed, not blocked: the episode is over
+    assert rig.stop() == 0
+
+
+def test_a_ship_gone_for_forget_after_passes_loses_its_marker(rig):
+    rig.set_ships([ship("a1", "session:s1")])
+    rig.start(feed="")
+    wait_until(lambda: (rig.state / "blocked" / "a1").exists())
+    rig.set_ships([])
+    wait_until(lambda: not (rig.state / "blocked" / "a1").exists(), timeout=WAIT_S + 10)  # 20 passes of 0.2 s+
+    assert rig.stop() == 0

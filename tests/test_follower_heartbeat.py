@@ -107,7 +107,9 @@ def test_the_beat_is_replaced_atomically(rig):
     first = old.read_text()
     wait_until(lambda: os.stat(hb).st_ino != os.stat(old).st_ino)  # a later pass renamed a new file over it
     assert old.read_text() == first  # the old file was never rewritten in place
-    assert set(beat_of(hb)) == {"pid", "at", "interval", "inbox"}
+    beat = beat_of(hb)
+    assert set(beat) == {"pid", "at", "interval", "inbox", "detector"}  # a later pass: it names its detector
+    assert beat["detector"] == "bash"  # no block feed (tests/conftest.py no_block_feed): the follower's own poll
     p.send_signal(signal.SIGTERM)
     p.wait(timeout=5)
     assert not [f for f in rig.state.iterdir() if f.name.endswith(".tmp")]
