@@ -27,7 +27,8 @@ def compose_harbor(agents: list[Agent], boats: dict[str, Boat], width: int, heig
     gate), the ships as compose_lifted draws them, the cannon's shots and flash over them, then the weather onto
     their blank cells. The gulls, then the pennants, then the lighthouse go onto the cells still blank, with or without
     weather. `lab`: the frame's lanes.labelled, when the caller has it already. `lighthouse`: drawn on boats laid out
-    with its strip (lanes.reserve_for), so none of them is under it."""
+    with its strip (lighthouse.reserve_for), so no hull is under it; a blocked ship's flag can still cover a few of
+    its cells where the ship has no room to keep it clear (lighthouse.py says when), and they yield to the flag."""
     width, height = max(width, 1), max(height, 1)
     lab = labelled(agents, width, height) if lab is None else lab
     active = active_ids(agents)  # once a frame: the boats' wakes and signals, the pennants' flutter
@@ -119,7 +120,7 @@ def render_harbor(agents: list[Agent], boats: dict[str, Boat], width: int, heigh
     `ranks`: {agent id: pennants.Rank} for the boats that show a rank, by pennant and label colour
     (agent_panel/pennants.py); none by default. `hoists`: the pennants.Hoists whose pennants are running up.
     `lighthouse`: the inbox follower's lighthouse.Light, lit or dark (agent_panel/lighthouse.py), for boats laid out
-    with its strip clear (sailing.layout's `reserve`, lanes.reserve_for); None, the default, draws no lighthouse."""
+    with its strip (sailing.layout's `reserve`, lighthouse.reserve_for); None, the default, draws no lighthouse."""
     grid = compose_harbor(agents, boats, width, height, frame, shots, flash, captain, coal, weather=weather,
                           gulls=gulls, lab=lab, ranks=ranks, hoists=hoists, lighthouse=lighthouse)
     out = Text(no_wrap=True)

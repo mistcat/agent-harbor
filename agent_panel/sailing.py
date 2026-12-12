@@ -128,9 +128,12 @@ def layout(agents: list[Agent], width: int, height: int, prev: dict[str, Boat],
     ever overlap: an agent with no room left joins the overflow count. A boat's open water starts at `wall` (WALL
     columns in, but the flagship's at the wall), so a ship facing right there still has room astern for its rank
     pennant; one kept facing left stays that far from the right end. `reserve`: the lighthouse's strip
-    (lanes.reserve_for), which the lanes it covers end short of (lanes.lane_width); a boat kept from `prev` that is
-    in it moves out once, just far enough, and holds there. The same `reserve` goes to `step`. Returns (boats,
-    overflow count)."""
+    (lighthouse.reserve_for), which the lanes it covers end short of (lanes.lane_width), and in which a blocked ship
+    keeps its flag clear of it too where it has room (limits). With it, the kept boats that stay where they were are
+    seated before the ones it moves, so a boat leaving the strip never takes an anchored neighbour's water, whatever
+    the agents' order; a boat it moves goes just far enough, once, and holds. A ship with no room for its flag keeps
+    its hull's limit (its flag may then cover tower cells) rather than being re-seated or dropped. The same `reserve`
+    goes to `step`. Returns (boats, overflow count)."""
     lab = labelled(agents, width, height)
     names = ship_labels(agents) if lab else {}
     lanes, _ = _lanes(width, height, lab)
@@ -147,9 +150,9 @@ def layout(agents: list[Agent], width: int, height: int, prev: dict[str, Boat],
         return list(range(lanes)) if a.flagship or lanes == 1 else list(range(1, lanes))
 
     def kept(a: Agent) -> list[Boat]:
-        """The agent's boat from the last frame, if that position is still legal on its own: moved left just enough
-        to keep its drawn width clear of the lighthouse's strip, else (a neighbour in the way) just enough for its
-        footprint, as without the strip, so a ship that blocks there keeps its place and isn't re-seated."""
+        """The agent's boat from the last frame, if that position is still legal on its own, as the positions to try:
+        moved left just enough to keep its drawn width clear of the lighthouse's strip, then just enough for its
+        footprint (its hull's limit), so a ship that blocks there with a neighbour in the way keeps its place."""
         old = prev.get(a.id)
         t = tier(a.burn)
         label = boat_label(a, names)
@@ -173,15 +176,15 @@ def layout(agents: list[Agent], width: int, height: int, prev: dict[str, Boat],
     olds = {a.id: bs for a in sailors if (bs := kept(a))}
     boats: dict[str, Boat] = {}
     siblings: dict[str, int] = {}
+    def moved(a: Agent) -> bool:
+        """Whether keeping it moves it (the strip, or a boat that grew at the right end)."""
+        return a.id in olds and olds[a.id][0].x != prev[a.id].x
+
     for n, group in enumerate(tiers):
-        for a in group:
-            # Its first position that is clear of the boats seated so far and of where the other kept boats stay
-            # (their last position, the least move), else its first clear of the seated ones: so a ship moving
-            # out of the lighthouse's strip never takes a neighbour's water. One position each without a strip.
-            stay = [bs[-1] for i, bs in olds.items() if i != a.id and i not in boats]
-            cands = olds.get(a.id, [])
-            b = next((b for b in cands if lane_clear(b.x, _width(b), b.lane, [*boats.values(), *stay])), None) or \
-                next((b for b in cands if lane_clear(b.x, _width(b), b.lane, boats.values())), None)
+        # With a strip, the boats that stay put are seated first (stable: the agents' order otherwise), so one the
+        # strip moves can only take water nobody kept. Without one, the agents' order, as it always was.
+        for a in sorted(group, key=moved) if reserve is not None else group:
+            b = next((b for b in olds.get(a.id, []) if lane_clear(b.x, _width(b), b.lane, boats.values())), None)
             if b:
                 boats[a.id] = b
         later = [olds[a.id][0] for g in tiers[n + 1:] for a in g if a.id in olds]
@@ -199,13 +202,18 @@ def layout(agents: list[Agent], width: int, height: int, prev: dict[str, Boat],
             label = boat_label(a, names)
             w = footprint(a.flagship, t, label)
             spot = None
-            for others in ([*boats.values(), *later], list(boats.values())):
-                spot = next(((lane, float(lo + s * SLOT_W)) for lane in order
-                             if lane_width(lane, width, reserve) >= w
-                             for lo, hi in [limits(lane, width, w, a.flagship, a.id, reserve)]
-                             for s in range(lane_width(lane, width, reserve) // SLOT_W + 1)
-                             if lo + s * SLOT_W <= hi
-                             and lane_clear(lo + s * SLOT_W, w, lane, others)), None)
+            # Its drawn width first (a blocked ship's flag clear of the strip), then its hull's alone: a ship whose
+            # hull fits is never dropped for its flag. The same, in one pass, without a strip.
+            for span_of in (a.id, "") if reserve is not None else (a.id,):
+                for others in ([*boats.values(), *later], list(boats.values())):
+                    spot = next(((lane, float(lo + s * SLOT_W)) for lane in order
+                                 if lane_width(lane, width, reserve) >= w
+                                 for lo, hi in [limits(lane, width, w, a.flagship, span_of, reserve)]
+                                 for s in range(lane_width(lane, width, reserve) // SLOT_W + 1)
+                                 if lo + s * SLOT_W <= hi
+                                 and lane_clear(lo + s * SLOT_W, w, lane, others)), None)
+                    if spot is not None:
+                        break
                 if spot is not None:
                     break
             if spot is not None:
@@ -229,7 +237,7 @@ def step(boats: dict[str, Boat], agents: list[Agent], dt: float, width: int, res
             continue
         parent = boats.get(a.parent_id) if a.parent_id else None
         if not parent or a.parent_id not in active or parent.lane == b.lane:
-            _sail(b, dt, limits(b.lane, width, _width(b), b.flagship, b.agent_id, reserve), boats.values())
+            _sail(b, dt, _room(b, width, reserve), boats.values())
         else:
             by_parent.setdefault(a.parent_id, []).append(b)
     for pid, kids in by_parent.items():
@@ -239,7 +247,7 @@ def step(boats: dict[str, Boat], agents: list[Agent], dt: float, width: int, res
             w = _width(b)
             b.direction = parent.direction
             target = parent.x - parent.direction * SLOT_W * k + (lead if parent.direction < 0 else 0)
-            lo, hi = limits(b.lane, width, w, b.flagship, b.agent_id, reserve)
+            lo, hi = _room(b, width, reserve)
             if not lo <= target <= hi:  # out of range (leader at an edge): hold, don't pile up
                 continue
             x = min(max(b.x + (target - b.x) * min(1.0, 4 * dt), float(lo)), float(hi))
@@ -247,7 +255,16 @@ def step(boats: dict[str, Boat], agents: list[Agent], dt: float, width: int, res
                 b.x = x
 
 
-def _sail(b: Boat, dt: float, room: tuple[int, int], others) -> None:
+def _room(b: Boat, width: int, reserve: Reserve | None) -> tuple[int, int]:
+    """(the lowest x, the highest) a sailing boat keeps, as layout's kept() decides it: limits() with its drawn width
+    while it sits within them, its hull's limit while layout holds it past them (a ship with no room for its flag,
+    a neighbour on its left). So sailing and keeping agree: such a ship sails its hull's range, turning only at its
+    ends, and back within its flag's limit layout moves it there and it keeps to that."""
+    lo, hi = limits(b.lane, width, _width(b), b.flagship, b.agent_id, reserve)
+    return (lo, hi) if b.x <= hi else limits(b.lane, width, _width(b), b.flagship, "", reserve)
+
+
+def _sail(b: Boat, dt: float, room: tuple[float, float], others) -> None:
     w = _width(b)
     x = b.x + b.direction * SPEED * dt
     lo, hi = room  # limits(): it turns wall() short of either wall, its stern then facing it

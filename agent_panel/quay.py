@@ -23,6 +23,9 @@ _COAL = (
 )
 
 
+COAL_MAX_ROWS = max(len(rows) for _, rows, _ in _COAL)  # the tallest pile (the lighthouse stands clear above it)
+
+
 def coal_pile(n: int) -> list[str]:
     """The coal pile's rows for `n` unstarted queue items, bottom row last, each at most COAL_W wide: three sizes
     (1 to 2, 3 to 5, 6 or more); [] for none."""

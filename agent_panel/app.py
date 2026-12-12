@@ -40,14 +40,15 @@ def fps_for(agents: list[Agent]) -> float:
     return 10 if any(a.status == "running" for a in agents) else 2
 
 
-def lighthouse(snap: Snapshot | None, turned: float) -> Light | None:
+def lighthouse(snap: Snapshot | None, turn: int) -> Light | None:
     """The harbor's lighthouse for this snapshot: there exactly when the snapshot carries the header's inbox mark
     (Snapshot.inbox_watching is not None, which only a controller's panel reads), lit when the mark says watching,
     its beam dimmer on a fallback detector (statefiles.DIM_DETECTORS; the header names every detector in its hint).
-    `turned`: the seconds the beam has turned (the panel's lighthouse.Beam); it never asks for a faster tick."""
+    `turn`: how far the beam has turned, in tenths of a second (the panel's lighthouse.Beam); it never asks for a
+    faster tick."""
     if snap is None or snap.inbox_watching is None:
         return None
-    return Light(snap.inbox_watching is True, snap.inbox_detector, turned)
+    return Light(snap.inbox_watching is True, snap.inbox_detector, turn)
 
 
 def tree_max_lines(height: int) -> int | None:
@@ -462,8 +463,8 @@ class AgentPanelApp(App):
             return
         width = self.size.width
         lab = labelled(agents, width, rows)
-        light = lighthouse(self.snapshot, self.beam.at)
-        reserve = reserve_for(agents, width, rows, lab) if light is not None else None  # its strip: none under it
+        light = lighthouse(self.snapshot, self.beam.tenths)
+        reserve = reserve_for(agents, width, rows, lab) if light is not None else None  # its strip
         self.boats, _ = layout(agents, width, rows, self.boats, reserve)
         step(self.boats, agents, self._dt, width, reserve)
         self.hoists.update(ranks, self.frame, good)  # a ship new to the top three, or at a new rank: its pennant runs

@@ -13,8 +13,9 @@ from agent_panel import lighthouse as lh
 from agent_panel.effects import Shot, advance, fire
 from agent_panel.gulls import GULL_W, span
 from agent_panel.harbor import compose_harbor, render_harbor
+from agent_panel.quay import COAL_MAX_ROWS
 from agent_panel.lanes import SKY_ROWS, Reserve, hull_row, labelled, lane_count, lane_width
-from agent_panel.lighthouse import (BEAM, COAL_ROWS, DIM, FLASH, GAP, LANTERN, OUT, STEP_TENTHS, STRIP_W, TOWER,
+from agent_panel.lighthouse import (BEAM, DIM, FLASH, GAP, LANTERN, OUT, STEP_TENTHS, STRIP_W, TOWER,
                                     TOWER_ROWS, TOWER_W, TURN, TURN_S, TURN_STEPS, Beam, Light, beam_cells,
                                     lighthouse_at, reserve_for, step, tower_cells)
 from agent_panel.sailing import Boat, _width, bounds, flagship_boat, layout
@@ -46,7 +47,7 @@ def fleets():
 
 def L(light, k):
     """`light` at step `k` of its turn (k steps of STEP_TENTHS tenths of a second turned)."""
-    return dataclasses.replace(light, at=k * STEP_TENTHS / 10)
+    return dataclasses.replace(light, turn=k * STEP_TENTHS)
 
 
 def strip(agents, w, h):
@@ -129,7 +130,7 @@ def test_it_stands_at_the_right_wall_with_clear_rows_over_the_tallest_coal(lab):
                 continue
             x0, top = spot
             rock = top + TOWER_ROWS - 1
-            pile_top = hull_row(h, 0, lab) - COAL_ROWS
+            pile_top = hull_row(h, 0, lab) - COAL_MAX_ROWS
             assert x0 == w - TOWER_W and top >= SKY_ROWS
             assert pile_top - rock - 1 == GAP == 4
 
@@ -461,7 +462,7 @@ def steps_of(fps_per_tick):
     beam, out = Beam(), []
     for fps in fps_per_tick:
         beam.tick(fps)
-        out.append(step(Light(True, at=beam.at)))
+        out.append(step(Light(True, turn=beam.tenths)))
     return out
 
 
@@ -501,8 +502,8 @@ def test_switching_fps_mid_turn_never_skips_a_step_or_shows_one_twice_at_2_fps()
 def test_only_ticks_move_the_beam():
     beam = Beam()
     beam.tick(2)
-    at = beam.at
-    assert Beam().at == 0 and at == 0.5 and beam.at == at  # reading it (a paint) moves nothing
+    tenths = beam.tenths
+    assert Beam().tenths == 0 and tenths == 5 and beam.tenths == tenths  # reading it (a paint) moves nothing
 
 
 def test_drawing_never_reads_the_clock(monkeypatch):

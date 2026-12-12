@@ -142,10 +142,10 @@ def cloud_at(b: Boat, a: Agent, height: int, width: int, lab: bool, frame: int =
     as the signal does. `raised`: the signal is one row up, so the cloud is too, and its bottom row takes the
     signal's usual row."""
     sig = signal_at(b, a, height, width, lab, frame, captain, raised)
-    return _cloud_x(sig), sig.y - 1
+    return cloud_x(sig), sig.y - 1
 
 
-def _cloud_x(sig: Signal) -> int:
+def cloud_x(sig: Signal) -> int:
     """The cloud's left column: centred on what the signal flies over (the sprite, or the captain)."""
     return sig.over_x + sig.over_w // 2 - len(CLOUD) // 2
 
@@ -179,7 +179,7 @@ def raised_ids(agents: list[Agent], boats: dict[str, Boat], height: int, width: 
             out.add(a.id)
             continue
         # The flag's columns and the cloud's, padded by a wake each side: clear of every boat in the lane above?
-        x = _cloud_x(sig)
+        x = cloud_x(sig)
         left = min(x, sig.x) - len(WAKE)
         right = max(x + len(CLOUD), sig.x + len(sig.text)) + len(WAKE)
         if lane_clear(left, right - left, b.lane + 1, boats.values()):

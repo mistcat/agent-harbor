@@ -65,10 +65,10 @@ def drive(monkeypatch, snaps, size=SIZE, polls=1):
 def test_the_lighthouse_follows_the_header_mark():
     """None without a mark (an agent's panel, or a controller before agent-session names the inbox); else lit or
     dark as the mark says, the detector passed on."""
-    assert lighthouse(None, 1.0) is None
-    assert lighthouse(snap(watching=None), 1.0) is None
-    assert lighthouse(snap(True, "poll"), 2.5) == Light(True, "poll", 2.5)
-    assert lighthouse(snap(False), 2.5) == Light(False, None, 2.5)
+    assert lighthouse(None, 10) is None
+    assert lighthouse(snap(watching=None), 10) is None
+    assert lighthouse(snap(True, "poll"), 25) == Light(True, "poll", 25)
+    assert lighthouse(snap(False), 25) == Light(False, None, 25)
 
 
 def test_a_watching_controller_shows_a_lit_lighthouse_and_lays_out_with_its_strip(monkeypatch):
@@ -83,7 +83,7 @@ def test_a_watching_controller_shows_a_lit_lighthouse_and_lays_out_with_its_stri
 def test_a_controller_not_watching_shows_it_dark(monkeypatch):
     (out,) = drive(monkeypatch, [snap(False)])
     assert "inbox ○" in out["header"]
-    assert out["light"] == Light(False, None, out["light"].at)
+    assert out["light"] == Light(False, None, out["light"].turn)
     assert OUT[0] in out["text"].plain and out["reserve"] is not None
 
 
@@ -111,23 +111,45 @@ def test_no_boat_on_the_controllers_harbor_is_in_the_strip(monkeypatch):
 
 def test_the_mark_appearing_moves_boats_out_of_the_strip_once(monkeypatch):
     """A controller whose inbox mark appears (agent-session names the inbox): boats in the strip move out on that
-    frame, then hold; when the mark goes, nobody moves back."""
-    agents = fleet(40)  # every lane full, up to the wall
-    before, first, later, gone = drive(monkeypatch, [snap(None, agents=agents), snap(True, agents=agents),
-                                                     snap(True, agents=agents), snap(None, agents=agents)],
-                                     size=(72, 60), polls=2)  # 72 wide: the top lane's last slot is at the wall
-    r = first["reserve"]
-    w = first["size"].width
-    caught = {i for i, b in before["boats"].items()
+    frame, none of them into "+N more" while their lane has room, then hold; when the mark goes, nobody moves back.
+    The fleet fills the harbor up to the wall, then one ship of the lane beside the tower leaves (and every ship in
+    "+N more", so none of them takes its place), so there is room."""
+    agents = fleet(40)  # every lane full, up to the wall (72 wide: a lane's last slot is at the wall)
+    source = OneSnapshot(snap(None, agents=agents))
+
+    async def go():
+        app = AgentPanelApp(source, Path("/proj/demo"))
+        async with app.run_test(size=(72, 60)) as pilot:
+            await polled(pilot)
+            rows, w = app.query_one("#harbor").size.height, app.query_one("#harbor").size.width
+            r = reserve_for(agents, w, rows, labelled(agents, w, rows))
+            lane = min(r.lanes - {0})
+            leaving = min((b for b in app.boats.values() if b.lane == lane), key=lambda b: b.x).agent_id
+            rest = [a for a in agents if a.id != leaving and a.id in app.boats]  # and those in "+N more"
+            source.snap = snap(None, agents=rest)
+            await polled(pilot)
+            before = dict(app.boats)
+            out = []
+            for s in (snap(True, agents=rest), snap(True, agents=rest), snap(None, agents=rest)):
+                source.snap = s
+                await polled(pilot)
+                await polled(pilot)
+                out.append(dict(app.boats))
+            return before, out, r, w
+    before, (first, later, gone), r, w = run(go())
+    caught = {i for i, b in before.items()
               if b.lane in r.lanes and b.x > bounds(lane_width(b.lane, w, r), _width(b), b.flagship)[1]}
     assert caught
-    assert all(first["boats"][i] != before["boats"][i] for i in caught if i in first["boats"])
-    assert later["boats"] == first["boats"]
-    assert {i: gone["boats"][i] for i in first["boats"]} == first["boats"]
+    assert caught <= set(first)  # none of them went to "+N more"
+    assert all(first[i] != before[i] for i in caught)
+    assert not any(b.lane in r.lanes and b.x > bounds(lane_width(b.lane, w, r), _width(b), b.flagship)[1]
+                   for b in first.values())
+    assert later == first
+    assert {i: gone[i] for i in first} == first
 
 
 def test_the_beam_turns_with_the_panels_ticks_and_never_speeds_it_up(monkeypatch):
-    """Light.at is the panel's lighthouse.Beam: each tick moves it on one tick's length at the panel's fps (0.5 s at
+    """Light.turn is the panel's lighthouse.Beam: each tick moves it on one tick's length at the panel's fps (0.5 s at
     the idle 2 fps), a poll's paint doesn't move it, and the lit lighthouse leaves an idle fleet's panel at 2 fps.
     No clock is read or patched."""
     seen = []
@@ -151,7 +173,7 @@ def test_the_beam_turns_with_the_panels_ticks_and_never_speeds_it_up(monkeypatch
             app._fps = 2.0
             app.tick()
             app.tick()
-            return before, after_poll, app.beam.tenths, seen[-1].at, idle_fps
+            return before, after_poll, app.beam.tenths, seen[-1].turn, idle_fps
     before, after_poll, after, at, fps = run(go())
-    assert after_poll == before and after == before + 10 and at == after / 10
+    assert after_poll == before and after == before + 10 and at == after
     assert fps == 2

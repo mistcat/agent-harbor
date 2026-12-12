@@ -4,9 +4,9 @@ when nothing does (band design, "The sky", item 5). It shows what the header's i
 built from them, and nothing here reads a heartbeat or the clock.
 
 Where it stands (`lighthouse_at`): the last TOWER_W columns, its rock GAP clear rows above the top of the tallest
-coal pile on the pier, so it reads as further out, with clear sky under it however long the queue. It needs MIN_W
-columns and 15 rows (16 with labels), so its top row clears the fog's (lanes.SKY_ROWS): on a shorter harbor it drops,
-and with it its strip, before the weather does.
+coal pile on the pier (quay.COAL_MAX_ROWS), so it reads as further out, with clear sky under it however long the
+queue. It needs a dock (lanes.dock_size: 40 columns) and 15 rows (16 with labels), so its top row clears the fog's
+(lanes.SKY_ROWS): on a shorter harbor it drops, and with it its strip, before the weather does.
 
 Its strip (`reserve_for`): the lanes whose drawing reaches the tower's rows, worked out from the drawing itself
 (vessels.placed, vessels.signal_at and weather.cloud_at, every tier at both bobs, flags lifted or not), end STRIP_W
@@ -15,28 +15,31 @@ strip (lanes.Reserve.span). The one Reserve goes to sailing.layout and sailing.s
 flag or cloud goes under the tower; the other lanes keep the full width.
 
 The composer draws it last of everything, cell by cell on blank cells only (weather.blank): it never covers anything.
-What can still take one of its cells is something passing (a gull, a cannon's shot), or a blocked ship whose flag
-didn't fit (a neighbour in its way, or a kind longer than its lane): that cell alone yields, while it's there.
+What can still take one of its cells is something passing (a gull, a cannon's shot), or the flag of a blocked ship
+that has no room to keep it clear: a neighbour on its left already where its flag would need it to go, or a kind
+longer than its lane. That ship keeps its place (its hull still clear of the strip) and the tower yields just the
+cells its flag covers, while it is blocked.
 
 The beam turns as a lighthouse's does seen from the side: it reaches out to the left across the sky and back as it
 comes round, flashes in the lantern as it faces you, glints once to the right, and is behind the tower for a moment.
-It turns with the panel's ticks, not its paints (`Beam`): one step a tick at the idle 2 fps, one every five at 10 fps,
-TURN steps (3 s) a turn either way, never two steps in one tick, and at 2 fps never one twice. The panel never has to
+It turns with the panel's ticks, not its paints (`Beam`, whose count the caller passes in as Light.turn): one step a
+tick at the idle 2 fps, one every five at 10 fps, TURN steps (3 s) a turn either way, never two steps in one tick,
+and at 2 fps never one twice. The panel never has to
 run at full speed for it."""
 from dataclasses import dataclass
+from functools import lru_cache
 
 from agent_panel.boats import tier
-from agent_panel.lanes import SKY_ROWS, Reserve, hull_row, lane_count
+from agent_panel.lanes import SKY_ROWS, Reserve, dock_size, hull_row, lane_count
 from agent_panel.model import Agent
+from agent_panel.quay import COAL_MAX_ROWS
 from agent_panel.sailing import Boat
 from agent_panel.statefiles import DIM_DETECTORS
 from agent_panel.vessels import placed, signal_at
-from agent_panel.weather import BOB_FRAMES, CLOUD, blank, cloud_at
+from agent_panel.weather import BOB_FRAMES, CLOUD, blank, cloud_x
 
 TOWER_W = 5  # the tower's columns, at the right wall
 GAP = 4  # clear rows between the top of the tallest coal pile and its rock: far out, even with a long queue
-COAL_ROWS = 3  # the tallest coal pile (quay), on lane 0's planks
-MIN_W = 40  # narrower harbors have no dock and no lighthouse
 STRIP_W = TOWER_W + 1  # the columns a covered lane gives up; its boats keep their WALL from the new end
 
 # The look, top row first: the lantern in a red housing, two rows of white tower, its rock with water either side.
@@ -68,11 +71,11 @@ DIM = (("━", "yellow"), ("━", "yellow"), ("─", "dark_goldenrod"), ("─", 
 @dataclass(frozen=True)
 class Light:
     """What the lighthouse shows: `watching`, the header's mark (Snapshot.inbox_watching is True); `detector`, the
-    follower's last block check (Snapshot.inbox_detector), which only changes how bright the beam is; `at`, the
-    seconds the beam has turned (Beam.at: only its place in the turn matters)."""
+    follower's last block check (Snapshot.inbox_detector), which only changes how bright the beam is; `turn`, how far
+    the beam has turned, in tenths of a second (Beam.tenths: only its place in the turn matters)."""
     watching: bool
     detector: str | None = None
-    at: float = 0.0
+    turn: int = 0
 
     @property
     def fallback(self) -> bool:
@@ -92,24 +95,20 @@ class Beam:
     def tick(self, fps: float) -> None:
         self.tenths += max(1, round(10 / fps))
 
-    @property
-    def at(self) -> float:
-        return self.tenths / 10
-
 
 def step(light: Light) -> tuple[int, int, bool]:
-    """(cells left, cells right, flash) of the turn at `light.at` seconds."""
-    return TURN_STEPS[round(light.at * 10) // STEP_TENTHS % TURN]
+    """(cells left, cells right, flash) of the turn `light.turn` tenths of a second in."""
+    return TURN_STEPS[light.turn // STEP_TENTHS % TURN]
 
 
 def lighthouse_at(width: int, height: int, lab: bool) -> tuple[int, int] | None:
-    """(left column, top row) of the tower: its rock GAP clear rows above the top of the tallest coal pile (COAL_ROWS
-    on lane 0's planks), measured from that pile so the gap holds whatever the queue; or None where it doesn't stand:
-    under MIN_W columns, or a harbor too short for its top row to clear the fog's rows (under 15 rows, 16 with
-    labels)."""
-    bottom = hull_row(height, 0, lab) - COAL_ROWS - GAP - 1
+    """(left column, top row) of the tower: its rock GAP clear rows above the top of the tallest coal pile
+    (quay.COAL_MAX_ROWS on lane 0's planks), measured from that pile so the gap holds whatever the queue; or None
+    where it doesn't stand: a harbor with no dock (lanes.dock_size: under 40 columns), or too short for its top row
+    to clear the fog's rows (under 15 rows, 16 with labels)."""
+    bottom = hull_row(height, 0, lab) - COAL_MAX_ROWS - GAP - 1
     top = bottom - TOWER_ROWS + 1
-    if width < MIN_W or top < SKY_ROWS:
+    if not dock_size(width)[0] or top < SKY_ROWS:
         return None
     return width - TOWER_W, top
 
@@ -134,23 +133,23 @@ def _reach(n: int, width: int, height: int, lab: bool) -> tuple[int, int]:
             b = Boat(a.id, 0.0, n, 1, tier(burn), flagship, "", lab)
             for f in BOB_FRAMES:
                 for lift in (False, True):
-                    cloud_top = cloud_at(b, a, height, width, lab, f, True, lift)[1]
                     sig = signal_at(b, a, height, width, lab, f, True, lift)
-                    top = min(top, placed(b, f, height, lab)[2], sig.y, cloud_top)
+                    top = min(top, placed(b, f, height, lab)[2], sig.y - 1)  # the storm cloud's top: weather.cloud_at
     return top, hull_row(height, n, lab) + lab
 
 
 def _span(a: Agent, width: int, height: int, lab: bool) -> int:
     """The columns blocked ship `a` draws from its boat's x: its flag (signal_at: from the sprite's left edge, the
-    flag's whole text) and its storm cloud, as well as its sprite, at both bobs, lifted or not."""
-    b = Boat(a.id, 0.0, 0, 1, tier(a.burn), a.flagship, "", lab)
-    x0 = placed(b, 0, height, lab)[1]
+    flag's whole text; a flagship's captain calls it over his hat) and its storm cloud (weather.cloud_at, centred on
+    what the signal flies over), as well as its sprite, facing either way, at both bobs, lifted or not."""
     out = 0
-    for f in BOB_FRAMES:
-        for lift in (False, True):
-            sig = signal_at(b, a, height, width, lab, f, True, lift)
-            cloud_x = cloud_at(b, a, height, width, lab, f, True, lift)[0]
-            out = max(out, sig.x + len(sig.text) - x0, cloud_x + len(CLOUD) - x0)
+    for d in (1, -1):
+        b = Boat(a.id, 0.0, 0, d, tier(a.burn), a.flagship, "", lab)
+        x0 = placed(b, 0, height, lab)[1]
+        for f in BOB_FRAMES:
+            for lift in (False, True):
+                sig = signal_at(b, a, height, width, lab, f, True, lift)
+                out = max(out, sig.x + len(sig.text) - x0, cloud_x(sig) + len(CLOUD) - x0)
     return out
 
 
@@ -158,14 +157,19 @@ def reserve_for(agents: list[Agent], width: int, height: int, lab: bool) -> Rese
     """The strip a harbor with the lighthouse keeps clear, for sailing.layout and sailing.step: the lanes whose
     drawing (`_reach`) reaches the tower's rows, each ending STRIP_W columns short of the wall, and each blocked ship's
     drawn width (`_span`), which a covered lane keeps clear of the strip. None where the lighthouse doesn't stand."""
-    at = lighthouse_at(width, height, lab)
-    if at is None:
+    if lighthouse_at(width, height, lab) is None:
         return None
-    top, bottom = at[1], at[1] + TOWER_ROWS - 1
-    covered = frozenset(n for n in range(lane_count(width, height, lab))
-                        if (r := _reach(n, width, height, lab))[0] <= bottom and r[1] >= top)
     spans = {a.id: _span(a, width, height, lab) for a in agents if a.status == "blocked"}
-    return Reserve(STRIP_W, covered, spans)
+    return Reserve(STRIP_W, _covered(width, height, lab), spans)
+
+
+@lru_cache(maxsize=32)
+def _covered(width: int, height: int, lab: bool) -> frozenset[int]:
+    """The lanes whose drawing (`_reach`) reaches the tower's rows: once per harbor size, not every paint."""
+    _, top = lighthouse_at(width, height, lab)
+    bottom = top + TOWER_ROWS - 1
+    return frozenset(n for n in range(lane_count(width, height, lab))
+                     if (r := _reach(n, width, height, lab))[0] <= bottom and r[1] >= top)
 
 
 def tower_cells(light: Light, x0: int, top: int) -> list[tuple[int, int, str, str]]:
