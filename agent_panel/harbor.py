@@ -26,7 +26,8 @@ def compose_harbor(agents: list[Agent], boats: dict[str, Boat], width: int, heig
     """The harbor's (char, style) grid; render_harbor's arguments. With weather, on WEATHER_MIN_ROWS or more (the one
     gate), the ships as compose_lifted draws them, the cannon's shots and flash over them, then the weather onto
     their blank cells. The gulls, then the pennants, then the lighthouse go onto the cells still blank, with or without
-    weather; while shots fly the lighthouse is decided on the harbor without them, as the clouds are. `lab`: the frame's lanes.labelled, when the caller has it already."""
+    weather; while shots fly the lighthouse is decided on the harbor without them, as the clouds are. `lab`: the
+    frame's lanes.labelled, when the caller has it already."""
     width, height = max(width, 1), max(height, 1)
     lab = labelled(agents, width, height) if lab is None else lab
     active = active_ids(agents)  # once a frame: the boats' wakes and signals, the pennants' flutter
@@ -36,20 +37,20 @@ def compose_harbor(agents: list[Agent], boats: dict[str, Boat], width: int, heig
         tower = None  # decided on this grid, unless shots fly: then on the harbor without them
         if effects and lighthouse is not None:
             tower = stands(compose_ships(agents, boats, width, height, frame, (), flash, captain, coal, lab=lab,
-                                         effects=False, active=active), lighthouse, frame, lab)
+                                         effects=False, active=active), lighthouse, lab)
         draw_gulls(grid, gulls)
         draw_pennants(grid, boats, ranks, frame, lab, active, hoists)
-        draw_lighthouse(grid, lighthouse, frame, lab, shown=tower)
+        draw_lighthouse(grid, lighthouse, lab, shown=tower)
         return grid
     grid, lift, shown = compose_lifted(agents, boats, width, height, frame, flash, captain, coal, lab, active)
-    tower = stands(grid, lighthouse, frame, lab) if effects else None  # the harbor without the shots
+    tower = stands(grid, lighthouse, lab) if effects else None  # the harbor without the shots
     if effects:  # the same harbor, with the shots and the gunport flash this time
         grid = compose_ships(agents, boats, width, height, frame, shots, flash, captain, coal, lift, lab,
                              active=active)
     draw_weather(grid, agents, boats, lab, weather, frame, captain, lift, shown)
     draw_gulls(grid, gulls)
     draw_pennants(grid, boats, ranks, frame, lab, active, hoists)
-    draw_lighthouse(grid, lighthouse, frame, lab, shown=tower)
+    draw_lighthouse(grid, lighthouse, lab, shown=tower)
     return grid
 
 

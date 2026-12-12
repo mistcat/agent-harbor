@@ -2,12 +2,15 @@
 drawn last of everything in the harbor on blank cells only (the tower whole or not at all, the beam cell by cell), so
 it never covers or moves anything; lit with a turning beam while the follower watches, dark with no beam when not,
 and no lighthouse at all by default."""
+import dataclasses
+
 import pytest
 
 from agent_panel import lighthouse as lh
 from agent_panel.harbor import compose_harbor, render_harbor
 from agent_panel.lanes import hull_row, labelled, lane_width
-from agent_panel.lighthouse import LOOK, TOWER_W, TURN, Light, beam_cells, tower_at, tower_cells
+from agent_panel.lighthouse import (LOOK, STEP_S, TOWER_W, TURN, TURN_S, Light, beam_cells, step, tower_at,
+                                   tower_cells)
 from agent_panel.sailing import layout
 from agent_panel.weather import BLANK, SKY_ROWS, Weather
 from agent_panel.effects import Shot, advance, fire
@@ -35,9 +38,15 @@ def fleets():
             many(25)]
 
 
+def L(light, k):
+    """`light` at step `k` of its turn (k * STEP_S seconds turned)."""
+    return dataclasses.replace(light, at=k * STEP_S)
+
+
 def grid(agents, w, h, frame=0, light=None, **kw):
+    """The harbor at `frame`, its lighthouse at step `frame` of the turn."""
     boats, _ = layout(agents, w, h, {})
-    return compose_harbor(agents, boats, w, h, frame, lighthouse=light, **kw)
+    return compose_harbor(agents, boats, w, h, frame, lighthouse=L(light, frame) if light else None, **kw)
 
 
 def test_the_broad_checks_do_throw_shots_and_fly_gulls():
@@ -105,8 +114,8 @@ def test_the_tower_stands_whole_on_every_harbor_it_fits(w, h):
             kw = extras(agents, w, h, frame)
             g = grid(agents, w, h, frame, LIT, **kw)
             shot = {(x, y) for x, y in shot_cells(kw["shots"], h)}
-            assert all(g[y][x] == (ch, style) for x, y, ch, style in tower_cells(LIT, *spot, frame)
-                       if (x, y) not in shot)
+            assert all(g[y][x] == (ch, style) for x, y, ch, style in tower_cells(L(LIT, frame), *spot)
+                       if (x) not in shot)
 
 
 def test_it_stands_beyond_lane_zeros_water_above_the_coal_and_below_the_fog():
@@ -134,31 +143,31 @@ def test_dark_has_no_beam_and_an_unlit_lantern_in_grey():
     x0, top = at(agents, 72, 15)
     lr, lc = LOOK.lantern
     for frame in range(TURN):
-        assert beam_cells(DARK, x0, top, frame, 72) == []
+        assert beam_cells(L(DARK, frame), x0, top, 72) == []
         g = grid(agents, 72, 15, frame, DARK, coal=4)
         assert g[top + lr][x0 + lc] == LOOK.out
         row = top + lr
         assert all(g[row][x] == grid(agents, 72, 15, frame, None, coal=4)[row][x] for x in range(x0))
-        assert all("yellow" not in s for _, _, _, s in tower_cells(DARK, x0, top, frame))
+        assert all("yellow" not in s for _, _, _, s in tower_cells(L(DARK, frame), x0, top))
 
 
 def test_lit_the_beam_turns_out_left_and_back_flashes_and_glints_right():
     x0, top = 67, 5
-    lengths = [len([c for c in beam_cells(LIT, x0, top, f, 72) if c[0] < x0]) for f in range(TURN)]
-    rights = [len([c for c in beam_cells(LIT, x0, top, f, 72) if c[0] >= x0]) for f in range(TURN)]
+    lengths = [len([c for c in beam_cells(L(LIT, f), x0, top, 72) if c[0] < x0]) for f in range(TURN)]
+    rights = [len([c for c in beam_cells(L(LIT, f), x0, top, 72) if c[0] >= x0]) for f in range(TURN)]
     assert max(lengths) >= 10 and 0 in lengths and lengths != sorted(lengths)
     assert max(rights) == 1
     flashes = [f for f in range(TURN) if (LOOK.flash[0], LOOK.flash[1]) in [(c, s) for *_, c, s in
-                                                                            tower_cells(LIT, x0, top, f)]]
+                                                                            tower_cells(L(LIT, f), x0, top)]]
     assert len(flashes) == 1
-    assert all(y == top + LOOK.lantern[0] for f in range(TURN) for _, y, _, _ in beam_cells(LIT, x0, top, f, 72))
-    assert lengths == [len([c for c in beam_cells(LIT, x0, top, f + TURN, 72) if c[0] < x0]) for f in range(TURN)]
+    assert all(y == top + LOOK.lantern[0] for f in range(TURN) for _, y, _, _ in beam_cells(L(LIT, f), x0, top, 72))
+    assert lengths == [len([c for c in beam_cells(L(LIT, f + TURN), x0, top, 72) if c[0] < x0]) for f in range(TURN)]
 
 
 def test_the_beam_starts_next_to_the_lantern_and_reaches_out_contiguously():
     x0, top = 67, 5
     for f in range(TURN):
-        xs = sorted(x for x, *_ in beam_cells(LIT, x0, top, f, 72) if x < x0 + 1)
+        xs = sorted(x for x, *_ in beam_cells(L(LIT, f), x0, top, 72) if x < x0 + 1)
         if xs:
             assert xs == list(range(xs[0], xs[-1] + 1)) and xs[-1] == x0  # the cell left of the housing
 
@@ -167,12 +176,12 @@ def test_the_beam_passes_behind_whatever_is_on_its_row():
     """A cell of its row that something else holds keeps it; the beam takes the blank ones around it."""
     agents = fleet(2, done=3)
     x0, top = at(agents, 72, 15)
-    f = max(range(TURN), key=lambda k: len(beam_cells(LIT, x0, top, k, 72)))
+    f = max(range(TURN), key=lambda k: len(beam_cells(L(LIT, k), x0, top, 72)))
     boats, _ = layout(agents, 72, 15, {})
     g = compose_harbor(agents, boats, 72, 15, f, coal=4)
     held = x0 - 4
     g[top][held] = ("X", "red")
-    lh.draw_lighthouse(g, LIT, f, labelled(agents, 72, 15))
+    lh.draw_lighthouse(g, L(LIT, f), labelled(agents, 72, 15))
     assert g[top][held] == ("X", "red")
     assert g[top][held - 1][0] in {ch for ch, _ in LOOK.beam} and g[top][held + 1][0] in {ch for ch, _ in LOOK.beam}
 
@@ -184,7 +193,7 @@ def test_a_taken_tower_cell_hides_the_whole_lighthouse_beam_and_all():
     g = compose_harbor(agents, boats, 72, 15, 3, coal=4)
     g[top + 1][x0 + 2] = ("X", "red")
     before = [row[:] for row in g]
-    lh.draw_lighthouse(g, LIT, 3, labelled(agents, 72, 15))
+    lh.draw_lighthouse(g, L(LIT, 3), labelled(agents, 72, 15))
     assert g == before
 
 
@@ -195,9 +204,10 @@ def test_a_fallback_detector_dims_the_beam_and_the_lamp_and_never_flashes(detect
     assert light.fallback
     beam_styles = {s for _, s in LOOK.beam}
     for f in range(TURN):
-        assert {s for *_, s in beam_cells(light, x0, top, f, 72)}.isdisjoint(beam_styles - {s for _, s in LOOK.dim})
-        assert LOOK.flash not in [(c, s) for *_, c, s in tower_cells(light, x0, top, f)]
-        assert [x for x, *_ in beam_cells(light, x0, top, f, 72)] == [x for x, *_ in beam_cells(LIT, x0, top, f, 72)]
+        assert {s for *_, s in beam_cells(L(light, f), x0, top, 72)}.isdisjoint(beam_styles - {s for _, s in LOOK.dim})
+        assert LOOK.flash not in [(c, s) for *_, c, s in tower_cells(L(light, f), x0, top)]
+        xs = [x for x, *_ in beam_cells(L(light, f), x0, top, 72)]
+        assert xs == [x for x, *_ in beam_cells(L(LIT, f), x0, top, 72)]
 
 
 @pytest.mark.parametrize("detector", ["stream", "waiting", None, "something-new"])
@@ -206,13 +216,13 @@ def test_stream_waiting_and_unnamed_detectors_show_the_full_beam(detector):
     light = Light(True, detector)
     assert not light.fallback
     for f in range(TURN):
-        assert beam_cells(light, x0, top, f, 72) == beam_cells(LIT, x0, top, f, 72)
-        assert tower_cells(light, x0, top, f) == tower_cells(LIT, x0, top, f)
+        assert beam_cells(L(light, f), x0, top, 72) == beam_cells(L(LIT, f), x0, top, 72)
+        assert tower_cells(L(light, f), x0, top) == tower_cells(L(LIT, f), x0, top)
 
 
 def test_not_watching_is_dark_whatever_the_detector():
     assert not Light(False, "poll").fallback
-    assert beam_cells(Light(False, "stream"), 67, 5, 3, 72) == []
+    assert beam_cells(L(Light(False, "stream"), 3), 67, 5, 72) == []
 
 
 def test_the_look_is_well_formed():
@@ -238,13 +248,13 @@ def test_a_shot_through_the_tower_takes_one_cell_for_a_frame_not_the_lighthouse(
     agents = fleet(2, done=3)
     w, h = 72, 15
     x0, top = at(agents, w, h)
-    f = max(range(TURN), key=lambda k: len(beam_cells(LIT, x0, top, k, w)))
+    f = max(range(TURN), key=lambda k: len(beam_cells(L(LIT, k), x0, top, w)))
     boats, _ = layout(agents, w, h, {})
     hit = (x0 + 2, top + 1)
     shot = Shot(x=hit[0], y=h - 1 - hit[1], vx=1.0)
-    g = compose_harbor(agents, boats, w, h, f, [shot], coal=4, weather=weather, lighthouse=LIT)
+    g = compose_harbor(agents, boats, w, h, f, [shot], coal=4, weather=weather, lighthouse=L(LIT, f))
     assert g[hit[1]][hit[0]] == ("*", "bold bright_yellow")
-    cells = tower_cells(LIT, x0, top, f) + beam_cells(LIT, x0, top, f, w)
+    cells = tower_cells(L(LIT, f), x0, top) + beam_cells(L(LIT, f), x0, top, w)
     assert all(g[y][x] == (ch, st) for x, y, ch, st in cells if (x, y) != hit)
 
 
@@ -254,5 +264,26 @@ def test_without_shots_a_taken_cell_still_hides_it_whole():
     boats, _ = layout(agents, 72, 15, {})
     g = compose_harbor(agents, boats, 72, 15, 3, coal=4)
     before = [row[:] for row in g]
-    lh.draw_lighthouse(g, LIT, 3, labelled(agents, 72, 15), shown=False)
+    lh.draw_lighthouse(g, L(LIT, 3), labelled(agents, 72, 15), shown=False)
     assert g == before
+
+
+def test_a_turn_takes_three_seconds_at_any_frame_rate():
+    """By time, not frames: sampled at the panel's 2 fps (0.5 s) every step shows once a turn, flash and glint
+    included; at 10 fps (0.1 s) the same steps in the same order, each five frames long."""
+    assert TURN_S == 3.0
+    idle = [step(Light(True, at=n * 0.5)) for n in range(6)]
+    busy = [step(Light(True, at=n * 0.1 + 1e-9)) for n in range(30)]
+    assert idle == list(LOOK.turn)
+    assert busy == [s for s in LOOK.turn for _ in range(5)]
+    assert any(f for *_, f in idle) and any(r for _, r, _ in idle)
+    assert step(Light(True, at=4.0)) == step(Light(True, at=1.0))  # only its place in the turn matters
+
+
+def test_the_beam_never_reads_the_clock(monkeypatch):
+    """Drawing is pure: the same Light draws the same cells whatever the time is."""
+    import time
+    a = beam_cells(L(LIT, 1), 67, 5, 72)
+    monkeypatch.setattr(time, "time", lambda: 1e12)
+    monkeypatch.setattr(time, "monotonic", lambda: 1e12)
+    assert beam_cells(L(LIT, 1), 67, 5, 72) == a
