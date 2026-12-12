@@ -172,6 +172,7 @@ end
 -- is not a live Claude. saved: the block ID `new` or `controller` saved (M.saved_block), or nil.
 M.AGENT_WINDOW = claudeblock.AGENT_WINDOW
 M.CLAUDE_LABEL = claudeblock.CLAUDE_LABEL
+M.PANEL_LABEL = claudeblock.PANEL_LABEL
 
 function M.claude_block_in(view, strict, saved)
   return claudeblock.find(view, saved, strict)

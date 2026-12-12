@@ -48,7 +48,8 @@ environment and the config, and any other word starting with `-` is a usage erro
 checkout. Turn it off with `AGENT_SESSION_PANEL=0` or `PANEL=0` in `.agent-session/config`; if `agent-panel`
 isn't on PATH it is skipped with a note, and a panel problem never fails the command. `agent-session panel`
 opens one by hand beside the controller, or beside agent session `<name>`. If that Agent tab already has a panel,
-it focuses that panel instead of opening a second; `--restart` replaces it with a new one.
+it leaves that panel alone (and doesn't move the focus) instead of opening a second, and closes any extra panels
+stacked there; `--restart` replaces it with a new one.
 
 `new` also opens a Tests tab, a shell beside the Agent tab. It is most useful with worktrees, since it opens in that
 agent's worktree with setup's values in its environment, so nobody has to find the directory and open a terminal
@@ -267,7 +268,10 @@ practice is [agent_panel/assets/controller-practice.md](../agent_panel/assets/co
 
 Agents run on Claude Code's own models unless `AGENT_MODEL` / `AGENT_ADVISOR` in the project config, or
 `AGENT_SESSION_AGENT_MODEL` / `AGENT_SESSION_AGENT_ADVISOR`, set defaults (the environment wins). `new --model` and
-`--advisor` beat both. Each default stands alone, and the controller never uses them.
+`--advisor` beat both. Each default stands alone, and the controller never uses them. An environment override that is
+set but empty (`AGENT_SESSION_AGENT_MODEL=`) means Claude Code's own model, whatever the config says. The overrides are
+checked only by `new`, so a bad one never breaks `ls`, `peek`, `done` or `inbox`. The controller's Claude gets them in
+its environment, so `AGENT_SESSION_AGENT_MODEL=haiku rexclaude` reaches the agents it starts.
 
 Per-project settings, hooks and the opt-in are in [project-config.md](project-config.md).
 

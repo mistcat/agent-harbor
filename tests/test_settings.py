@@ -237,6 +237,35 @@ def test_new_agent_model_bad_env(world):
     assert world.server.sessions() == []
 
 
+def test_new_agent_model_empty_env_means_claude_codes_default(world):
+    # Set but empty: Claude Code's own model, whatever the config says.
+    write_config(world, "AGENT_MODEL=sonnet\nAGENT_ADVISOR=opus\n")
+    world.env["AGENT_SESSION_AGENT_MODEL"] = ""
+    new(world, "a1", "--prompt", "go")
+    argv = claude_run(world)["argv"]
+    assert argv[1:3] == ["--settings", '{"advisorModel":"opus"}'] and "--model" not in argv
+
+
+def test_bad_agent_model_env_only_breaks_new(world):
+    new(world, "a1", "--prompt", "go")
+    world.env["AGENT_SESSION_AGENT_MODEL"] = "Bad Model"
+    for cmd in (("ls",), ("peek", "a1"), ("inbox", "--count")):
+        r = world.session(*cmd)
+        assert r.returncode == 0, (cmd, r.stderr)
+    r = world.session("new", "a2", "--prompt", "go")
+    assert r.returncode == 1 and "AGENT_SESSION_AGENT_MODEL may only use" in r.stderr
+
+
+def test_controller_pane_carries_the_agent_model_overrides(world):
+    world.env["AGENT_SESSION_AGENT_MODEL"] = "haiku"
+    world.env["AGENT_SESSION_AGENT_ADVISOR"] = ""
+    controller(world)
+    run = claude_run(world)
+    assert run["argv"][1:5] == ["--model", "opus", "--settings", '{"advisorModel":"fable"}']
+    assert run["env"].get("AGENT_SESSION_AGENT_MODEL") == "haiku"
+    assert run["env"].get("AGENT_SESSION_AGENT_ADVISOR") == ""
+
+
 def test_controller_ignores_agent_models(world):
     write_config(world, "AGENT_MODEL=haiku\nAGENT_ADVISOR=haiku\n")
     controller(world)

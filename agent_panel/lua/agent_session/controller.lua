@@ -65,18 +65,11 @@ end
 -- the panel in the Agent window; else in that window; else in a new Agent window, with the panel
 -- beside it unless the panel is off. Returns whether agent-panel was missing, for the caller to say.
 local function resume_in(sid, view, cfg, command)
-  local window, anchor
+  local window
   for _, w in ipairs(view.windows or {}) do
-    if w.label == rexids.AGENT_WINDOW then
-      window = w
-      for _, layer in ipairs(w.layers or {}) do
-        for _, b in ipairs(layer.blocks or {}) do
-          if anchor == nil and b.label == panel.LABEL then anchor = b.block_id end
-        end
-      end
-      break
-    end
+    if w.label == rexids.AGENT_WINDOW then window = w; break end
   end
+  local anchor = panel.open_in(view)[1]
   if window then
     local params = { session_id = sid, direction = "horizontal", side = "before", ratio = panel.RATIO,
                      focus = true, layout = claude_node(command, cfg.root) }
@@ -199,8 +192,13 @@ function M.controller(args, cfg, usage)
     if not new_id:match(CONVERSATION_ID) then util.die("uuidgen gave an unexpected id: " .. new_id) end
     claude_args, prompt = { "--session-id", new_id }, prompts.controller(cfg, extra)
   end
-  local command = util.wrap(cfg, claude_argv(claude, model, advisor, prompt,
-    { "AGENT_SESSION_ROLE=controller", "AGENT_SESSION_CONTROLLER_ID_FILE=" .. conversation }, claude_args))
+  -- The agents' model overrides ride along when set (even empty), so the agents this Claude starts get them.
+  local env = { "AGENT_SESSION_ROLE=controller", "AGENT_SESSION_CONTROLLER_ID_FILE=" .. conversation }
+  for _, k in ipairs({ "AGENT_SESSION_AGENT_MODEL", "AGENT_SESSION_AGENT_ADVISOR" }) do
+    local v = (util.args.env or {})[k]
+    if v ~= nil then env[#env + 1] = k .. "=" .. v end
+  end
+  local command = util.wrap(cfg, claude_argv(claude, model, advisor, prompt, env, claude_args))
 
   local sid, panel_missing
   if view then
@@ -248,9 +246,10 @@ function M.controller(args, cfg, usage)
 end
 
 -- `panel [name] [--restart]`: a panel by hand beside the controller's Agent tab, or agent <name>'s.
--- One already open there is focused instead, so a second never stacks up; --restart opens a new one
--- and then closes the old (so a failed split leaves the old one). PANEL=0 doesn't apply (it only
--- stops the automatic one).
+-- One already open there is left alone (never focused: the controller's Claude runs this while the user
+-- types to it, and focus would take their keystrokes); extra stacked panels are closed, keeping the
+-- first. --restart opens a new one and then closes every old one (a failed split leaves them). PANEL=0
+-- doesn't apply (it only stops the automatic one).
 function M.panel(args, cfg, usage)
   local name, restart = "", false
   for i = 2, #args.argv do
@@ -269,8 +268,6 @@ function M.panel(args, cfg, usage)
     label, dir = cfg.prefix .. name, cfg.worktrees .. "/" .. name
     if not util.test("-d", dir) then util.die("no worktree at " .. dir) end
   end
-  local panel_bin = util.which("agent-panel")
-  if not panel_bin then util.die("agent-panel not on PATH") end
   local sid
   if name ~= "" then sid = rexids.agent_sid(cfg, name) else sid = rexids.controller_sid(cfg) end
   if not sid then util.die("no Rex session named '" .. label .. "' is open") end
@@ -279,20 +276,31 @@ function M.panel(args, cfg, usage)
   if err then util.die("can't read Rex session '" .. label .. "': " .. err) end
   if not block then util.die("no Agent tab in Rex session '" .. label .. "'") end
   local open = panel.open_in(view)
+  local close = open
   if #open > 0 and not restart then
-    local r, ferr = rex.call("session.focus_block", { session_id = sid, block_id = open[1] })
-    if not r then util.die("couldn't focus the panel: " .. tostring(ferr)) end
-    rexids.show_in_app(sid)
-    io.stdout:write("Panel already open beside the Agent tab of '", label, "'; focused it.\n")
-    return 0
+    close = {}
+    for i = 2, #open do close[#close + 1] = open[i] end
+  else
+    -- Only a new panel needs agent-panel, so an open one is found without it.
+    local panel_bin = util.which("agent-panel")
+    if not panel_bin then util.die("agent-panel not on PATH") end
+    -- agent_block attached this script to sid already.
+    local ok, serr = panel.split(sid, block, panel_bin, dir, cfg.panel_args)
+    if not ok then util.die("rex split failed: " .. tostring(serr)) end
   end
-  local ok, serr = panel.split(sid, block, panel_bin, dir, cfg.panel_args)
-  if not ok then util.die("rex split failed: " .. tostring(serr)) end
-  for _, id in ipairs(open) do
+  -- Every old panel gets its close; the failures are said together after.
+  local failed = {}
+  for _, id in ipairs(close) do
     local r, cerr = rex.call("block.close", { session_id = sid, block_id = id })
-    if not r then util.die("couldn't close the old panel: " .. tostring(cerr)) end
+    if not r then failed[#failed + 1] = id .. ": " .. tostring(cerr) end
   end
-  if #open > 0 then
+  if #failed > 0 then
+    util.die("couldn't close " .. #failed .. " old panel" .. (#failed > 1 and "s" or "") .. " in '" .. label
+             .. "': " .. table.concat(failed, "; "))
+  end
+  if #open > 0 and not restart then
+    io.stdout:write("Panel already open beside the Agent tab of '", label, "'; use --restart to replace it.\n")
+  elseif #open > 0 then
     io.stdout:write("Panel restarted beside the Agent tab of '", label, "'.\n")
   else
     io.stdout:write("Panel opened beside the Agent tab of '", label, "'.\n")

@@ -4,3 +4,5 @@ PREFIX=crm-
 COPY_FILES=.env worker/.dev.vars
 # CONTROLLER_MODEL=opus
 # ADVISOR_MODEL=fable
+# AGENT_MODEL=sonnet
+# AGENT_ADVISOR=opus

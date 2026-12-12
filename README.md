@@ -109,7 +109,7 @@ flowchart LR
 | A fresh controller conversation | quit the controller's Claude, then `rexclaude --fresh` |
 | A normal working session with the panel | `rexclaude --solo` or `rexclaude --solo "task"` |
 | To see what's running | `agent-session ls`, or `agent-session peek <name>` for an agent's screen |
-| The panel beside a session I already have | `agent-session panel` (controller) or `agent-session panel <name>` |
+| The panel beside a session I already have | `agent-session panel` (controller) or `agent-session panel <name>`; add `--restart` to replace one that is open |
 | To finish an agent after its work is merged | `agent-session done <name>` |
 | What's next to work on | `agent-session queue` (the same list as the panel's Up next) |
 | What's waiting on me | `agent-session todo` (the same list as the panel's Your turn) |
@@ -167,7 +167,9 @@ You rarely type the `agent-session` commands yourself. The controller runs them,
 - Each agent gets a Tests tab, a shell in its worktree with setup's values in its environment. Set `TESTS_TAB=0` in
   `.agent-session/config` to skip it.
 - Models: the controller runs on Opus with a Fable advisor by default. `CONTROLLER_MODEL` and `ADVISOR_MODEL` in the
-  config change that, and `--model` and `--advisor` set them per session, agents included.
+  config change that, and `--model` and `--advisor` set them per session, agents included. Agents run on Claude Code's
+  own models unless `AGENT_MODEL` and `AGENT_ADVISOR` in the config (or `AGENT_SESSION_AGENT_MODEL` and
+  `AGENT_SESSION_AGENT_ADVISOR`) set defaults for them.
 - The controller resumes its conversation after it exits, and agents keep reporting after Rex restores them.
 - `MERGE_TARGET=origin` for repos that merge through GitHub pull requests.
 
@@ -227,8 +229,8 @@ agent-session queue setup --manual --merge-check gh --source "gh-project acme/7 
   `--manual` to mark deploys by hand (or never).
 
 Setup records the answers in `.agent-session/config`; commit that file so every controller in the repo uses the same
-queue. Run setup again any time to change them; links carry over. Then restart the panel (close its tab, then
-`agent-session panel`) and Up next fills in within about 10 seconds.
+queue. Run setup again any time to change them; links carry over. Then restart the panel (`agent-session panel
+--restart`) and Up next fills in within about 10 seconds.
 
 ### 3. Work the queue
 

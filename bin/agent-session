@@ -77,7 +77,8 @@
 # (35% wide, not focused, following the checkout it was started for). AGENT_SESSION_PANEL=0 or
 # PANEL=0 in the config turns that off; if agent-panel isn't on PATH it is skipped with a note,
 # and a panel failure never fails the command. `panel` opens one by hand, beside the controller
-# or beside agent session <name>; if one is already open there it focuses it (--restart replaces it).
+# or beside agent session <name>; if one is already open there it leaves it alone, without focusing it
+# (--restart replaces it).
 #
 # Optional per-project config in <repo>/.agent-session/:
 #   config               KEY=value lines (never sourced): PREFIX, CONTROLLER_LABEL, COPY_FILES

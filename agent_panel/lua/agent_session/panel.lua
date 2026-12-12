@@ -8,7 +8,7 @@ local rexids = require("agent_session.rexids")
 local M = {}
 
 M.FLAVOR = "com.superlogical.terminal.shell"
-M.LABEL = "Agents"
+M.LABEL = rexids.PANEL_LABEL  -- one definition, in claudeblock.lua (pure: it can't require this file)
 -- The share of the split the Claude pane (the `before` side) keeps: the panel gets 35%.
 M.RATIO = 0.65
 
@@ -43,10 +43,8 @@ function M.open_in(view)
 end
 
 -- Split panel_bin (running in dir) beside block_id of open session sid. Returns true, or nil and
--- the error.
+-- the error. The caller has attached this script to sid already (rexids.agent_block does).
 function M.split(sid, block_id, panel_bin, dir, args)
-  local ok, err = rexids.attach(sid)
-  if not ok then return nil, err end
   local r, serr = rex.call("session.new_split", {
     session_id = sid, anchor_id = block_id, direction = "horizontal", side = "after",
     ratio = M.RATIO, focus = false, layout = M.block(panel_bin, dir, args),

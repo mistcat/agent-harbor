@@ -12,6 +12,14 @@ function M.check_model(what, value)
   end
 end
 
+-- An agent's default model and advisor (AGENT_SESSION_AGENT_MODEL/_ADVISOR, else AGENT_MODEL/AGENT_ADVISOR), each
+-- nil for Claude Code's own; checked here, where `new` uses them, not in load.
+function M.agent_models(cfg)
+  if cfg.agent_model then M.check_model("AGENT_SESSION_AGENT_MODEL", cfg.agent_model) end
+  if cfg.agent_advisor then M.check_model("AGENT_SESSION_AGENT_ADVISOR", cfg.agent_advisor) end
+  return cfg.agent_model, cfg.agent_advisor
+end
+
 -- Relative, with no `..` segment.
 local function safe_relpath(key, path)
   if path:sub(1, 1) == "/" or ("/" .. path .. "/"):find("/../", 1, true) then
@@ -349,11 +357,14 @@ function M.load(root)
   cfg.advisor_model = util.getenv("AGENT_SESSION_ADVISOR_MODEL") or cfg.advisor_model
   M.check_model("AGENT_SESSION_CONTROLLER_MODEL", cfg.controller_model)
   M.check_model("AGENT_SESSION_ADVISOR_MODEL", cfg.advisor_model)
-  -- An agent's default models (`new`), nil for Claude Code's own; `new --model`/`--advisor` beat them.
-  cfg.agent_model = util.getenv("AGENT_SESSION_AGENT_MODEL") or cfg.agent_model
-  cfg.agent_advisor = util.getenv("AGENT_SESSION_AGENT_ADVISOR") or cfg.agent_advisor
-  if cfg.agent_model then M.check_model("AGENT_SESSION_AGENT_MODEL", cfg.agent_model) end
-  if cfg.agent_advisor then M.check_model("AGENT_SESSION_AGENT_ADVISOR", cfg.agent_advisor) end
+  -- An agent's default models (`new`), nil for Claude Code's own; `new --model`/`--advisor` beat them. An env
+  -- override that is set wins even when empty: empty means Claude Code's own. Not checked here: only `new` uses
+  -- them (M.agent_models), so a typo never breaks `inbox`, `done`, `ls` or `peek`.
+  local env = util.args.env or {}
+  for _, k in ipairs({ { "AGENT_SESSION_AGENT_MODEL", "agent_model" }, { "AGENT_SESSION_AGENT_ADVISOR", "agent_advisor" } }) do
+    local v = env[k[1]]
+    if v ~= nil then cfg[k[2]] = v ~= "" and v or nil end
+  end
   cfg.panel = util.getenv("AGENT_SESSION_PANEL") or cfg.panel
   local state_home = util.getenv("XDG_STATE_HOME") or ((util.args.env.HOME or "") .. "/.local/state")
   local state_name = cfg.prefix == "" and util.basename(root) or (cfg.prefix:gsub("%-$", ""))

@@ -91,13 +91,31 @@ local function methods(calls)
   return m
 end
 
-function TestPanelCmd:test_an_open_panel_is_focused_not_doubled()
-  local code, out, calls = self:ran({ "panel" }, { ["session.attach"] = { {} }, ["session.view"] = { PANEL_VIEW },
-                                                   ["session.focus_block"] = { {} } })
+local STACKED_VIEW = { windows = { { label = "Agent", layers = { { blocks = {
+  { block_id = "blk-1", label = "Claude" }, { block_id = "blk-p", label = "Agents" },
+  { block_id = "blk-q", label = "Agents" }, { block_id = "blk-r", label = "Agents" } } } } } } }
+
+function TestPanelCmd:test_an_open_panel_is_left_alone_not_focused_or_doubled()
+  local code, out, calls = self:ran({ "panel" }, { ["session.attach"] = { {} }, ["session.view"] = { PANEL_VIEW } })
   lu.assertEquals(code, 0)
-  lu.assertEquals(out, "Panel already open beside the Agent tab of 'proj-controller'; focused it.\n")
-  lu.assertEquals(methods(calls), { "session.attach", "session.view", "session.focus_block" })
-  lu.assertEquals(calls[3][2], { session_id = "sid-c", block_id = "blk-p" })
+  lu.assertEquals(out, "Panel already open beside the Agent tab of 'proj-controller'; use --restart to replace it.\n")
+  lu.assertEquals(methods(calls), { "session.attach", "session.view" })
+end
+
+function TestPanelCmd:test_an_open_panel_is_found_without_agent_panel_on_path()
+  H.exec_handler = function() return { ok = false, code = 1, stdout = "", stderr = "" } end
+  local code, out = self:ran({ "panel" }, { ["session.attach"] = { {} }, ["session.view"] = { PANEL_VIEW } })
+  lu.assertEquals(code, 0)
+  lu.assertStrContains(out, "Panel already open")
+end
+
+function TestPanelCmd:test_stacked_panels_keep_the_first_and_close_the_rest()
+  local code, out, calls = self:ran({ "panel" }, { ["session.attach"] = { {} }, ["session.view"] = { STACKED_VIEW },
+                                                   ["block.close"] = { {} } })
+  lu.assertEquals(code, 0)
+  lu.assertStrContains(out, "Panel already open")
+  lu.assertEquals(methods(calls), { "session.attach", "session.view", "block.close", "block.close" })
+  lu.assertEquals({ calls[3][2].block_id, calls[4][2].block_id }, { "blk-q", "blk-r" })
 end
 
 function TestPanelCmd:test_restart_splits_then_closes_the_old_panel()
@@ -106,9 +124,9 @@ function TestPanelCmd:test_restart_splits_then_closes_the_old_panel()
     ["block.close"] = { {} } })
   lu.assertEquals(code, 0)
   lu.assertEquals(out, "Panel restarted beside the Agent tab of 'proj-controller'.\n")
-  lu.assertEquals(methods(calls), { "session.attach", "session.view", "session.attach", "session.new_split",
-                                    "block.close" })
-  lu.assertEquals(calls[5][2], { session_id = "sid-c", block_id = "blk-p" })
+  lu.assertEquals(methods(calls), { "session.attach", "session.view", "session.new_split", "block.close" })
+  lu.assertEquals(calls[3][2].anchor_id, "blk-1")
+  lu.assertEquals(calls[4][2], { session_id = "sid-c", block_id = "blk-p" })
 end
 
 function TestPanelCmd:test_restart_with_no_panel_just_opens_one()
@@ -116,13 +134,30 @@ function TestPanelCmd:test_restart_with_no_panel_just_opens_one()
     ["session.attach"] = { {} }, ["session.view"] = { AGENT_VIEW }, ["session.new_split"] = { {} } })
   lu.assertEquals(code, 0)
   lu.assertEquals(out, "Panel opened beside the Agent tab of 'proj-controller'.\n")
-  lu.assertEquals(methods(calls), { "session.attach", "session.view", "session.attach", "session.new_split" })
+  lu.assertEquals(methods(calls), { "session.attach", "session.view", "session.new_split" })
 end
 
-function TestPanelCmd:test_a_failed_focus_says_why()
-  lu.assertEquals(self:died_with({ ["session.attach"] = { {} }, ["session.view"] = { PANEL_VIEW },
-                                   ["session.focus_block"] = { nil, "block not in a window" } }),
-                  "couldn't focus the panel: block not in a window")
+function TestPanelCmd:test_restart_tries_every_close_and_reports_the_failures()
+  local calls = {}
+  local n = 0
+  local restore = stub_rex({ ["session.attach"] = { {} }, ["session.view"] = { STACKED_VIEW },
+                             ["session.new_split"] = { {} } }, calls)
+  local stubbed = rex.call
+  rex.call = function(method, params)
+    if method == "block.close" then
+      calls[#calls + 1] = { method, params }
+      n = n + 1
+      if params.block_id == "blk-r" then return {} end
+      return nil, "gone " .. n
+    end
+    return stubbed(method, params)
+  end
+  local ok, msg = pcall(H.dies, function() controller.panel({ argv = { "panel", "--restart" } }, self.cfg) end)
+  rex.call = stubbed
+  restore()
+  if not ok then error(msg, 0) end
+  lu.assertEquals(n, 3)
+  lu.assertEquals(msg, "couldn't close 2 old panels in 'proj-controller': blk-p: gone 1; blk-q: gone 2")
 end
 
 function TestPanelCmd:test_a_failed_close_on_restart_says_why()
@@ -131,7 +166,7 @@ function TestPanelCmd:test_a_failed_close_on_restart_says_why()
   local ok, msg = pcall(H.dies, function() controller.panel({ argv = { "panel", "--restart" } }, self.cfg) end)
   restore()
   if not ok then error(msg, 0) end
-  lu.assertEquals(msg, "couldn't close the old panel: no such block")
+  lu.assertEquals(msg, "couldn't close 1 old panel in 'proj-controller': blk-p: no such block")
 end
 
 function TestPanelCmd:test_a_failed_split_on_restart_leaves_the_old_panel()
