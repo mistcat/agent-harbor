@@ -82,6 +82,57 @@ class FirstReads:
         return first
 
 
+BEGAN, RESUMED, ENDED = "began", "resumed", "ended"
+
+
+class EpisodeRule:
+    """The one rule for "a ship's Claude is blocked", shared by the panel (BlockedEpisodes) and the inbox follower's
+    block feed (blockfeed.BlockFeed), so the two never disagree. An episode is one time Claude reported it's blocked:
+    its Rex record's updated_at (`blocked_at`). Per ship key, `see` takes what one read shows of the ship:
+    - blocked, with the updated_at already known: the same episode (None);
+    - blocked with another updated_at: a new episode (BEGAN), unless it is the one the ship was in before a gap
+      (RESUMED);
+    - not blocked, as Rex read it (`read`): the episode is over (ENDED);
+    - not blocked for want of a Rex read (`read` false): a gap; the episode may come back.
+    A ship missing from a read is not seen at all: `forget` drops its episode only once it has been missing
+    FORGET_AFTER reads in a row, or has landed. A record without updated_at (None) counts once per block. `known` maps
+    each ship key in an episode to its blocked_at; a caller may preload it (the feed, from its markers)."""
+
+    def __init__(self):
+        self.known: dict[str, str | None] = {}
+        self._gap: dict[str, str] = {}  # an episode its ship is out of only for want of a read: its blocked_at
+        self._absent = Absence()
+
+    def see(self, key: str, blocked: bool, blocked_at: str | None = None, read: bool = True) -> str | None:
+        if not blocked:
+            ended = key in self.known
+            if self.known.get(key) is not None and not read:
+                self._gap[key] = self.known[key]  # no read for it: it may be back
+            elif read:
+                self._gap.pop(key, None)  # a read shows it unblocked: that episode is over
+            self.known.pop(key, None)
+            return ENDED if ended and read else None
+        verdict = None
+        if key not in self.known or self.known[key] != blocked_at:
+            verdict = RESUMED if blocked_at is not None and self._gap.get(key) == blocked_at else BEGAN
+        self._gap.pop(key, None)
+        self.known[key] = blocked_at
+        return verdict
+
+    def drop(self, key: str) -> None:
+        """Forget `key`'s episode now (its report couldn't be written: the next read sees it as new again)."""
+        self.known.pop(key, None)
+        self._gap.pop(key, None)
+
+    def forget(self, present, landed=()) -> set[str]:
+        """After a read listing the ship keys `present`: the keys whose episode is dropped because their ship has
+        been missing FORGET_AFTER reads in a row, or landed."""
+        gone = self._absent.update(set(self.known) | set(self._gap), set(present), landed)
+        for key in gone:
+            self.drop(key)
+        return gone
+
+
 class BlockedEpisodes:
     """A blocked episode is one time a ship's Claude reported it's blocked: its Rex record's updated_at (the root's
     `blocked_at`), per ship (its key: `Agent.ship`, "" for the flagship). The same updated_at read again is the same
@@ -99,12 +150,15 @@ class BlockedEpisodes:
     `resumed` those back after a gap: ship key -> root agent's id."""
 
     def __init__(self):
-        self.known: dict[str, str | None] = {}  # each ship's current episode: its blocked_at
+        self.rule = EpisodeRule()
         self.quiet: dict[str, str] = {}
         self.resumed: dict[str, str] = {}
-        self._gap: dict[str, str] = {}  # an episode its ship is out of only for want of a read: its blocked_at
-        self._absent = Absence()
         self._started = False  # used alone: the baseline has been seen
+
+    @property
+    def known(self) -> dict[str, str | None]:
+        """Each ship's current episode: its blocked_at."""
+        return self.rule.known
 
     def update(self, snap, ships: dict | None = None, started: bool | None = None,
                first=frozenset()) -> dict[str, str]:
@@ -116,23 +170,13 @@ class BlockedEpisodes:
             self._started = self._started or getattr(snap, "rex_age", None) is not None
         new, self.quiet, self.resumed = {}, {}, {}
         for key, a in ships.items():
-            if a.status != "blocked":
-                if self.known.get(key) is not None and not has_rex(a):
-                    self._gap[key] = self.known[key]  # no read for it: it may be back
-                elif has_rex(a):
-                    self._gap.pop(key, None)  # a read shows it unblocked: that episode is over
-                self.known.pop(key, None)
-                continue
-            if key not in self.known or self.known[key] != a.blocked_at:
-                if a.blocked_at is not None and self._gap.get(key) == a.blocked_at:
-                    self.resumed[key] = a.id
-                elif started and key not in first:
+            verdict = self.rule.see(key, a.status == "blocked", a.blocked_at, read=has_rex(a))
+            if verdict == RESUMED:
+                self.resumed[key] = a.id
+            elif verdict == BEGAN:
+                if started and key not in first:
                     new[key] = a.id
                 else:
                     self.quiet[key] = a.id
-            self._gap.pop(key, None)
-            self.known[key] = a.blocked_at
-        for key in self._absent.update(set(self.known) | set(self._gap), set(ships), snap.landed):
-            self.known.pop(key, None)
-            self._gap.pop(key, None)
+        self.rule.forget(set(ships), snap.landed)
         return new
