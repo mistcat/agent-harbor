@@ -4,36 +4,101 @@
 #   scripts/run-tests [pytest args...]
 #
 # Two phases. First every test but the `load_sensitive` ones (those assert a wall-clock bound) on 4 pytest-xdist
-# workers (--dist worksteal), then the `load_sensitive` ones serially, so that the bounds they check aren't measured
-# under the first phase's load. Without pytest-xdist installed, one plain serial run of everything instead.
-# Any args go to every phase (say -q, or -x). It runs the checkout it sits in (PYTHONPATH is its root, ahead of
-# anything already there), with the Python in $PYTHON, else the checkout's .venv, else python3 on PATH. It exits
-# non-zero when either phase fails; a phase that selects nothing (args narrowed it away) isn't a failure.
+# workers (--dist worksteal), then the `load_sensitive` ones serially, so the bounds they check aren't measured under
+# the first phase's load. Without pytest-xdist installed, one plain serial run of everything instead.
+#
+# Args go to every phase (-q, -x, -k <expr>, test paths). A path is the caller's: it's resolved before this script
+# changes to the checkout's root. A `-m <expr>` narrows both phases: `(<expr>) and not load_sensitive`, then
+# `(<expr>) and load_sensitive`. `-n`/`--numprocesses`/`--dist` are refused: the phases set them.
+#
+# It runs the checkout it sits in (PYTHONPATH is its root, ahead of anything already there), with the Python in
+# $PYTHON, else this checkout's .venv, else the main clone's .venv (a worktree has none of its own), and stops
+# with an error naming what's missing when that Python has no pytest. It exits non-zero when either phase fails,
+# and when neither ran a test (pytest's 5, nothing collected); one phase with nothing to run is fine.
 set -uo pipefail
 
+die() { echo "run-tests: $*" >&2; exit 2; }
+
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
 PY="${PYTHON:-}"
 if [[ -z "$PY" ]]; then
-  if [[ -x "$ROOT/.venv/bin/python" ]]; then PY="$ROOT/.venv/bin/python"; else PY="python3"; fi
+  if [[ -x "$ROOT/.venv/bin/python" ]]; then
+    PY="$ROOT/.venv/bin/python"
+  else
+    common="$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir)" ||
+      die "no .venv in $ROOT and git can't name the main clone; set PYTHON to a Python with pytest"
+    main="$(dirname "$common")"
+    [[ -x "$main/.venv/bin/python" ]] ||
+      die "no .venv in $ROOT or in the main clone ($main); set PYTHON to a Python with pytest"
+    PY="$main/.venv/bin/python"
+  fi
 fi
-export PYTHONPATH="$ROOT${PYTHONPATH:+:$PYTHONPATH}"
-cd "$ROOT" || exit 1
+[[ -x "$PY" ]] || command -v "$PY" >/dev/null || die "PYTHON=$PY isn't an executable"
+"$PY" -c 'import pytest' || die "$PY has no pytest (install requirements.txt into it, or set PYTHON)"
+xdist="$("$PY" -c 'import importlib.util as u; print(1 if u.find_spec("xdist") else 0)')" ||
+  die "$PY couldn't check for pytest-xdist"
 
-phase() { # phase <pytest args...>: run pytest; 5 (nothing selected) counts as passing
-  local rc=0
-  "$PY" -m pytest "$@" || rc=$?
-  [[ "$rc" == 5 ]] && rc=0
-  return "$rc"
+# The caller's args: -m taken out (it joins the phases' marker), -n/--dist refused, paths made absolute.
+args=()
+mark=""
+while [[ $# -gt 0 ]]; do
+  a="$1"
+  shift
+  case "$a" in
+    -m) [[ $# -gt 0 ]] || die "-m needs an expression"; mark="$1"; shift; continue ;;
+    -m*) mark="${a#-m}"; continue ;;
+    -n|-n*|--numprocesses|--numprocesses=*|--dist|--dist=*|-d)
+      die "$a: run-tests sets the workers itself (4, then serial); run pytest directly for another split" ;;
+    -k|-p|-c|-o|--rootdir|--deselect|--ignore|--junitxml|--basetemp|--maxfail|--durations|--tb|-W)
+      args+=("$a")
+      if [[ $# -gt 0 ]]; then
+        v="$1"
+        shift
+        # A path-valued option's path is the caller's too.
+        if [[ "$a" =~ ^(--deselect|--ignore|--junitxml|--basetemp|-c|--rootdir)$ && "$v" != /* ]]; then
+          v="$PWD/$v"
+        fi
+        args+=("$v")
+      fi
+      continue ;;
+  esac
+  if [[ "$a" != -* && -e "${a%%::*}" && "${a%%::*}" != /* ]]; then
+    a="$PWD/$a"  # a test path (with or without ::node), relative to where the caller is
+  fi
+  args+=("$a")
+done
+
+export PYTHONPATH="$ROOT${PYTHONPATH:+:$PYTHONPATH}"
+cd "$ROOT" || die "can't cd to $ROOT"
+
+with_mark() { # with_mark <phase marker>: the -m for a phase, joined with the caller's
+  if [[ -n "$mark" ]]; then printf '(%s) and %s' "$mark" "$1"; else printf '%s' "$1"; fi
 }
 
-if ! "$PY" -c 'import xdist' 2>/dev/null; then
-  echo "run-tests: pytest-xdist isn't installed; running the whole suite serially" >&2
-  phase "$@"
-  exit
+run() { # run <pytest args...>: pytest's exit status in RC
+  RC=0
+  "$PY" -m pytest "$@" || RC=$?
+}
+
+if [[ "$xdist" != 1 ]]; then
+  echo "run-tests: pytest-xdist isn't installed in $PY; running the whole suite serially" >&2
+  if [[ -n "$mark" ]]; then run -m "$mark" ${args[@]+"${args[@]}"}; else run ${args[@]+"${args[@]}"}; fi
+  exit "$RC"
 fi
 
-status=0
-phase -n 4 --dist worksteal -m "not load_sensitive" "$@" || status=$?
+run -n 4 --dist worksteal -m "$(with_mark "not load_sensitive")" ${args[@]+"${args[@]}"}
+first=$RC
 echo "run-tests: the load-sensitive tests, serially" >&2
-phase -m load_sensitive "$@" || status=$((status ? status : $?))
-exit "$status"
+run -m "$(with_mark "load_sensitive")" ${args[@]+"${args[@]}"}
+second=$RC
+
+# 5 is pytest's "no tests collected": fine for one phase, a failure when neither ran anything.
+if [[ "$first" == 5 && "$second" == 5 ]]; then
+  echo "run-tests: no tests ran in either phase" >&2
+  exit 5
+fi
+[[ "$first" == 5 ]] && first=0
+[[ "$second" == 5 ]] && second=0
+if [[ "$first" != 0 ]]; then exit "$first"; fi
+exit "$second"
