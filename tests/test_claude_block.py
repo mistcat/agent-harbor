@@ -72,7 +72,7 @@ def test_peek_and_panel_ignore_focus_on_the_panel(world):
     assert r.returncode == 0, r.stderr
     assert "FAKE-AGENT-MARKER claude" in r.stdout and "agent-panel" not in r.stdout
 
-    r = world.session("panel", "a1")
+    r = world.session("panel", "a1", "--restart")  # a plain `panel` would focus the open one (def-9)
     assert r.returncode == 0, r.stderr
     window = agent_window(world, sid)
     new_panel = next(b for b, label in labels_by_id(window).items() if label == "Agents" and b != panel)
