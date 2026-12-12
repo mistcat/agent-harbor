@@ -19,6 +19,7 @@ from agent_panel.model import Agent
 from agent_panel.queuedata import UNREAD, UpNextView
 from agent_panel.rexrecord import claude_record
 from agent_panel.rexstatus import AGENT_REFRESH_S, REFRESH_S, RexStatus, state_fresh_s
+from agent_panel.rexstream import HERE, RexLive
 from agent_panel.statefiles import inbox_watching
 from agent_panel.session import MAIN_RUNNING_S, Pin, Snapshot, Watcher, _epoch, read_pin, resolve_project
 
@@ -234,6 +235,12 @@ class Fleet:
         # Per ship: (the serial of the last read counted, how many reads in a row showed it open with no Claude block).
         self._gone: dict[Path, tuple[int, int]] = {}
         self.progress = progress  # progress.Progress: each agent ship's git progress and last check-in (None: none)
+
+    def home_state(self) -> str:
+        """Whether the panel's own Rex session is here, closed and maybe held for an undo (dormant), or gone for good
+        (ended): rexstream.HERE, DORMANT or ENDED, from the live Rex (RexLive.home_state); HERE without one. Asked
+        before each poll: a dormant panel doesn't poll."""
+        return self.rex.home_state() if isinstance(self.rex, RexLive) else HERE
 
     def _pin(self, checkout: Path) -> Pin | None:
         """The Stop hook's pin for a checkout (session.read_pin). With --config-dir, only a pin to a transcript in that

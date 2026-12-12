@@ -27,6 +27,7 @@ from agent_panel.fleet import Fleet
 from agent_panel.session import Snapshot, Watcher
 from agent_panel.sound import Attention, Boomer, FleetCalls, LoudClock
 from agent_panel.rexstatus import REX_LATE_S, STALE_S
+from agent_panel.rexstream import DORMANT, ENDED, HERE
 from agent_panel.tree import cut, fmt_age, render_tree, table_rows
 
 POLL_S = 0.5
@@ -224,9 +225,9 @@ class AgentPanelApp(App):
         yield Static("", id="harbor")
 
     def on_mount(self) -> None:
+        self._timer = self.set_interval(1 / self._fps, self.tick)  # first: a poll that finds it unset starts one
         self.poll()
         self.set_interval(POLL_S, self.poll)
-        self._timer = self.set_interval(1 / self._fps, self.tick)
 
     def on_unmount(self) -> None:
         """The panel is closing: stop its Rex event stream child (RexLive), if it has one."""
@@ -238,15 +239,14 @@ class AgentPanelApp(App):
                 pass
 
     def poll(self) -> None:
+        if not self.home():
+            return
         fresh = False
         try:
             self.snapshot = self.watcher.poll() if self.watcher else None
             fresh = True
         except Exception:  # a transcript shape we didn't expect: keep the last view, retry next tick
             pass
-        if getattr(getattr(self.watcher, "rex", None), "home_gone", False) is True:
-            self.exit()  # this panel's own Rex session was closed (def-13): on_unmount stops the stream child
-            return
         # The poll's one look at the fleet's check-ins and blocks (a kept view replayed: none new).
         wall = time.time()
         events = self.fleet_events.update(self.snapshot, wall) if self.snapshot is not None else None
@@ -267,6 +267,23 @@ class AgentPanelApp(App):
         self.set_fps(10 if self.shots or self.flash or self.flock.busy() or self.hoists.busy(self.frame)
                      or self.lightning.busy(time.monotonic(), 1 / self._fps)
                      else fps_for(self.snapshot.agents) if self.snapshot else 2)
+
+    def home(self) -> bool:
+        """Whether this poll goes ahead (def-13). The panel's own Rex session closed: dormant, it neither polls nor
+        draws (Fleet.home_state stops the stream child and checks now and then for an undo) until the session comes
+        back, and it exits once Rex holds it longer than it ever does."""
+        state = self.watcher.home_state() if isinstance(self.watcher, Fleet) else HERE
+        if state == ENDED:
+            self.exit()  # on_unmount stops the stream child
+            return False
+        if state == DORMANT:
+            if self._timer is not None:
+                self._timer.stop()
+                self._timer = None
+            return False
+        if self._timer is None and self.is_running:
+            self._timer = self.set_interval(1 / self._fps, self.tick)
+        return True
 
     def set_fps(self, fps: float) -> None:
         if fps != self._fps and self._timer is not None:
