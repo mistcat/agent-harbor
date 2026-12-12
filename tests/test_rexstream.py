@@ -18,7 +18,7 @@ from agent_panel.shipslog import ShipsLog
 from agent_panel.sound import FleetCalls
 from tests.test_fleet import flotilla, repo_with_worktrees
 from tests.test_rexstatus import EXE, FakeRunner, ships_json
-from tests.helpers import WAIT_S
+from tests.helpers import WAIT_S, wait_until
 
 T0 = "2026-12-08T20:00:00.000000-07:00"
 
@@ -565,9 +565,7 @@ def test_stream_leaves_rex_as_it_found_it(world):
         time.sleep(3)
     finally:
         s.stop()
-        deadline = time.monotonic() + 3
-        while s.alive() and time.monotonic() < deadline:
-            time.sleep(0.05)
+        wait_until(lambda: not s.alive(), fail=False)
     assert not s.alive()
     assert snapshot(world) == before
 
@@ -591,16 +589,6 @@ def live_fleet(world, rex_bin):
     return Fleet(world.repo, cfg, rex=live), live, calls
 
 
-def wait_for(fn, timeout=WAIT_S, step=0.2):
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        got = fn()
-        if got:
-            return got
-        time.sleep(step)
-    return fn()
-
-
 def test_a_status_change_reaches_the_model_without_a_poll(world):
     from tests.test_outcomes import Status, controller, new
     status = Status(world)  # installs the fake Claude whose Rex status the test sets
@@ -608,13 +596,13 @@ def test_a_status_change_reaches_the_model_without_a_poll(world):
     new(world, "a1")
     fleet, live, calls = live_fleet(world, str(world.server.bin / "rex"))
     try:
-        assert wait_for(lambda: fleet.poll() and live.mode == "stream" and calls["n"] == 1)
+        assert wait_until(lambda: fleet.poll() and live.mode == "stream" and calls["n"] == 1)
         status.set("a1", "blocked", "question", "Which branch?")
 
         def blocked():
             a1 = next((a for a in fleet.poll().agents if a.label == "a1"), None)
             return a1 is not None and a1.status == "blocked" and a1.blocked_msg == "Which branch?"
-        assert wait_for(blocked)
+        assert wait_until(blocked)
         assert calls["n"] == 1
     finally:
         live.stop()
@@ -626,9 +614,9 @@ def test_a_new_session_shows_up_through_a_resnapshot(world):
     new(world, "a1")
     fleet, live, calls = live_fleet(world, str(world.server.bin / "rex"))
     try:
-        assert wait_for(lambda: fleet.poll() and live.mode == "stream")
+        assert wait_until(lambda: fleet.poll() and live.mode == "stream")
         new(world, "a2")
-        assert wait_for(lambda: any(a.label == "a2" for a in fleet.poll().agents))
+        assert wait_until(lambda: any(a.label == "a2" for a in fleet.poll().agents))
     finally:
         live.stop()
 
@@ -638,11 +626,11 @@ def start_server(real, root):
     proc = subprocess.Popen([str(real), "server", "run", "--listen", str(sock), "--state-dir", str(root / "state"),
                              "--restore=false", "--config", str(root / "init.lua")],
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-    deadline = time.monotonic() + 5
-    while subprocess.run([str(real), "-S", str(sock), "--autostart=false", "ls", "--json"],
-                         capture_output=True).returncode != 0:
-        assert time.monotonic() < deadline and proc.poll() is None, "throwaway server did not come up"
-        time.sleep(0.1)
+    def up():
+        assert proc.poll() is None, "throwaway server exited"
+        return subprocess.run([str(real), "-S", str(sock), "--autostart=false", "ls", "--json"],
+                              capture_output=True).returncode == 0
+    wait_until(up, step=0.1)
     return proc
 
 
@@ -665,14 +653,14 @@ def test_a_rex_restart_falls_back_to_polling_and_comes_back(tmp_path):
     run = HookRunner(ships_json(repo, {"alpha": alpha, "beta": beta}, {}))
     live = RexLive(RexStatus(runner=run, exe=EXE, background=False), rex=str(shim))
     try:
-        assert wait_for(lambda: live.read(repo) is not None and live.mode == "stream")
+        assert wait_until(lambda: live.read(repo) is not None and live.mode == "stream")
         os.killpg(proc.pid, signal.SIGTERM)
         proc.wait(5)
-        assert wait_for(lambda: live.read(repo) is not None and live.mode != "stream", timeout=5)
+        assert wait_until(lambda: live.read(repo) is not None and live.mode != "stream")
         polled = ships_calls(run)
-        assert wait_for(lambda: live.read(repo) is not None and ships_calls(run) > polled + 1, timeout=10)
+        assert wait_until(lambda: live.read(repo) is not None and ships_calls(run) > polled + 1)
         proc = start_server(real, root)
-        assert wait_for(lambda: live.read(repo) is not None and live.mode == "stream", timeout=40, step=0.5)
+        assert wait_until(lambda: live.read(repo) is not None and live.mode == "stream", timeout=40, step=0.5)
     finally:
         live.stop()
         if proc.poll() is None:

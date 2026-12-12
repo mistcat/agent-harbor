@@ -3,9 +3,9 @@
 lives in <state>/controller-claude-id: written at launch from `--session-id`, then by the Stop hook."""
 import json
 import re
-import time
 
 from tests.test_outcomes import claude_run, controller, controller_sid_from, window_blocks
+from tests.helpers import wait_until
 
 UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 
@@ -33,10 +33,7 @@ def close_claude(world, sid):
     r = world.server.rex("do", "-s", sid, "-e",
                          f'assert(rex.call("block.close", {{ session_id = "{sid}", block_id = "{bid}" }}))')
     assert r.returncode == 0, r.stderr
-    deadline = time.monotonic() + 5
-    while claude_block(world, sid) is not None:
-        assert time.monotonic() < deadline, "the Claude block never closed"
-        time.sleep(0.1)
+    wait_until(lambda: claude_block(world, sid) is None, step=0.1)  # the Claude block closed
 
 
 def test_controller_fresh_writes_conversation_id(world):

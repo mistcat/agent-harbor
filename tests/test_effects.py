@@ -8,7 +8,7 @@ from agent_panel.harbor import render_harbor
 from agent_panel.sailing import Boat, layout
 from agent_panel.model import Agent
 from agent_panel.session import Snapshot, Watcher
-from tests.helpers import advisor_call, assistant
+from tests.helpers import advisor_call, assistant, polled
 from tests.test_harbor import agents
 from tests.test_session import make_session
 
@@ -85,7 +85,7 @@ def test_no_fire_on_first_load():
     boomer = CountingBoomer()
 
     async def steps(app, pilot):
-        await pilot.pause(0.4)
+        await polled(pilot)
         assert app.shots == [] and boomer.calls == 0
 
     run_app(Stub(snap(0)), steps, boomer)
@@ -97,11 +97,9 @@ def test_one_shot_per_new_advisor_call():
     seen = []
 
     async def steps(app, pilot):
-        for _ in range(30):
-            await pilot.pause(0.1)
+        for _ in range(4):  # each of the watcher's snapshots in turn (the first on mount), then one more
+            await polled(pilot)
             seen.append(len(app.shots))
-            if boomer.calls:
-                break
 
     run_app(w, steps, boomer)
     assert max(seen) == 2 and boomer.calls == 1  # two shots, one boom
@@ -112,14 +110,11 @@ def test_real_watcher_only_fires_for_appended_call(tmp_path):
     boomer = CountingBoomer()
 
     async def steps(app, pilot):
-        await pilot.pause(0.7)
+        await polled(pilot)
         assert boomer.calls == 0
         with open(p, "a") as f:
             f.write(json.dumps(assistant("m9", "claude-opus-5-5", {"output_tokens": 1}, blocks=[advisor_call("2026-11-13T13:00:00Z")])) + "\n")
-        for _ in range(15):
-            await pilot.pause(0.1)
-            if boomer.calls:
-                break
+        await polled(pilot)  # the poll that reads the appended call
         assert boomer.calls == 1
 
     run_app(Watcher(tmp_path), steps, boomer)

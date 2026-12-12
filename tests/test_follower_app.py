@@ -16,6 +16,7 @@ import time
 from pathlib import Path
 
 import pytest
+from tests.helpers import WAIT_S, wait_until
 
 INBOX_SCRIPT = Path(__file__).resolve().parent.parent / "bin" / "agent-session-inbox"
 
@@ -60,11 +61,8 @@ class Rig:
         p = self.dir / "app.log"
         return p.read_text().splitlines() if p.exists() else []
 
-    def wait_log(self, check, timeout=10):
-        end = time.monotonic() + timeout
-        while not check(self.log()):
-            assert time.monotonic() < end, self.log()
-            time.sleep(0.05)
+    def wait_log(self, check, timeout=WAIT_S):
+        wait_until(lambda: check(self.log()), timeout)
         return self.log()
 
     def start(self, collapse="unset"):
@@ -177,6 +175,7 @@ def test_a_recreated_agent_with_a_new_session_is_unfurled(rig):
 
 # ---- 2: one action at a time per session, in order, without holding up the polls ----------------------
 
+@pytest.mark.load_sensitive
 def test_collapse_waits_for_a_slow_expand_and_polls_go_on(rig):
     (rig.dir / "delay").write_text("1.5\n")
     rig.set_ships([ship("a1", "session:s1")])

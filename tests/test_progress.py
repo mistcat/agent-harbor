@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from agent_panel.progress import PROGRESS_S, GitInfo, Progress, last_checkin
+from tests.helpers import wait_until
 
 
 def git(*args, cwd):
@@ -96,9 +97,7 @@ def test_one_pass_per_five_seconds_off_the_callers_thread():
     assert p.get(ships) == {}  # nothing yet, and no wait
     assert time.monotonic() - t0 < 0.5
     gate.set()
-    deadline = time.monotonic() + 5
-    while not p.get(ships) and time.monotonic() < deadline:
-        time.sleep(0.02)
+    wait_until(lambda: p.get(ships), step=0.02, fail=False)
     assert p.get(ships)[Path("/w/a1")].ahead == 4
     assert threading.main_thread() not in seen_threads
     n = len(seen_threads)
@@ -108,9 +107,7 @@ def test_one_pass_per_five_seconds_off_the_callers_thread():
     assert len(seen_threads) == n  # not due yet
     clock[0] += 0.2
     p.get(ships)
-    deadline = time.monotonic() + 5
-    while len(seen_threads) == n and time.monotonic() < deadline:
-        time.sleep(0.02)
+    wait_until(lambda: len(seen_threads) > n, step=0.02, fail=False)
     assert len(seen_threads) > n
 
 

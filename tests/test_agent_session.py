@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from tests.test_outcomes import make_world, tool_links
-from tests.helpers import WAIT_S
+from tests.helpers import WAIT_S, wait_until
 
 BIN = Path(__file__).resolve().parent.parent / "bin"
 SESSION = BIN / "agent-session"
@@ -348,14 +348,6 @@ class Follower:
         time.sleep(seconds)
         return self.lines.empty()
 
-    @staticmethod
-    def eventually(check, timeout=WAIT_S):
-        end = time.monotonic() + timeout
-        while not check():
-            assert time.monotonic() < end, "timed out"
-            time.sleep(0.05)
-        return True
-
     def stop(self, sig=signal.SIGTERM):
         if self.proc.poll() is None:
             self.proc.send_signal(sig)
@@ -387,7 +379,7 @@ def test_follow_prints_report_that_arrives_later_and_archives_it(follow):
     assert f.quiet()  # nothing yet, and no "no new agent reports" line
     (inbox / "alpha-1700000000").write_text("alpha stopped\n")
     assert f.read(3) == "== alpha-1700000000\nalpha stopped\n\n"
-    assert f.eventually((inbox / "read" / "alpha-1700000000").exists)
+    assert wait_until((inbox / "read" / "alpha-1700000000").exists)
     assert not (inbox / "alpha-1700000000").exists()
     assert f.quiet()
     assert f.proc.poll() is None  # still following
@@ -488,7 +480,7 @@ def test_follow_waits_for_an_inbox_that_does_not_exist_yet(follow):
     inbox.mkdir()
     (inbox / "alpha-100").write_text("first stop\n")
     assert f.read(3) == "== alpha-100\nfirst stop\n\n"
-    assert f.eventually((inbox / "read" / "alpha-100").exists)
+    assert wait_until((inbox / "read" / "alpha-100").exists)
     assert f.stop() == 0
 
 
@@ -512,7 +504,7 @@ def test_follow_exits_promptly_on_signal(follow, sig):
     f = start("--interval", "30")
     # The first heartbeat (in the state dir, not beside this inbox) is written inside follow_inbox, after its trap is
     # set: signal only then.
-    assert f.eventually(lambda: any((inbox.parent / "state").rglob("inbox.heartbeat")), timeout=15)
+    assert wait_until(lambda: any((inbox.parent / "state").rglob("inbox.heartbeat")))
     t0 = time.monotonic()
     assert f.stop(sig) == 0
     assert time.monotonic() - t0 < 3

@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 from tests.rexserver import RexServer, find_rex
+from tests.helpers import wait_until
 
 ROOT = Path(__file__).resolve().parent.parent
 ACTIONS = ROOT / "examples" / "rex" / "harbor-actions.lua"
@@ -75,11 +76,9 @@ def harbor():
         stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
     server = RexServer(real, root, proc)
     try:
-        deadline = time.monotonic() + 5
-        while server.rex("ls", "--json").returncode != 0:
-            if time.monotonic() > deadline or proc.poll() is not None:
-                raise RuntimeError(f"private Rex server did not come up: {(root / 'server.log').read_text()}")
-            time.sleep(0.1)
+        if not wait_until(lambda: proc.poll() is not None or server.rex("ls", "--json").returncode == 0,
+                          step=0.1, fail=False) or proc.poll() is not None:
+            raise RuntimeError(f"private Rex server did not come up: {(root / 'server.log').read_text()}")
         yield server
     finally:
         server.kill_all()

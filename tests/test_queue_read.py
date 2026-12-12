@@ -4,7 +4,6 @@ results are stored; a failed read keeps the last good view for 60 s. Fake runner
 import json
 import subprocess
 import threading
-import time
 
 from agent_panel.queuedata import UNREAD, UpNextView, parse_queue
 from agent_panel.rexstatus import (BACKOFF_S, QUEUE_MAX_BYTES, QUEUE_REFRESH_S, QUEUE_TIMEOUT_S, STALE_S,
@@ -12,6 +11,7 @@ from agent_panel.rexstatus import (BACKOFF_S, QUEUE_MAX_BYTES, QUEUE_REFRESH_S, 
 from tests.test_fleet import flotilla, repo_with_worktrees
 from tests.test_rexstatus import ships_json
 from tests.upnexthelp import EXE, SHIPS, ArgvRunner, item, model
+from tests.helpers import wait_until
 
 
 def test_parse_queue_accepts_version_one_only():
@@ -114,14 +114,11 @@ def test_rex_results_are_stored_before_the_queue_call(tmp_path):
     run = ArgvRunner({"__ships": SHIPS, "queue": (gate, json.dumps(model(items=[item("a")])))})
     rs = RexStatus(runner=run, exe=EXE, background=True)
     rs.read(tmp_path, queue=True)
-    deadline = time.monotonic() + 5
-    while rs.read(tmp_path, queue=True) is None and time.monotonic() < deadline:
-        time.sleep(0.01)
+    wait_until(lambda: rs.read(tmp_path, queue=True) is not None, step=0.01, fail=False)
     assert rs.read(tmp_path, queue=True)["prefix"] == "p-"  # the __ships object, while the queue call blocks
     assert rs.queue(tmp_path) is None and len(run.calls_for("__ships")) == 1  # the root stays busy
     gate.set()
-    while rs.queue(tmp_path) is None and time.monotonic() < deadline:
-        time.sleep(0.01)
+    wait_until(lambda: rs.queue(tmp_path) is not None, step=0.01, fail=False)
     assert rs.queue(tmp_path).items[0]["id"] == "a"
 
 

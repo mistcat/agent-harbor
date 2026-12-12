@@ -1,11 +1,11 @@
 """Shared helpers for the fleet queue's outcome tests (`agent-session queue ...`), through the real launcher
 against a private Rex server only. Never the real `gh`: the fakes' refusing `gh` is on every test PATH."""
 import json
-import time
 
 import pytest
 
 from tests.test_outcomes import SESSION, run
+from tests.helpers import WAIT_S, wait_until
 
 QUEUE_USAGE_FIRST = "agent-session queue [--json]\n"
 
@@ -30,16 +30,7 @@ def state_file(world, name):
     return world.state / "agent-session" / "proj" / name
 
 
-def wait_for(fn, seconds):
-    end = time.monotonic() + seconds
-    while time.monotonic() < end:
-        if fn():
-            return
-        time.sleep(0.1)
-    assert fn(), f"still false after {seconds}s"
-
-
-def refresh_settled(world, seconds=15):
+def refresh_settled(world, seconds=WAIT_S):
     """Wait until a refresh a read started (detached) has finished: no refresh lock, and the last attempt finished."""
     lock, rec = state_file(world, "queue-refresh.lock"), state_file(world, "queue-refresh.json")
 
@@ -48,7 +39,7 @@ def refresh_settled(world, seconds=15):
             return False
         data = json.loads(rec.read_text())
         return (data.get("finished_at") or 0) >= (data.get("attempted_at") or 0)
-    wait_for(done, seconds)
+    wait_until(done, seconds)
 
 
 @pytest.fixture(autouse=True)

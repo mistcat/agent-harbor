@@ -85,3 +85,72 @@ async def polled(pilot, polls=1):
     for _ in range(polls):
         pilot.app.poll()
     await pilot.pause()
+
+
+def fresh_read(make_watcher, size, read, polls=0, root=Path("/proj/demo")):
+    """`read(app)` on a new app of `size` on `make_watcher()`, after its first paint (the poll on mount) and `polls`
+    more polls (a watcher whose later polls bring news, such as a sequence of snapshots)."""
+    import asyncio
+    from agent_panel.app import AgentPanelApp
+
+    async def go():
+        app = AgentPanelApp(make_watcher(), root)
+        async with app.run_test(size=size) as pilot:
+            await polled(pilot, polls)
+            return read(app)
+    return asyncio.run(go())
+
+
+def sweep(make_watcher, width, heights, read, polls=0, root=Path("/proj/demo")):
+    """`read(app)` at each height in turn, on one app (on `make_watcher()`, `polls` polls in as fresh_read) resized
+    through them and polled once at each, as the timer's next poll would.
+
+    A resized app isn't a fresh one: it carries its last paint's sizes and its widgets' content. So at the first
+    height, and at each height where a display flag flips (a bool in the reading, which `read` returns as a dict),
+    a fresh app of that size is read too, and must lay out the same (every bool and number in the reading: display
+    flags, sizes, positions): a bug in a fresh app's first paint (its budget worked out before any layout) still
+    fails. Text isn't compared: a spinner's frame differs with how long each app has run. `read` leaves out what a
+    hidden widget says and measures, which a resized app keeps from when it showed."""
+    import asyncio
+    from agent_panel.app import AgentPanelApp
+    heights = list(heights)
+
+    async def go():
+        app = AgentPanelApp(make_watcher(), root)
+        async with app.run_test(size=(width, heights[0])) as pilot:
+            await polled(pilot, polls)
+            out = []
+            for h in heights:
+                await pilot.resize_terminal(width, h)
+                await polled(pilot)
+                out.append(read(app))
+            return out
+    swept = asyncio.run(go())
+
+    def flags(r):
+        return {k: v for k, v in r.items() if isinstance(v, bool)}
+
+    def layout(r):
+        return {k: v for k, v in r.items() if v is None or isinstance(v, (bool, int))}
+    for i, h in enumerate(heights):
+        if i == 0 or flags(swept[i]) != flags(swept[i - 1]):
+            fresh = layout(fresh_read(make_watcher, (width, h), read, polls, root))
+            assert fresh == layout(swept[i]), f"at {width}x{h}, a fresh app lays out {fresh}, the resized one {layout(swept[i])}"
+    return swept
+
+
+def wait_until(check, timeout=WAIT_S, step=0.05, fail=True):
+    """Call `check` until it returns something truthy, and return that. For a wait whose ceiling only costs time when
+    something is wrong (never for a bound under test). Past `timeout` seconds: fail (AssertionError), or with
+    fail=False return the last result, for a caller that wants what there is by then (a wait that something
+    *doesn't* happen)."""
+    import time
+    end = time.monotonic() + timeout
+    while True:
+        got = check()
+        if got:
+            return got
+        if time.monotonic() >= end:
+            assert not fail, f"still not true after {timeout} s: {getattr(check, '__qualname__', check)}"
+            return got
+        time.sleep(step)

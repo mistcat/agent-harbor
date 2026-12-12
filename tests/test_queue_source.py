@@ -9,9 +9,10 @@ from pathlib import Path
 import pytest
 
 from tests import fakegh
-from tests.queuehelp import conf, q, qjson, setup_done, state_file, wait_for  # noqa: F401  (autouse fixture)
+from tests.queuehelp import conf, q, qjson, setup_done, state_file  # noqa: F401  (autouse fixture)
 from tests.test_outcomes import git, new, tool_links
 from tests.test_queue_state import commit, merge
+from tests.helpers import wait_until
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "gh"
 EM = "—"
@@ -127,7 +128,7 @@ def test_read_answers_from_cache_and_refreshes_in_the_background(world):
     backdate(world, "queue-source.json", "fetched_at", 61)
     backdate(world, "queue-refresh.json", "attempted_at", 61)
     assert len(qjson(world)["items"]) == 3                   # the old cache, at once
-    wait_for(lambda: len(qjson(world)["items"]) == 1, 10)    # the refresh landed on its own
+    wait_until(lambda: len(qjson(world)["items"]) == 1)    # the refresh landed on its own
 
 
 def test_fresh_cache_starts_no_refresh(world):
@@ -153,8 +154,8 @@ def test_hung_gh_never_delays_queue_json(world):
     assert time.monotonic() - t < 3 and len(data["items"]) == 3
     assert data["source"]["stale"] is True
     assert q(world).stdout.splitlines()[0] == "source: stale, 5 min old"
-    wait_for(lambda: "timed out" in (json.loads(state_file(world, "queue-refresh.json").read_text())
-                                      ["errors"]["source"] or ""), 15)
+    wait_until(lambda: "timed out" in (json.loads(state_file(world, "queue-refresh.json").read_text())
+                                      ["errors"]["source"] or ""))
 
 
 def test_partial_pages_write_nothing(world):

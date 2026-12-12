@@ -7,8 +7,9 @@ import time
 import pytest
 
 from tests import fakegh
-from tests.queuehelp import conf, q, setup_done, state_file, wait_for  # noqa: F401  (autouse fixture)
+from tests.queuehelp import conf, q, setup_done, state_file  # noqa: F401  (autouse fixture)
 from tests.test_outcomes import SESSION, new
+from tests.helpers import wait_until
 
 
 def panel_fleet(world, *names):
@@ -51,7 +52,7 @@ def test_a_stale_gh_project_cache_answers_at_once_and_refreshes_on_its_own(world
     view = rex.fetch_queue(world.repo)
     assert time.monotonic() - start < 3
     assert view is not None and [i["id"] for i in view.items if not i["inferred"]] == ["feat-23"]
-    wait_for(lambda: json.loads(state_file(world, "queue-source.json").read_text())["fetched_at"] > before, 10)
+    wait_until(lambda: json.loads(state_file(world, "queue-source.json").read_text())["fetched_at"] > before)
 
 
 def test_an_unlinked_agent_is_off_list_through_the_real_launcher(world):

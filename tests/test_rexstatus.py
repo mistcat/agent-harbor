@@ -14,7 +14,7 @@ from agent_panel.fleet import Fleet
 from agent_panel.queuedata import UNREAD
 from agent_panel.rexstatus import BACKOFF_S, REFRESH_S, STALE_S, TIMEOUT_S, RexStatus
 from agent_panel.sound import FleetCalls
-from tests.helpers import fed
+from tests.helpers import fed, wait_until
 from tests.test_fleet import flotilla, git, repo_with_worktrees
 
 EXE = "/opt/bin/agent-session"
@@ -99,9 +99,7 @@ def test_background_refresh_never_blocks_the_caller(tmp_path):
     t = time.monotonic()
     assert rex.read(tmp_path) is None  # nothing fetched yet: transcript-only for now
     assert time.monotonic() - t < 0.1
-    deadline = time.monotonic() + 3
-    while rex.read(tmp_path) is None and time.monotonic() < deadline:
-        time.sleep(0.02)
+    wait_until(lambda: rex.read(tmp_path) is not None, step=0.02, fail=False)
     assert statuses(rex, tmp_path) == {str(tmp_path): blocked()}
 
 
@@ -784,9 +782,7 @@ def test_no_rex_mark_before_the_first_read_is_tried(tmp_path):
     fleet = Fleet(root, cfg, rex=rex, in_rex=True)
     assert fleet.poll().rex_expected is False  # the read is still under way
     go.set()
-    deadline = time.monotonic() + 3
-    while not rex.tried(root) and time.monotonic() < deadline:
-        time.sleep(0.02)
+    wait_until(lambda: rex.tried(root), step=0.02, fail=False)
     assert fleet.poll().rex_expected is True  # tried and failed: now "no rex" is true
 
 

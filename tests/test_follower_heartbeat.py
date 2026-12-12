@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from tests.test_follower_app import Rig
-from tests.helpers import WAIT_S
+from tests.helpers import WAIT_S, wait_until
 
 HELD_LAUNCHER = r"""#!/bin/sh
 d="$(cd "$(dirname "$0")" && pwd)"
@@ -25,13 +25,6 @@ esac
 
 def beat_of(path: Path) -> dict:
     return dict(line.split("=", 1) for line in path.read_text().splitlines())
-
-
-def wait_for(check, timeout=WAIT_S):
-    end = time.monotonic() + timeout
-    while not check():
-        assert time.monotonic() < end, "timed out"
-        time.sleep(0.05)
 
 
 DEFAULT = object()
@@ -61,12 +54,13 @@ def rig(tmp_path):
             p.wait()
 
 
+@pytest.mark.load_sensitive
 def test_a_beat_lands_at_the_start_of_a_pass_before_ships_answers(rig):
     (rig.dir / "hold").touch()  # __ships hangs until this goes
     p = start(rig, rig.inbox)
     rig.procs.append(p)
     hb = rig.state / "inbox.heartbeat"
-    wait_for(hb.exists)
+    wait_until(hb.exists)
     assert (rig.dir / "hold").exists()  # the first pass is still waiting on __ships
     beat = beat_of(hb)
     assert beat["pid"] == str(p.pid)
@@ -79,7 +73,7 @@ def test_a_long_interval_is_recorded(rig):
     p = start(rig, rig.inbox, interval="30")
     rig.procs.append(p)
     hb = rig.state / "inbox.heartbeat"
-    wait_for(hb.exists)
+    wait_until(hb.exists)
     assert beat_of(hb)["interval"] == "30"
 
 
@@ -90,7 +84,7 @@ def test_the_beat_lands_where_it_is_named_never_beside_the_inbox(rig, tmp_path):
     inbox.mkdir(parents=True)
     p = start(rig, str(inbox) + "/")
     rig.procs.append(p)
-    wait_for((rig.state / "inbox.heartbeat").exists)
+    wait_until((rig.state / "inbox.heartbeat").exists)
     assert beat_of(rig.state / "inbox.heartbeat")["pid"] == str(p.pid)
     assert beat_of(rig.state / "inbox.heartbeat")["inbox"] == str(inbox)  # the watched inbox, trailing slash dropped
     assert sorted(f.name for f in inbox.parent.iterdir()) == ["box"]
@@ -107,11 +101,11 @@ def test_the_beat_is_replaced_atomically(rig):
     p = start(rig, rig.inbox)
     rig.procs.append(p)
     hb = rig.state / "inbox.heartbeat"
-    wait_for(hb.exists)
+    wait_until(hb.exists)
     old = rig.state / "old-beat"
     os.link(hb, old)  # a reader holding the old file
     first = old.read_text()
-    wait_for(lambda: os.stat(hb).st_ino != os.stat(old).st_ino)  # a later pass renamed a new file over it
+    wait_until(lambda: os.stat(hb).st_ino != os.stat(old).st_ino)  # a later pass renamed a new file over it
     assert old.read_text() == first  # the old file was never rewritten in place
     assert set(beat_of(hb)) == {"pid", "at", "interval", "inbox"}
     p.send_signal(signal.SIGTERM)
@@ -125,7 +119,7 @@ def run_briefly(rig: Rig, inbox: Path, beat=DEFAULT) -> tuple[str, str, int]:
     (inbox / "alpha-100").write_text("agent: alpha\n")
     p = start(rig, inbox, beat=beat)
     rig.procs.append(p)
-    wait_for((inbox / "read" / "alpha-100").exists, timeout=15)  # inside the loop, so past the trap
+    wait_until((inbox / "read" / "alpha-100").exists, timeout=15)  # inside the loop, so past the trap
     time.sleep(0.5)  # a few more passes
     p.send_signal(signal.SIGTERM)
     out, err = p.communicate(timeout=5)
@@ -160,7 +154,7 @@ def test_the_launcher_and_ships_agree_on_where_the_beat_is(world):
     assert hb.parent == Path(data["state"])
     f = Follower(world)
     try:
-        wait_for(hb.exists)
+        wait_until(hb.exists)
         assert beat_of(hb)["pid"].isdigit() and beat_of(hb)["interval"] == "0.2"
     finally:
         f.stop()
@@ -184,7 +178,7 @@ def test_the_panel_reads_watching_only_for_its_own_inbox(world, override):
     try:
         r = world.session("__ships", "--json")
         hb = Path(json.loads(r.stdout)["heartbeat"])
-        wait_for(lambda: hb.exists() and beat_of(hb).get("pid") == str(f.proc.pid), timeout=15)
+        wait_until(lambda: hb.exists() and beat_of(hb).get("pid") == str(f.proc.pid), timeout=15)
         rex = RexStatus(exe=str(SESSION), background=False, env=panel_env)
         rex.read(world.repo, heartbeat=True)
         assert inbox_watching(rex.heartbeat(world.repo), _time.time()) is (not override)
@@ -197,7 +191,7 @@ def test_a_missing_directory_for_the_beat_is_made_once_at_start(rig, tmp_path):
     beat = tmp_path / "fresh" / "state" / "inbox.heartbeat"  # nothing of it exists yet
     p = start(rig, tmp_path / "fresh" / "state" / "inbox", beat=beat)
     rig.procs.append(p)
-    wait_for(beat.exists)
+    wait_until(beat.exists)
 
 
 def test_a_temp_file_left_by_a_killed_follower_is_swept_at_start(rig):
@@ -213,7 +207,7 @@ def test_a_temp_file_left_by_a_killed_follower_is_swept_at_start(rig):
         t.write_text("pid=1\n")
     p = start(rig, rig.inbox)
     rig.procs.append(p)
-    wait_for(hb.exists)
+    wait_until(hb.exists)
     assert not stale.exists()
     assert live.exists() and other.exists()
 
@@ -234,7 +228,7 @@ def test_a_live_temp_file_survives_a_ps_shadowed_on_the_path(rig, tmp_path):
     finally:
         os.environ["PATH"] = old_path
     rig.procs.append(p)
-    wait_for((rig.state / "inbox.heartbeat").exists)
+    wait_until((rig.state / "inbox.heartbeat").exists)
     assert live.exists()
 
 
@@ -251,7 +245,7 @@ def test_a_dead_followers_beat_beside_its_inbox_is_removed_at_start(rig):
         t.write_text("pid=1\n")
     p = start(rig, str(rig.inbox) + "/")
     rig.procs.append(p)
-    wait_for((rig.state / "inbox.heartbeat").exists)
+    wait_until((rig.state / "inbox.heartbeat").exists)
     assert not old.exists() and not stale.exists()
     assert live.exists()
 
@@ -261,5 +255,5 @@ def test_a_live_followers_beat_beside_its_inbox_stays(rig):
     old.write_text(f"pid={os.getpid()}\nat=1\ninterval=2\n")  # an older follower still running
     p = start(rig, rig.inbox)
     rig.procs.append(p)
-    wait_for((rig.state / "inbox.heartbeat").exists)
+    wait_until((rig.state / "inbox.heartbeat").exists)
     assert old.exists()

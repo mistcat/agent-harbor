@@ -9,7 +9,7 @@ from agent_panel.band import (MORE_HINT, YOUR_TURN_CAP, band_rows, render_your_t
                               your_turn_min_rows, your_turn_rows)
 from agent_panel.session import Snapshot
 from tests.test_app import OneSnapshot
-from tests.helpers import polled
+from tests.helpers import fresh_read, polled, sweep
 from tests.test_tree import ag
 
 NOW = 1_796_668_800.0  # 2026-12-07T18:40:00Z
@@ -118,29 +118,20 @@ def test_the_budget():
 # ---- the app ----
 
 def read_app(app):
+    """The layout, and what the shown widgets say (a hidden one's content is left out: see helpers.sweep)."""
     band, turn, harbor, tree = (app.query_one(q) for q in ("#band", "#yourturn", "#harbor", "#tree"))
-    return {"band": band.display, "band_h": band.size.height, "turn": str(turn.content),
+    return {"band": band.display, "band_h": band.size.height, "turn": str(turn.content) if band.display else None,
             "harbor": harbor.display, "harbor_h": harbor.size.height, "tree": str(tree.content),
             "upnext": app.query_one("#upnext").display, "log": app.query_one("#log").display,
-            "turn_w": turn.size.width, "width": app.size.width}
+            "turn_w": turn.size.width if band.display else None, "width": app.size.width}
 
 
 def run_app(s, size):
-    return sweep_app(s, size[0], [size[1]])[0]
+    return fresh_read(lambda: OneSnapshot(s), size, read_app)
 
 
 def sweep_app(s, width, heights):
-    """read_app at each height in turn: one app, resized to each and polled again there."""
-    async def go():
-        app = AgentPanelApp(OneSnapshot(s), Path("/proj/demo"))
-        async with app.run_test(size=(width, heights[0])) as pilot:
-            out = []
-            for h in heights:
-                await pilot.resize_terminal(width, h)
-                await polled(pilot)
-                out.append(read_app(app))
-            return out
-    return asyncio.run(go())
+    return sweep(lambda: OneSnapshot(s), width, heights, read_app)
 
 
 def test_a_controller_with_an_empty_fleet_shows_your_turn():

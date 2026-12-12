@@ -15,6 +15,7 @@ import time
 from pathlib import Path
 
 import pytest
+from tests.helpers import wait_until
 
 BIN = Path(__file__).resolve().parent.parent / "bin"
 SESSION = BIN / "agent-session"
@@ -1757,7 +1758,7 @@ def test_blocked_reported_again_after_done_and_new(world, status, followers):
     assert read_report(f)["body"] == "blocked (question): Again?"
     r = world.session("done", "a1", "--force")
     assert r.returncode == 0, r.stderr
-    f.eventually(lambda: not blocked_dedupe(world, "a1").exists(), timeout=10)
+    wait_until(lambda: not blocked_dedupe(world, "a1").exists())
     status.steps["a1"] = 0
     for p in status.ctl.glob("a1-*"):
         p.unlink()
@@ -1980,11 +1981,11 @@ def test_follower_never_overwrites_another_writers_report(world, status, followe
     f = follower(world, env={**world.env, "PATH": f"{world.tmp / 'rivalbin'}:{world.env['PATH']}"})
     followers.append(f)
     Follower = type(f)
-    Follower.eventually(lambda: done.exists() and len(all_reports(world.inbox)) == 2, timeout=15)
+    wait_until(lambda: done.exists() and len(all_reports(world.inbox)) == 2)
     texts = all_reports(world.inbox)
     assert "rival\n" in texts
     assert any(t.endswith("blocked (question): Race?\n") for t in texts), texts
-    Follower.eventually(lambda: not [p for p in world.inbox.glob(".*") if p.is_file()])  # no temp file left
+    wait_until(lambda: not [p for p in world.inbox.glob(".*") if p.is_file()])  # no temp file left
     time.sleep(1)
     assert len(all_reports(world.inbox)) == 2  # and the episode isn't reported again
     f.stop()

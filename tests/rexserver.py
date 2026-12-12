@@ -15,7 +15,7 @@ import time
 from pathlib import Path
 
 import pytest
-from tests.helpers import WAIT_S
+from tests.helpers import WAIT_S, wait_until
 
 _HELPER = "Contents/Helpers/Rex Server.rex/Contents/MacOS/rex"
 _RECORD_ENV = ("AGENT_SESSION_NAME", "AGENT_SESSION_INBOX", "CLAUDE_CONFIG_DIR", "TEST_MARKER", "REX_BLOCK",
@@ -203,20 +203,15 @@ class Fakes:
     def shell_cwds(self, count=1, timeout=WAIT_S):
         """The cwd of each run of the fake $SHELL, waiting up to `timeout` for `count` of them."""
         log = self.dir / "shell.log"
-        deadline = time.monotonic() + timeout
-        while True:
-            cwds = log.read_text().splitlines() if log.exists() else []
-            if len(cwds) >= count or time.monotonic() > deadline:
-                return cwds
-            time.sleep(0.1)
+
+        def cwds():
+            return log.read_text().splitlines() if log.exists() else []
+        wait_until(lambda: len(cwds()) >= count, timeout, step=0.1, fail=False)
+        return cwds()
 
     def wait_recorded(self, name, count=1, timeout=WAIT_S):
-        deadline = time.monotonic() + timeout
-        while True:
-            rec = self.recorded(name)
-            if len(rec) >= count or time.monotonic() > deadline:
-                return rec
-            time.sleep(0.1)
+        wait_until(lambda: len(self.recorded(name)) >= count, timeout, step=0.1, fail=False)
+        return self.recorded(name)
 
 
 @pytest.fixture

@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 
 from agent_panel.session import Snapshot
 from agent_panel.shipslog import LOG_CAP, LOG_KEEP, ShipsLog, log_min_rows, log_rows, render_log
-from tests.helpers import fed, polled
+from tests.helpers import fed, polled, sweep
 from tests.test_tree import ag
 
 NOW = 1_796_668_800.0  # 2026-12-07T18:40:00Z
@@ -293,12 +293,16 @@ def fleet(*ships, todo=(), landed=()):
 
 
 def read_app(app):
+    """The layout, and what the shown widgets say (a hidden log's content and geometry are left out: see
+    helpers.sweep)."""
     q = app.query_one
-    return {"band": q("#band").display, "band_h": q("#band").size.height,
-            "turn": str(q("#yourturn").content), "turn_w": q("#yourturn").size.width,
-            "turn_y": q("#yourturn").region.y, "log": q("#log").display, "log_y": q("#log").region.y,
-            "log_text": str(q("#log").content), "log_w": q("#log").outer_size.width,
-            "log_x": q("#log").region.x, "log_h": q("#log").size.height,
+    band, log = q("#band").display, q("#log").display
+    return {"band": band, "band_h": q("#band").size.height,
+            "turn": str(q("#yourturn").content) if band else None, "turn_w": q("#yourturn").size.width,
+            "turn_y": q("#yourturn").region.y, "log": log,
+            **({"log_y": q("#log").region.y, "log_text": str(q("#log").content), "log_w": q("#log").outer_size.width,
+                "log_x": q("#log").region.x, "log_h": q("#log").size.height} if band and log else
+               dict.fromkeys(("log_y", "log_text", "log_w", "log_x", "log_h"))),
             "harbor": q("#harbor").display, "harbor_h": q("#harbor").size.height,
             "tree": str(q("#tree").content), "width": app.size.width}
 
@@ -314,21 +318,6 @@ def run_app(watcher, size, resize=None, polls=2):
                 await pilot.resize_terminal(*resize)
                 await polled(pilot)
             return read_app(app)
-    return asyncio.run(go())
-
-
-def sweep_app(watcher, width, heights, polls=2):
-    """read_app at each height in turn: one app, `polls` polls in, then resized to each and polled again there."""
-    async def go():
-        app = AgentPanelApp(watcher, Path("/proj/demo"))
-        async with app.run_test(size=(width, heights[0])) as pilot:
-            await polled(pilot, polls)
-            out = []
-            for h in heights:
-                await pilot.resize_terminal(width, h)
-                await polled(pilot)
-                out.append(read_app(app))
-            return out
     return asyncio.run(go())
 
 
@@ -383,9 +372,10 @@ def test_the_log_never_costs_the_harbor_or_the_table():
     ticks = [{"id": f"t{i}", "line": f"ask {i}", "added_at": iso(time.time() - 100 - i)} for i in range(2)]
     heights = range(6, 24)
     for width in (80, 120):
-        bares = sweep_app(Seq(fleet(ship("a1"), ship("a2"), todo=ticks)), width, heights)
-        loggeds = sweep_app(Seq(fleet(ship("a1"), ship("a2"), todo=ticks),
-                                fleet(ship("a1"), ship("a2"), todo=ticks, landed=("x1", "x2", "x3"))), width, heights)
+        bares = sweep(lambda: Seq(fleet(ship("a1"), ship("a2"), todo=ticks)), width, heights, read_app, polls=2)
+        loggeds = sweep(lambda: Seq(fleet(ship("a1"), ship("a2"), todo=ticks),
+                                    fleet(ship("a1"), ship("a2"), todo=ticks, landed=("x1", "x2", "x3"))),
+                        width, heights, read_app, polls=2)
         for height, bare, logged in zip(heights, bares, loggeds):
             assert logged["harbor"] == bare["harbor"], (width, height)
             assert not logged["harbor"] or logged["harbor_h"] >= MIN_HARBOR_ROWS
