@@ -264,6 +264,10 @@ The controller runs on Opus with a Fable advisor. Override with `AGENT_SESSION_C
 `AGENT_SESSION_ADVISOR_MODEL`, or set `CONTROLLER_MODEL` / `ADVISOR_MODEL` in the project config. Its standing
 practice is [agent_panel/assets/controller-practice.md](../agent_panel/assets/controller-practice.md).
 
+Agents run on Claude Code's own models unless `AGENT_MODEL` / `AGENT_ADVISOR` in the project config, or
+`AGENT_SESSION_AGENT_MODEL` / `AGENT_SESSION_AGENT_ADVISOR`, set defaults (the environment wins). `new --model` and
+`--advisor` beat both. Each default stands alone, and the controller never uses them.
+
 Per-project settings, hooks and the opt-in are in [project-config.md](project-config.md).
 
 ## Which worktrees count

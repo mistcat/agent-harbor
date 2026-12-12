@@ -247,6 +247,8 @@ function M.new(args, cfg, usage)
       i = i + 2
     end
   end
+  -- Precedence: the flag, then AGENT_SESSION_AGENT_MODEL/_ADVISOR, then the config, then Claude Code's default.
+  model, advisor = model or cfg.agent_model, advisor or cfg.agent_advisor
   if brief and (branch ~= "" or server) then usage() end
   if brief and prompt == "" then util.die("--brief needs --prompt or --prompt-file") end
   M.valid_name(name)

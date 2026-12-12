@@ -202,6 +202,48 @@ def test_new_one_model_flag_only(world):
     assert argv[1:3] == ["--settings", '{"advisorModel":"fable"}'] and "--model" not in argv
 
 
+def test_new_agent_models_from_config(world):
+    write_config(world, "AGENT_MODEL=sonnet\nAGENT_ADVISOR=opus\n")
+    new(world, "a1", "--prompt", "go")
+    argv = claude_run(world)["argv"]
+    assert argv[1:5] == ["--model", "sonnet", "--settings", '{"advisorModel":"opus"}']
+
+
+def test_new_agent_model_env_beats_config_and_flag_beats_env(world):
+    write_config(world, "AGENT_MODEL=sonnet\nAGENT_ADVISOR=opus\n")
+    world.env["AGENT_SESSION_AGENT_MODEL"] = "haiku"
+    world.env["AGENT_SESSION_AGENT_ADVISOR"] = "sonnet[1m]"
+    new(world, "a1", "--prompt", "go")
+    argv = claude_run(world)["argv"]
+    assert argv[1:5] == ["--model", "haiku", "--settings", '{"advisorModel":"sonnet[1m]"}']
+    new(world, "a2", "--prompt", "go", "--model", "opus")
+    argv = claude_run(world, 2)["argv"]
+    assert argv[1:5] == ["--model", "opus", "--settings", '{"advisorModel":"sonnet[1m]"}']
+
+
+def test_new_agent_model_only_one_set(world):
+    # Each default stands alone: an advisor with no model leaves the model to Claude Code.
+    write_config(world, "AGENT_ADVISOR=fable\nAGENT_MODEL=\n")
+    new(world, "a1", "--prompt", "go")
+    argv = claude_run(world)["argv"]
+    assert argv[1:3] == ["--settings", '{"advisorModel":"fable"}'] and "--model" not in argv
+
+
+def test_new_agent_model_bad_env(world):
+    world.env["AGENT_SESSION_AGENT_MODEL"] = 'x"y'
+    r = world.session("new", "a1", "--prompt", "go")
+    assert (r.returncode, r.stdout, r.stderr) == (
+        1, "", "agent-session: AGENT_SESSION_AGENT_MODEL may only use a-z 0-9 . [ ] -: 'x\"y'\n")
+    assert world.server.sessions() == []
+
+
+def test_controller_ignores_agent_models(world):
+    write_config(world, "AGENT_MODEL=haiku\nAGENT_ADVISOR=haiku\n")
+    controller(world)
+    argv = claude_run(world)["argv"]
+    assert argv[1:5] == ["--model", "opus", "--settings", '{"advisorModel":"fable"}']
+
+
 def test_new_bad_model(world):
     for flag in ("--model", "--advisor"):
         r = world.session("new", "a1", flag, 'x"y', "--prompt", "go")

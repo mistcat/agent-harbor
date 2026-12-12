@@ -42,7 +42,9 @@
 # (origin/<base>, or the local base when it is ahead; needs a prompt; not with --branch or
 # --server). The agent writes only the files its task names under <BRIEF_DIR>/.
 # `new --server` opens a Server tab running .agent-session/server (with or without the Tests tab).
-# --model and --advisor set that agent's models (controller takes them too, and --fresh).
+# --model and --advisor set that agent's models (controller takes them too, and --fresh). Without them
+# an agent runs on $AGENT_SESSION_AGENT_MODEL / $AGENT_SESSION_AGENT_ADVISOR, else AGENT_MODEL /
+# AGENT_ADVISOR in the config, else Claude Code's own.
 #
 # The agent's Claude gets AGENT_SESSION_NAME and AGENT_SESSION_INBOX, so the Stop hook
 # (agent-stop-hook) drops a report in the inbox each time the agent stops. The inbox is
@@ -80,7 +82,7 @@
 # Optional per-project config in <repo>/.agent-session/:
 #   config               KEY=value lines (never sourced): PREFIX, CONTROLLER_LABEL, COPY_FILES
 #                        (space-separated; folders allowed), INBOX, PRACTICE_DOC, CONTROLLER_MODEL,
-#                        ADVISOR_MODEL, PANEL (0 or 1), PANEL_ARGS, TESTS_TAB (0 or 1, default 1),
+#                        ADVISOR_MODEL, AGENT_MODEL, AGENT_ADVISOR, PANEL (0 or 1), PANEL_ARGS, TESTS_TAB (0 or 1, default 1),
 #                        COLLAPSE_AGENTS (0 or 1, default 1), PUSH (never|task), MERGE_TARGET
 #                        (local|origin), BRIEF_DIR, LAUNCH_WRAPPER, LS_VALUES
 #   agent-rules.md       extra rules inserted into every agent's preamble ({{KEY}} = a setup value)
@@ -168,6 +170,7 @@ if [[ -t 0 ]]; then json+=',"stdin_tty":true'; else json+=',"stdin_tty":false'; 
 json+=',"env":{'
 sep=""
 for v in AGENT_SESSION_NAME AGENT_SESSION_INBOX AGENT_SESSION_CONTROLLER_MODEL AGENT_SESSION_ADVISOR_MODEL AGENT_SESSION_PANEL \
+         AGENT_SESSION_AGENT_MODEL AGENT_SESSION_AGENT_ADVISOR \
          CLAUDE_CONFIG_DIR XDG_STATE_HOME HOME SHELL PATH; do
   [[ -n "${!v+set}" ]] || continue
   json_str "${!v}"; json+="$sep\"$v\":$REPLY"; sep=","

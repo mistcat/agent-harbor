@@ -186,6 +186,10 @@ function M.parse(cfg, path)
       elseif key == "CONTROLLER_MODEL" or key == "ADVISOR_MODEL" then
         M.check_model("config: " .. key, val)
         cfg[key:lower()] = val
+      elseif key == "AGENT_MODEL" or key == "AGENT_ADVISOR" then
+        -- No default: empty (or no line) leaves the agent on Claude Code's own.
+        if val ~= "" then M.check_model("config: " .. key, val) end
+        cfg[key:lower()] = val ~= "" and val or nil
       elseif key == "PANEL" then
         if val ~= "0" and val ~= "1" then util.die("config: PANEL must be 0 or 1: '" .. val .. "'") end
         cfg.panel = val
@@ -345,6 +349,11 @@ function M.load(root)
   cfg.advisor_model = util.getenv("AGENT_SESSION_ADVISOR_MODEL") or cfg.advisor_model
   M.check_model("AGENT_SESSION_CONTROLLER_MODEL", cfg.controller_model)
   M.check_model("AGENT_SESSION_ADVISOR_MODEL", cfg.advisor_model)
+  -- An agent's default models (`new`), nil for Claude Code's own; `new --model`/`--advisor` beat them.
+  cfg.agent_model = util.getenv("AGENT_SESSION_AGENT_MODEL") or cfg.agent_model
+  cfg.agent_advisor = util.getenv("AGENT_SESSION_AGENT_ADVISOR") or cfg.agent_advisor
+  if cfg.agent_model then M.check_model("AGENT_SESSION_AGENT_MODEL", cfg.agent_model) end
+  if cfg.agent_advisor then M.check_model("AGENT_SESSION_AGENT_ADVISOR", cfg.agent_advisor) end
   cfg.panel = util.getenv("AGENT_SESSION_PANEL") or cfg.panel
   local state_home = util.getenv("XDG_STATE_HOME") or ((util.args.env.HOME or "") .. "/.local/state")
   local state_name = cfg.prefix == "" and util.basename(root) or (cfg.prefix:gsub("%-$", ""))
