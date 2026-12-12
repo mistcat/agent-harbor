@@ -31,6 +31,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["__blockfeed"]:  # the inbox follower's block feed (agent_panel/blockfeed.py), not a panel
+        from agent_panel.blockfeed import main as blockfeed
+        return blockfeed(argv[1:])
     from agent_panel.app import AgentPanelApp
     from agent_panel.progress import Progress
     from agent_panel.rexstatus import RexStatus
