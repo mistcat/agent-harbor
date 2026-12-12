@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 import subprocess
+import time
 from pathlib import Path
 
 from agent_panel import blockfeed
@@ -445,3 +446,32 @@ def test_once_checks_and_writes_now(tmp_path):
 def test_probe_answers(capsys):
     assert blockfeed.main(["--probe"]) == 0
     assert capsys.readouterr().out.strip() == blockfeed.PROBE_REPLY
+
+
+RACER = """
+import json, sys, time
+from pathlib import Path
+from agent_panel.blockfeed import BlockFeed
+state, inbox, go, episode = sys.argv[1:5]
+v = {"state": state, "ships": [{"name": "alpha", "role": "agent", "session_id": "sid-alpha", "open": True,
+     "status": {"state": "blocked", "kind": "question", "msg": "Race?", "updated_at": episode}}]}
+while not Path(go).exists():
+    time.sleep(0.001)
+BlockFeed(Path(inbox)).step(v)
+"""
+
+
+def test_writers_racing_on_one_new_block_report_it_once(tmp_path):
+    """Eight writers (a feed and --once passes, say) see the same new episode at the same moment: one report."""
+    import sys
+    state, inbox = tmp_path / "state", tmp_path / "inbox"
+    root = Path(blockfeed.__file__).resolve().parent.parent
+    for round_ in range(5):
+        go = tmp_path / f"go-{round_}"
+        episode = f"2026-12-11T10:00:0{round_}.000000-07:00"
+        procs = [subprocess.Popen([sys.executable, "-c", RACER, str(state), str(inbox), str(go), episode],
+                                  env={**os.environ, "PYTHONPATH": str(root)}) for _ in range(8)]
+        time.sleep(0.5)  # all started and waiting on the go file
+        go.write_text("")
+        assert all(p.wait(timeout=30) == 0 for p in procs)
+        assert len(reports(inbox)) == round_ + 1, (round_, reports(inbox))
