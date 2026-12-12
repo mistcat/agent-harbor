@@ -116,7 +116,7 @@ class Rig:
 
     def stop(self):
         self.proc.send_signal(signal.SIGTERM)
-        return self.proc.wait(timeout=10)
+        return self.proc.wait(timeout=WAIT_S)  # as the other followers' helpers: a loaded full run is slow
 
 
 @pytest.fixture
