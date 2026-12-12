@@ -17,7 +17,7 @@ from tests.helpers import WAIT_S, wait_until
 HELD_LAUNCHER = r"""#!/bin/sh
 d="$(cd "$(dirname "$0")" && pwd)"
 case "$1" in
-  __ships) while [ -e "$d/hold" ]; do sleep 0.05; done; cat "$d/ships.json" ;;
+  __ships) echo >>"$d/ships.calls"; while [ -e "$d/hold" ]; do sleep 0.05; done; cat "$d/ships.json" ;;
   *) exit 2 ;;
 esac
 """
@@ -122,9 +122,9 @@ def run_briefly(rig: Rig, inbox: Path, beat=DEFAULT) -> tuple[str, str, int]:
     p = start(rig, inbox, beat=beat)
     rig.procs.append(p)
     wait_until((inbox / "read" / "alpha-100").exists, timeout=15)  # inside the loop, so past the trap
-    time.sleep(0.5)  # a few more passes
+    rig.wait_passes()  # a few more passes (each calls __ships)
     p.send_signal(signal.SIGTERM)
-    out, err = p.communicate(timeout=5)
+    out, err = p.communicate(timeout=WAIT_S)
     return out, err, p.returncode
 
 

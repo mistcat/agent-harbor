@@ -86,6 +86,30 @@ class Rig:
     def ships_calls(self):
         return len(self._lines("ships.log"))
 
+    def wait_polls(self, n=3):
+        """Wait until `n` more polling passes have called `__ships`: the positive sign before a "nothing happens"
+        assertion, for a follower that polls."""
+        target = self.ships_calls() + n
+        wait_until(lambda: self.ships_calls() >= target)
+
+    def wait_beats(self, n=3):
+        """Wait until the follower has written its heartbeat `n` more times (each pass renames a new file over it):
+        the positive sign for a follower that trusts the feed and so doesn't poll."""
+        seen = [self._ino()]
+
+        def more():
+            ino = self._ino()
+            if ino is not None and ino != seen[-1]:
+                seen.append(ino)
+            return len(seen) > n
+        wait_until(more)
+
+    def _ino(self):
+        try:
+            return os.stat(self.beat).st_ino
+        except FileNotFoundError:
+            return None
+
     def feed_log(self):
         return self._lines("feed.log")
 
@@ -158,7 +182,7 @@ def feed_beating(rig):
     """Wait until the feed has written beats for a few passes: a block set after this is seen by a pass that judged
     the feed, not by the first pass (which polls before any beat exists)."""
     wait_until(lambda: list(rig.state.glob("blockfeed.*.beat")))
-    time.sleep(0.8)
+    rig.wait_polls(2)  # a whole pass after the beat existed (these feeds are never trusted: every pass polls)
 
 
 def trusted(rig):
@@ -174,7 +198,7 @@ def test_a_trusted_feed_replaces_the_poll(rig):
     trusted(rig)
     assert rig.beat_of()["detector"] == "stream"
     calls = rig.ships_calls()
-    time.sleep(1.5)  # several passes
+    rig.wait_beats(4)  # several passes
     assert rig.ships_calls() == calls  # no __ships call while the feed is trusted
     (start,) = rig.starts()
     args = start.split()
@@ -207,7 +231,7 @@ def test_no_now_file_changes_nothing(rig):
     wait_until(lambda: "expand session:s1" in rig.app_log())
     rig.unctl("feed-now")
     (rig.state / f"blocked.{rig.proc.pid}.now").unlink()
-    time.sleep(1)
+    rig.wait_beats(3)
     assert "collapse session:s1" not in rig.app_log()
     assert rig.stop() == 0
 
@@ -231,12 +255,14 @@ def test_a_killed_feed_falls_back_to_the_poll_and_is_started_again(rig):
 def test_a_feed_that_keeps_dying_is_restarted_with_backoff(rig):
     rig.ctl("feed-die")
     rig.set_ships([ship("a1", "session:s1")])
+    t0 = time.monotonic()
     rig.start()
     wait_until(lambda: reports(rig))  # the poll reports meanwhile
-    time.sleep(7)
-    # Starts at 0, ~2, ~6 s (backoff 2 then 4): never one per pass.
-    assert 2 <= len(rig.starts()) <= 4
-    assert rig.beat_of().get("detector") == "bash"
+    wait_until(lambda: len(rig.starts()) >= 3, timeout=WAIT_S + 10)
+    # Starts at 0, then after backoffs of 2 and 4 s: the third comes no sooner than 6 s after the first (a loaded run
+    # only makes it later), never one per pass.
+    assert time.monotonic() - t0 >= 5
+    wait_until(lambda: rig.beat_of().get("detector") == "bash")
     assert rig.stop() == 0
 
 
@@ -294,7 +320,7 @@ def test_no_heartbeat_path_means_no_feed(rig):
     rig.set_ships([ship("a1", "session:s1")])
     rig.start(beat=False)
     wait_until(lambda: reports(rig))
-    time.sleep(0.5)
+    rig.wait_polls()
     assert rig.feed_log() == []
     assert rig.stop() == 0
 
@@ -340,10 +366,10 @@ def test_a_ship_missing_from_one_listing_keeps_its_marker_in_the_poll(rig):
     rig.start(feed="")
     wait_until(lambda: len(reports(rig)) == 1)
     rig.set_ships([])  # a listing without a1 (a failed worktree listing)
-    time.sleep(1)
+    rig.wait_polls()
     assert (rig.state / "blocked" / "a1").exists()
     rig.set_ships([ship("a1", "session:s1")])
-    time.sleep(1)
+    rig.wait_polls()
     assert len(reports(rig)) == 1  # not reported again
     rig.set_ships([ship("a1", "session:s1", state="working")])
     wait_until(lambda: not (rig.state / "blocked" / "a1").exists())  # listed, not blocked: the episode is over

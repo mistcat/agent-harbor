@@ -23,7 +23,7 @@ INBOX_SCRIPT = Path(__file__).resolve().parent.parent / "bin" / "agent-session-i
 FAKE_LAUNCHER = r"""#!/bin/sh
 d="$(cd "$(dirname "$0")" && pwd)"
 case "$1" in
-  __ships) cat "$d/ships.json" ;;
+  __ships) echo >>"$d/ships.calls"; cat "$d/ships.json" ;;
   __app)
     echo "start $2 $3" >>"$d/app.log"
     if [ -s "$d/delay-$2" ]; then sleep "$(cat "$d/delay-$2")"; elif [ -s "$d/delay" ]; then sleep "$(cat "$d/delay")"; fi
@@ -61,6 +61,17 @@ class Rig:
         p = self.dir / "app.log"
         return p.read_text().splitlines() if p.exists() else []
 
+    def passes(self):
+        """How many passes have called `__ships` (one each)."""
+        p = self.dir / "ships.calls"
+        return len(p.read_text()) if p.exists() else 0
+
+    def wait_passes(self, n=3):
+        """Wait until `n` more passes have started: the ones before the last are over. The positive sign a "nothing
+        happens" assertion waits for, instead of a fixed sleep (a loaded run can be slower than any sleep)."""
+        target = self.passes() + n
+        wait_until(lambda: self.passes() >= target)
+
     def wait_log(self, check, timeout=WAIT_S):
         wait_until(lambda: check(self.log()), timeout)
         return self.log()
@@ -82,7 +93,7 @@ class Rig:
 
     def stop(self):
         self.proc.send_signal(signal.SIGTERM)
-        return self.proc.wait(timeout=5)
+        return self.proc.wait(timeout=WAIT_S)
 
 
 @pytest.fixture
@@ -110,7 +121,7 @@ def reports(rig):
 def test_blocked_agent_without_updated_at_gets_no_report_and_no_expand(rig):
     rig.set_ships([ship("a1", "session:s1", updated=None)])
     rig.start()
-    time.sleep(1.5)
+    rig.wait_passes()  # past the trap, and passes that saw the ship are over
     assert reports(rig) == []
     assert not (rig.state / "blocked" / "a1").exists()
     assert rig.log() == []
@@ -129,9 +140,9 @@ def test_follower_unfurls_by_default_without_the_variable(rig):
 def test_follower_with_collapse_0_runs_nothing(rig):
     rig.set_ships([ship("a1", "session:s1")])
     rig.start("0")
-    time.sleep(1.5)
+    wait_until(lambda: reports(rig))  # still reported
+    rig.wait_passes()
     assert rig.log() == []
-    assert reports(rig)  # still reported
     assert rig.stop() == 0
 
 
@@ -142,7 +153,7 @@ def test_failed_expand_is_retried_and_then_collapsed(rig):
     rig.set_ships([ship("a1", "session:s1")])
     rig.start("1")
     rig.wait_log(lambda log: log.count("end expand session:s1") == 2)
-    time.sleep(1)
+    rig.wait_passes()
     assert rig.log().count("start expand session:s1") == 2  # worked the second time: no third
     rig.set_ships([ship("a1", "session:s1", state="working")])
     rig.wait_log(lambda log: "end collapse session:s1" in log)
@@ -155,10 +166,10 @@ def test_an_expand_that_never_works_stops_retrying_and_is_never_collapsed(rig):
     rig.set_ships([ship("a1", "session:s1")])
     rig.start("1")
     rig.wait_log(lambda log: log.count("end expand session:s1") >= 3)
-    time.sleep(1.5)
+    rig.wait_passes()
     assert rig.log().count("start expand session:s1") == 3
     rig.set_ships([ship("a1", "session:s1", state="working")])
-    time.sleep(1.5)
+    rig.wait_passes()
     assert not any("collapse" in l for l in rig.log())
     assert rig.stop() == 0
 
@@ -217,7 +228,7 @@ def test_an_owned_session_still_blocked_is_not_collapsed(rig, still):
     rig.start("1")
     rig.wait_log(lambda log: "end expand session:s1" in log)
     rig.set_ships([still])
-    time.sleep(1.5)
+    rig.wait_passes()
     assert rig.log() == ["start expand session:s1", "end expand session:s1"]
     rig.set_ships([ship("a1", "session:s1", state="working")])
     rig.wait_log(lambda log: "end collapse session:s1" in log)  # it does fold once it is really unblocked
@@ -231,10 +242,10 @@ def test_no_app_is_not_retried_but_a_new_episode_tries_again(rig):
     rig.set_ships([ship("a1", "session:s1")])
     rig.start("1")
     rig.wait_log(lambda log: "end expand session:s1" in log)
-    time.sleep(1.5)
+    rig.wait_passes()
     assert rig.log() == ["start expand session:s1", "end expand session:s1"]
     rig.set_ships([ship("a1", "session:s1", state="working")])
-    time.sleep(0.6)
+    rig.wait_passes()
     assert not any("collapse" in l for l in rig.log())  # never expanded, so never collapsed
     rig.set_ships([ship("a1", "session:s1", updated="2026-12-07T13:00:00Z")])
     rig.wait_log(lambda log: log.count("end expand session:s1") == 2)
