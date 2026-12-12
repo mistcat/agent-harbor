@@ -18,8 +18,10 @@ missing from FORGET_AFTER snapshots in a row: one listing that misses a ship (a 
 the report isn't sent again when the ship is back.
 
 Each loop (LOOP_S) it writes two files for the follower, each atomically (a temp file, then a rename):
-  --beat: pid=<its pid>, at=<epoch seconds>, mode=<stream|starting|poll> (RexLive's), view=<ok|none> (whether it
-          has a read to go by). The follower trusts the feed only while this is fresh, its pid is the child's and
+  --beat: pid=<its pid>, at=<epoch seconds>, mode=<stream|starting|poll> (RexLive's), view=<ok|none|stale>
+          (whether it has a read to go by: none before the first, stale when the last is over VIEW_MAX_S old, as
+          while Rex is down; a stale view decides nothing, so an old "not blocked" never clears a marker), age=<the
+          view's age in seconds>. The follower trusts the feed only while this is fresh, its pid is the child's and
           view=ok; otherwise it polls `__ships` itself that pass.
   --now:  the blocked sessions, for the follower's unfurl: `unfurl <session id>` for each agent it may unfold (as
           above), `blocked <session id>` for every blocked agent's session. Written when it changes, and at the first
@@ -36,6 +38,7 @@ from pathlib import Path
 
 from agent_panel.episodes import BEGAN, ENDED, EpisodeRule
 
+VIEW_MAX_S = 10.0  # a view older than this decides nothing (the follower's own FEED_STALE_S: it polls instead)
 LOOP_S = 0.5  # how often the feed reads its view (RexLive serves it from memory while the stream is live)
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")  # `new`'s names, as the Stop hook and the follower check
 NAME_MAX = 41
@@ -226,12 +229,15 @@ def run(args, live=None, loop_s: float = LOOP_S, loops: int | None = None) -> in
         while not stop and os.getppid() == parent and (loops is None or n < loops):
             n += 1
             view = live.read(args.root, every=max(args.interval, 0.5))
-            lines = feed.step(view, live.serial(args.root)) if view is not None else None
+            age = live.age(args.root) if view is not None else None
+            fresh = age is not None and age <= VIEW_MAX_S
+            lines = feed.step(view, live.serial(args.root)) if fresh else None
             if lines is not None and lines != last_now:
                 if _write_atomic(args.now, "".join(f"{x}\n" for x in lines)):
                     last_now = lines
             _write_atomic(args.beat, f"pid={os.getpid()}\nat={int(time.time())}\nmode={live.mode}\n"
-                                     f"view={'ok' if lines is not None else 'none'}\n")
+                                     f"view={'ok' if lines is not None else 'stale' if view is not None else 'none'}\n"
+                                     f"age={-1 if age is None else round(age, 1)}\n")
             end = time.monotonic() + loop_s
             while not stop and time.monotonic() < end:
                 time.sleep(min(0.1, max(end - time.monotonic(), 0)))

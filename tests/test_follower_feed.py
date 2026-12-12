@@ -127,7 +127,10 @@ class Rig:
 
     def start(self, feed="stub", collapse="1", grace=None, beat=True):
         env = {k: v for k, v in os.environ.items() if not k.startswith("AGENT_SESSION_")}
-        env["AGENT_HARBOR_BLOCKFEED"] = str(self.dir / "feed") if feed == "stub" else feed
+        if feed is None:  # unset: the follower looks for agent-panel itself
+            env.pop("AGENT_HARBOR_BLOCKFEED", None)
+        else:
+            env["AGENT_HARBOR_BLOCKFEED"] = str(self.dir / "feed") if feed == "stub" else feed
         env["AGENT_SESSION_COLLAPSE_AGENTS"] = collapse
         if beat:
             env["AGENT_SESSION_HEARTBEAT"] = str(self.beat)
@@ -140,7 +143,13 @@ class Rig:
 
     def stop(self):
         self.proc.send_signal(signal.SIGTERM)
-        return self.proc.wait(timeout=WAIT_S)  # as the other followers' helpers: a loaded full run is slow
+        try:
+            return self.proc.wait(timeout=WAIT_S)  # as the other followers' helpers: a loaded full run is slow
+        except subprocess.TimeoutExpired:  # say what the follower and its children were doing, then fail
+            tree = subprocess.run(["ps", "-A", "-o", "pid,ppid,stat,etime,command"], capture_output=True,
+                                  text=True).stdout
+            mine = [line for line in tree.splitlines() if str(self.proc.pid) in line.split()[:2]]
+            raise AssertionError(f"follower {self.proc.pid} didn't stop: {mine}; feed log {self.feed_log()}")
 
 
 @pytest.fixture
@@ -289,8 +298,9 @@ def test_a_silent_feed_is_stopped_after_the_grace(rig):
     assert rig.stop() == 0
 
 
-def test_a_blind_feed_is_not_trusted(rig):
-    rig.ctl("feed-view", "none\n")
+@pytest.mark.parametrize("view", ["none", "stale"])
+def test_a_blind_feed_is_not_trusted(rig, view):
+    rig.ctl("feed-view", view + "\n")
     rig.start()
     feed_beating(rig)
     rig.set_ships([ship("a1", "session:s1")])
@@ -382,4 +392,32 @@ def test_a_ship_gone_for_forget_after_passes_loses_its_marker(rig):
     wait_until(lambda: (rig.state / "blocked" / "a1").exists())
     rig.set_ships([])
     wait_until(lambda: not (rig.state / "blocked" / "a1").exists(), timeout=WAIT_S + 10)  # 20 passes of 0.2 s+
+    assert rig.stop() == 0
+
+
+# ---- finding the feed with the switch unset: the install the controller runs ---------------------------------
+
+def place_agent_panel(rig, where: Path):
+    """A stub `agent-panel` at `where`, logging and reading its controls in the rig's bin/ wherever it sits."""
+    where.parent.mkdir(parents=True, exist_ok=True)
+    where.write_text(STUB_FEED.replace('d="$(cd "$(dirname "$0")" && pwd)"', f'd="{rig.dir}"'))
+    where.chmod(0o755)
+
+
+def test_unset_finds_the_agent_panel_beside_the_launcher(rig):
+    """A venv install: agent-session, agent-session-inbox and agent-panel share bin/."""
+    place_agent_panel(rig, rig.dir / "agent-panel")
+    rig.start(feed=None)
+    trusted(rig)
+    (start,) = rig.starts()
+    assert start.split()[2] == "__blockfeed"
+    assert rig.stop() == 0
+
+
+def test_unset_finds_the_clones_venv(rig):
+    """A clone: bin/ beside .venv/bin/agent-panel (how ~/.local/bin's symlinks resolve)."""
+    place_agent_panel(rig, rig.dir.parent / ".venv" / "bin" / "agent-panel")
+    rig.start(feed=None)
+    trusted(rig)
+    assert rig.starts()[0].split()[2] == "__blockfeed"
     assert rig.stop() == 0

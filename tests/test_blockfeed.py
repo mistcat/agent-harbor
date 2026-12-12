@@ -262,3 +262,48 @@ def test_agent_panel_cli_runs_the_feed(monkeypatch):
     monkeypatch.setattr(blockfeed, "main", lambda argv: got.append(argv) or 0)
     assert cli.main(["__blockfeed", "--inbox", "/i"]) == 0
     assert got == [["--inbox", "/i"]]
+
+
+class StillLive:
+    """A RexLive stand-in serving one view at a fixed age."""
+    def __init__(self, view, age):
+        self.view, self._age, self.mode, self.stopped = view, age, "poll", False
+
+    def read(self, root, every=2.0):
+        return self.view
+
+    def age(self, root):
+        return self._age
+
+    def serial(self, root):
+        return 1
+
+    def stop(self):
+        self.stopped = True
+
+
+def test_an_old_view_decides_nothing(tmp_path):
+    """While Rex is down the last view stands in for up to a minute: past VIEW_MAX_S its "not blocked" must not clear
+    the marker the follower's poll just wrote, or the poll would report again every pass."""
+    args = args_for(tmp_path)
+    state = tmp_path / "state"
+    (state / "blocked").mkdir(parents=True)
+    (state / "blocked" / "alpha").write_text(T1 + "\n")
+    live = StillLive(view(state, ship("alpha", "idle")), age=blockfeed.VIEW_MAX_S + 2)
+    probe = Probe(live, args)
+    blockfeed.run(args, live=probe, loop_s=0, loops=3)
+    assert marker(state, "alpha") == T1 + "\n"
+    beat = dict(line.split("=", 1) for line in probe.beats[-1].splitlines())
+    assert beat["view"] == "stale" and float(beat["age"]) > blockfeed.VIEW_MAX_S
+    assert all(n is None for n in probe.nows)
+
+
+def test_a_fresh_view_does_decide(tmp_path):
+    args = args_for(tmp_path)
+    state = tmp_path / "state"
+    (state / "blocked").mkdir(parents=True)
+    (state / "blocked" / "alpha").write_text(T1 + "\n")
+    probe = Probe(StillLive(view(state, ship("alpha", "idle")), age=1.0), args)
+    blockfeed.run(args, live=probe, loop_s=0, loops=3)
+    assert marker(state, "alpha") is None  # listed, not blocked: the episode is over
+    assert "view=ok" in probe.beats[-1]

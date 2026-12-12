@@ -158,3 +158,26 @@ def test_an_absent_feed_command_is_todays_follower(world, status, followers):
     wait_until(lambda: beat(world).get("detector") == "bash")
     assert not list(state_dir(world).glob("blockfeed.*"))
     assert f.stop() == 0
+
+
+def test_a_follower_killed_hard_takes_its_feed_and_the_next_sweeps_its_files(world, status, feed_env, followers):
+    """A follower ended with SIGKILL (no trap runs): its feed sees its parent change and exits; the next follower
+    sweeps the files it left and doesn't repeat a report the first one made."""
+    controller(world)
+    new(world, "a1")
+    f = start(world, feed_env, followers)
+    pid = feed_pid(world)
+    status.set("a1", "blocked", "question", "Once only?")
+    read_report(f)
+    dead = f.proc.pid
+    f.proc.kill()
+    f.proc.wait()
+    wait_until(lambda: not alive(pid))  # the feed noticed its parent went
+    g = follower(world, env=feed_env)
+    followers.append(g)
+    wait_until(lambda: not list(state_dir(world).glob(f"*.{dead}.*")))  # swept
+    wait_until(lambda: beat(world).get("detector") == "stream" and beat(world).get("pid") == str(g.proc.pid),
+               timeout=WAIT_S + 10)
+    feed_pid(world)  # the new feed, for cleanup
+    assert g.quiet(2)  # the episode is the same one: not reported again
+    assert g.stop() == 0
