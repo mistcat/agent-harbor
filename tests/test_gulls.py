@@ -7,8 +7,8 @@ from agent_panel.gulls import (CLIMB, GULL_W, MIN_FLIGHT, PERCH_FRAMES, PERCH_ST
                                WAIT_MARGIN, WINGS_DOWN, WINGS_UP, Flock, Gull, launch, look, masthead, position,
                                settle, span)
 from agent_panel.harbor import compose_harbor, render_harbor
-from agent_panel.lanes import WALL, labelled
-from agent_panel.sailing import Boat, flagship_boat, layout
+from agent_panel.lanes import labelled
+from agent_panel.sailing import Boat, flagship_boat, layout, step
 from agent_panel.vessels import placed
 from agent_panel.weather import BLANK, Weather
 from tests.test_tree import ag
@@ -287,8 +287,8 @@ def test_no_gulls_draws_the_same_harbor(scene):
 def test_a_gull_is_seen_for_most_of_its_flight_and_on_its_perch(captain, facing, weather):
     agents = fleet()
     boats, _ = layout(agents, W, H, {})
-    for b in boats.values():  # the ships where this was tuned, at the wall (before lanes.WALL): v's flight over them
-        b.x = b.x if b.flagship else b.x - WALL
+    for _ in range(30):  # three seconds under way, as the panel would draw them: the boats v's gull flies over
+        step(boats, agents, 0.1, W)
     boats["main"].direction = facing
     flock = flying(agents, boats, captain=captain)  # v is idle: zzz over its sail
     (g,) = flock.gulls

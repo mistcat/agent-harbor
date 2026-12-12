@@ -24,10 +24,16 @@ ALL = Weather(hour=12, fog=True, lit=frozenset({"w/main", "main"}))
 SIZES = [(72, 15), (72, 24), (100, 24), (60, 12)]
 
 
+@pytest.fixture(autouse=True)
+def still(monkeypatch):
+    """The pennant's shape and place, without its flutter (the flutter's own tests turn it on)."""
+    monkeypatch.setattr(pn, "FLUTTER", False)
+
+
 def all_ranked(agents, n=3):
     """The first `n` ships (the flagship included) ranked 1..n: more than the panel would rank, to test the most."""
     ids = [a.id for a in agents if a.parent_id is None]
-    return {i: r for r, i in enumerate(ids[:n], 1)}
+    return {i: Rank(r) for r, i in enumerate(ids[:n], 1)}
 
 
 def runners():
@@ -90,7 +96,7 @@ def test_every_rank_flies_the_same_pennant_in_the_same_place_only_its_colour_dif
     lab = labelled(agents, 72, 24)
     drawn = {}
     for r in (1, 2, 3):
-        grid = compose_harbor(agents, boats, 72, 24, 0, ranks={"v/main": r})
+        grid = compose_harbor(agents, boats, 72, 24, 0, ranks={"v/main": Rank(r)})
         cells = pennant_cells(boats["v/main"], 0, 24, lab)
         assert shown(grid, cells, RANK_STYLES[r])
         drawn[r] = [[c for c, _ in row] for row in grid]
@@ -102,11 +108,11 @@ def test_each_ranked_boat_flies_its_pennant_and_an_unranked_one_none():
     agents = fleet()
     boats = harbor(agents)
     lab = labelled(agents, 72, 24)
-    ranks = {"w/main": 1, "v/main": 2}
+    ranks = {"w/main": Rank(1), "v/main": Rank(2)}
     grid = compose_harbor(agents, boats, 72, 24, 0, ranks=ranks)
     plain = compose_harbor(agents, boats, 72, 24, 0)
     for i, r in ranks.items():
-        assert shown(grid, pennant_cells(boats[i], 0, 24, lab), RANK_STYLES[r]), i
+        assert shown(grid, pennant_cells(boats[i], 0, 24, lab), RANK_STYLES[r.n]), i
     for x, y, _ in pennant_cells(boats["main/a0"], 0, 24, lab):
         assert grid[y][x] == plain[y][x]
 
@@ -116,7 +122,7 @@ def test_a_running_ranked_boats_wake_still_draws_under_its_pennant():
     w, h = 100, 24
     boats = harbor(agents, w, h)
     lab = labelled(agents, w, h)
-    ranks = {"r0/main": 1, "r1/main": 2, "r2/main": 3}
+    ranks = {"r0/main": Rank(1), "r1/main": Rank(2), "r2/main": Rank(3)}
     grid = compose_harbor(agents, boats, w, h, 0, ranks=ranks)
     plain = compose_harbor(agents, boats, w, h, 0)
     for i in ranks:
@@ -124,7 +130,7 @@ def test_a_running_ranked_boats_wake_still_draws_under_its_pennant():
         wake = [plain[hull][x0 - 1 - k][0] for k in range(len(WAKE))]
         assert "".join(wake) == WAKE
         assert [grid[hull][x0 - 1 - k][0] for k in range(len(WAKE))] == wake
-        assert shown(grid, pennant_cells(boats[i], 0, h, lab), RANK_STYLES[ranks[i]])
+        assert shown(grid, pennant_cells(boats[i], 0, h, lab), RANK_STYLES[ranks[i].n])
 
 
 def test_pennants_only_take_blank_cells_and_bob_with_their_boat():
@@ -156,7 +162,7 @@ def test_a_ranked_ship_that_blocks_keeps_its_cloud_and_its_lift(make):
     for w, h in [(72, 15), (72, 24), (100, 24), (100, 30)]:
         boats, _ = layout(agents, w, h, {})
         lab = labelled(agents, w, h)
-        ranks = {a.id: r for r, a in enumerate([a for a in agents if a.status == "blocked"][:3], 1)}
+        ranks = {a.id: Rank(r) for r, a in enumerate([a for a in agents if a.status == "blocked"][:3], 1)}
         for frame in (0, BOB_PERIOD):
             _, lift, seen = compose_lifted(agents, boats, w, h, frame, lab=lab)
             plain = compose_harbor(agents, boats, w, h, frame, weather=ALL)
@@ -169,14 +175,14 @@ def test_a_ranked_ship_that_blocks_keeps_its_cloud_and_its_lift(make):
             for i in ranks:
                 cells = pennant_cells(boats[i], frame, h, lab)
                 if all(0 <= cx < w and 0 <= cy < h - 1 and plain[cy][cx] == BLANK for cx, cy, _ in cells):
-                    assert shown(grid, cells, RANK_STYLES[ranks[i]]), (i, w, h, frame)
+                    assert shown(grid, cells, RANK_STYLES[ranks[i].n]), (i, w, h, frame)
 
 
 def test_a_gull_takes_off_beside_a_ranked_ship_and_lands_beside_a_ranked_flagship():
     agents = fleet()
     w, h = 72, 15
     boats, _ = layout(agents, w, h, {})
-    ranks = {"v/main": 1, "main": 2, "w/main": 3}
+    ranks = {"v/main": Rank(1), "main": Rank(2), "w/main": Rank(3)}
     plain, ranked_flock = flying(agents, boats), flying(agents, boats)
     seen = set()
     for frame in range(60):
@@ -208,10 +214,10 @@ def test_a_ranked_ship_with_no_boat_and_ranks_past_three_show_nothing():
     agents = fleet()
     boats, _ = layout(agents, 72, 24, {})
     plain = compose_harbor(agents, boats, 72, 24, 0)
-    assert compose_harbor(agents, boats, 72, 24, 0, ranks={"gone": 1, "v/main": 4, "w/main": 0,
+    assert compose_harbor(agents, boats, 72, 24, 0, ranks={"gone": Rank(1), "v/main": Rank(4), "w/main": Rank(0),
                                                            "main": Rank(9)}) == plain
-    assert ranked({"a": 1, "b": 3, "c": 4, "d": 0, "e": "1", "f": True, "g": Rank(2, False)}) == {
-        "a": Rank(1), "b": Rank(3), "g": Rank(2, False)}
+    assert ranked({"a": Rank(1), "b": Rank(3), "c": Rank(4), "d": Rank(0), "e": 1, "f": "1", "g": Rank(2, False)}) == {
+        "a": Rank(1), "b": Rank(3), "g": Rank(2, False)}  # a bare number is not a rank
 
 
 def test_the_label_takes_its_rank_colour_and_a_subagent_boat_only_that():
@@ -219,7 +225,7 @@ def test_the_label_takes_its_rank_colour_and_a_subagent_boat_only_that():
     boats = harbor(agents)
     lab = labelled(agents, 72, 24)
     plain = compose_harbor(agents, boats, 72, 24, 0)
-    grid = compose_harbor(agents, boats, 72, 24, 0, ranks={"v/main": 2, "main/a0": Rank(2, pennant=False)})
+    grid = compose_harbor(agents, boats, 72, 24, 0, ranks={"v/main": Rank(2), "main/a0": Rank(2, pennant=False)})
     for i in ("v/main", "main/a0"):
         b = boats[i]
         x0, _, hull = hull_row(b, 0, 24, lab)
@@ -239,7 +245,7 @@ def test_a_pennant_is_drawn_whole_or_not_at_all_and_hides_at_the_harbors_edge():
         cells = pennant_cells(boats["v/main"], 0, 24, lab)
         x, y, _ = cells[taken]
         grid[y][x] = ("|", "grey70")
-        pn.draw_pennants(grid, boats, {"v/main": 1}, 0, lab)
+        pn.draw_pennants(grid, boats, {"v/main": Rank(1)}, 0, lab)
         assert grid[y][x] == ("|", "grey70")
         ox, oy, _ = cells[1 - taken]
         assert grid[oy][ox] == BLANK
@@ -247,7 +253,7 @@ def test_a_pennant_is_drawn_whole_or_not_at_all_and_hides_at_the_harbors_edge():
         edge = dataclasses.replace(boats["v/main"], x=x, direction=d)
         moved = {**boats, "v/main": edge}
         plain = compose_harbor(agents, moved, 72, 24, 0)
-        grid = compose_harbor(agents, moved, 72, 24, 0, ranks={"v/main": 1})
+        grid = compose_harbor(agents, moved, 72, 24, 0, ranks={"v/main": Rank(1)})
         assert [[c for c, _ in row] for row in grid] == [[c for c, _ in row] for row in plain], (d, x)
 
 
@@ -303,11 +309,6 @@ def test_no_ranks_without_a_good_fresh_queue_read_and_never_for_the_flagship():
     assert pn.ranks_from(view(items=(item("f-1", agent=""), item("f-2", agent="main"))), agents) == {}
 
 
-def test_two_subagents_that_name_each_other_as_parent_end_the_walk():
-    from tests.upnexthelp import item, view
-    agents = queue_fleet() + [ag("x", "y", 1, "x"), ag("y", "x", 1, "y")]
-    assert "x" not in pn.ranks_from(view(items=(item("f-1", agent="ui"),)), agents)
-
 
 # ---- room at the left wall (follow-up 5): open water starts lanes.WALL columns in, but the flagship's ----
 
@@ -323,11 +324,11 @@ def test_the_leftmost_anchored_ship_flies_its_pennant():
             lab = labelled(agents, w, 30)
             first = [b for b in boats.values() if not b.flagship and b.direction > 0 and b.x <= WALL]
             assert first, (n, w)
-            ranks = {b.agent_id: k for k, b in enumerate(first[:3], 1)}
+            ranks = {b.agent_id: Rank(k) for k, b in enumerate(first[:3], 1)}
             grid = compose_harbor(agents, boats, w, 30, 0, ranks=ranks)
             for b in first[:3]:
                 assert b.x == WALL
-                assert shown(grid, pennant_cells(b, 0, 30, lab), RANK_STYLES[ranks[b.agent_id]]), (n, w)
+                assert shown(grid, pennant_cells(b, 0, 30, lab), RANK_STYLES[ranks[b.agent_id].n]), (n, w)
 
 
 def test_open_water_starts_at_the_wall_margin_for_every_boat_but_the_flagship():
@@ -353,3 +354,127 @@ def test_a_boat_from_before_the_margin_moves_in_once():
     again, _ = layout(agents, 72, 24, old)
     assert all(b.x >= WALL for b in again.values() if not b.flagship)
     assert layout(agents, 72, 24, again)[0] == again
+
+
+# ---- the right wall (review round 1): a boat turns WALL columns short of it, its stern then facing it ----
+
+def test_a_ship_that_turns_at_the_right_wall_and_stops_there_still_flies_its_pennant():
+    from agent_panel.lanes import WALL, lane_width
+    from agent_panel.sailing import footprint, step
+    agents = runners()[:1] + [ag("r1/main", None, 0, "r1", burn=80_000, ship="r1")]  # r1 alone in its lane
+    w, h = 80, 24
+    boats, _ = layout(agents, w, h, {})
+    lab = labelled(agents, w, h)
+    b = boats["r1/main"]
+    assert all(o.lane != b.lane for o in boats.values() if o is not b)
+    right = lane_width(b.lane, w) - footprint(b.flagship, b.tier, b.label) - WALL
+    for _ in range(600):  # sail until it turns at the right wall
+        step(boats, agents, 0.1, w)
+        if b.direction < 0 and b.x >= right - 1:
+            break
+    assert b.direction < 0 and b.x == right
+    parked = [dataclasses.replace(a, status="idle") if a.id == "r1/main" else a for a in agents]
+    grid = compose_harbor(parked, boats, w, h, 0, ranks={"r1/main": Rank(1)})
+    cells = pennant_cells(b, 0, h, lab)
+    assert all(x < w for x, _, _ in cells) and shown(grid, cells, RANK_STYLES[1])
+
+
+def test_no_boat_but_the_flagship_comes_within_the_margin_of_either_wall_facing_it():
+    from agent_panel.lanes import WALL, lane_width
+    from agent_panel.sailing import footprint, step
+    agents = runners() + [ag(f"r0/main/s{k}", "r0/main", 1, "Opus review", ship="r0") for k in range(2)]
+    for w in (50, 80, 110):
+        boats, _ = layout(agents, w, 24, {})
+        step(boats, agents, 0.1, w)
+        for _ in range(400):
+            step(boats, agents, 0.1, w)
+            for b in boats.values():
+                if b.flagship:
+                    continue
+                assert b.x >= WALL, w
+                if b.direction < 0:
+                    assert b.x + footprint(b.flagship, b.tier, b.label) + WALL <= lane_width(b.lane, w), w
+
+
+# ---- flutter and hoist ----
+
+def test_flutter_ripples_the_pair_in_place_faster_under_sail(monkeypatch):
+    monkeypatch.setattr(pn, "FLUTTER", True)
+    agents = runners()
+    w, h = 100, 24
+    boats = harbor(agents, w, h)
+    lab = labelled(agents, w, h)
+    b = boats["r0/main"]
+    looks = {}
+    for sailing in (True, False):
+        seen = []
+        for f in range(36):
+            grid = [[BLANK] * w for _ in range(h)]
+            pn.draw_pennants(grid, {"r0/main": b}, {"r0/main": Rank(1)}, f, lab, {"r0/main"} if sailing else ())
+            cells = pennant_cells(b, f, h, lab)
+            assert [(x, y) for x, y, _ in cells] == [(x, y) for x, y, _ in pennant_cells(b, f, h, lab)]
+            seen.append("".join(grid[y][x][0] for x, y, _ in cells))
+        changes = sum(1 for a, c in zip(seen, seen[1:]) if a != c)
+        looks[sailing] = (set(seen), changes)
+    ripple = {"".join((pn.LIGHT if o else pn.PENNANT)[0] for o in step) for step in pn.RIPPLE}
+    assert looks[True][0] == looks[False][0] == ripple
+    assert looks[True][1] > looks[False][1] > 0  # sailing ripples faster
+
+
+def test_flutter_and_hoist_take_only_blank_cells(monkeypatch):
+    monkeypatch.setattr(pn, "FLUTTER", True)
+    for agents in (fleet(), runners()):
+        w, h = 100, 24
+        boats = harbor(agents, w, h)
+        ranks = all_ranked(agents)
+        hoists = pn.Hoists()
+        hoists.update(ranks, 0)
+        for f in range(pn.HOIST_FRAMES + 12):
+            plain = compose_harbor(agents, boats, w, h, f, weather=ALL)
+            with_r = compose_harbor(agents, boats, w, h, f, weather=ALL, ranks=ranks, hoists=hoists)
+            for y, row in enumerate(plain):
+                for x, cell in enumerate(row):
+                    if cell != BLANK:
+                        assert with_r[y][x][0] == cell[0], (f, x, y)
+
+
+def test_a_hoist_runs_the_pennant_up_when_a_ship_comes_in_or_changes_rank():
+    agents = fleet()
+    boats = harbor(agents)
+    lab = labelled(agents, 72, 24)
+    b = boats["v/main"]
+    hoists = pn.Hoists()
+    hoists.update({"v/main": Rank(2)}, 10)
+    rows, counts = [], []
+    for f in range(10, 10 + pn.HOIST_FRAMES + 2):
+        grid = [[BLANK] * 72 for _ in range(24)]
+        pn.draw_pennants(grid, boats, {"v/main": Rank(2)}, f, lab, hoists=hoists)
+        drawn = [(x, y) for y, row in enumerate(grid) for x, c in enumerate(row) if c[0] in pn.PENNANT]
+        place = pennant_cells(b, f, 24, lab)[0][1]  # its row this frame (it bobs)
+        rows.append({y - place for _, y in drawn})  # rows below its place
+        counts.append(len(drawn))
+    assert rows[0] == {pn.PENNANT_UP} and counts[0] == 1  # one triangle, beside the stern on the hull row
+    assert rows[pn.HOIST_STEP] == {pn.PENNANT_UP} and counts[pn.HOIST_STEP] == 2
+    assert rows[2 * pn.HOIST_STEP] == {0} and counts[2 * pn.HOIST_STEP] == 1
+    assert rows[-1] == {0} and counts[-1] == 2  # hoisted: the pair at its place
+    assert hoists.busy(10) and not hoists.busy(10 + pn.HOIST_FRAMES)
+    hoists.update({"v/main": Rank(2)}, 30)  # the same rank: no new hoist
+    assert hoists.stage("v/main", 30) is None
+    hoists.update({"v/main": Rank(1)}, 31)  # a new rank: hoisted again
+    assert hoists.stage("v/main", 31) == 0
+    hoists.update({"v/main": Rank(1, pennant=False)}, 32)  # a label-only rank never hoists
+    assert hoists.stage("v/main", 32) is None
+
+
+def test_the_hoist_switch_turns_it_off(monkeypatch):
+    monkeypatch.setattr(pn, "HOIST", False)
+    hoists = pn.Hoists()
+    hoists.update({"v/main": Rank(1)}, 0)
+    assert hoists.stage("v/main", 0) is None and not hoists.busy(0)
+
+
+def test_a_subagent_takes_its_ships_rank_by_ship():
+    from tests.upnexthelp import item, view
+    agents = queue_fleet() + [ag("ui/main/r/x", "ui/main/r", 2, "Find the callers", ship="ui", worktree="ui")]
+    ranks = pn.ranks_from(view(items=(item("f-1", agent="ui"),)), agents)
+    assert ranks["ui/main/r/x"] == ranks["ui/main/r"] == Rank(1, pennant=False)

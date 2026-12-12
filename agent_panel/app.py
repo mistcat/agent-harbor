@@ -18,7 +18,7 @@ from agent_panel.upnext import (available, budget, coal_cue, render_up_next, roo
 from agent_panel.effects import FLASH_FRAMES, Shot, advance, fire
 from agent_panel.gulls import Flock
 from agent_panel.harbor import render_harbor
-from agent_panel.pennants import ranks_from
+from agent_panel.pennants import Hoists, ranks_from
 from agent_panel.lanes import labelled
 from agent_panel.weather import Lightning, Weather
 from agent_panel.sailing import KEEP_DONE_S, Boat, flagship_boat, layout, retire, step
@@ -202,6 +202,8 @@ class AgentPanelApp(App):
         self._turn = None  # Your turn's items from the last poll (a controller's panel), else None
         self.ships_log = ShipsLog()  # the band's right half: fed each fresh snapshot
         self.flock = Flock()  # the gulls: one from each ship the log sees check in, to the flagship's mast
+        self.hoists = Hoists()  # the rank pennants running up, as ships come into Up next's top three
+        self._ranks: tuple = (None, None, {})  # (the queue view, the fleet's ships, their ranks): ranks_from's last
 
     def compose(self) -> ComposeResult:
         yield Static("agent-panel", id="header")
@@ -254,7 +256,7 @@ class AgentPanelApp(App):
         if self.snapshot:
             self.play_calls(self.snapshot, time.monotonic(), events)
             self.lightning.update(time.monotonic(), events)
-        self.set_fps(10 if self.shots or self.flash or self.flock.busy()
+        self.set_fps(10 if self.shots or self.flash or self.flock.busy() or self.hoists.busy(self.frame)
                      or self.lightning.busy(time.monotonic(), 1 / self._fps)
                      else fps_for(self.snapshot.agents) if self.snapshot else 2)
 
@@ -371,7 +373,17 @@ class AgentPanelApp(App):
         self._show(tree, rendered)
         coal = unstarted(view) if view is not None and not view.unread else None
         # The ships on Up next's top items fly a rank pennant (a controller's panel only: view is None elsewhere).
-        self.paint_harbor(agents, tree_h, band + upnext, coal, ranks_from(view, agents))
+        self.paint_harbor(agents, tree_h, band + upnext, coal, self.ranks(view, agents))
+
+    def ranks(self, view, agents: list[Agent]) -> dict:
+        """The Up next ranks for the harbor (pennants.ranks_from), worked out again only when the queue view or the
+        fleet's ships change, not on every frame."""
+        ships = tuple((a.id, a.ship, a.worktree, a.parent_id, a.controller, a.other_repo) for a in agents)
+        last_view, last_ships, ranks = self._ranks
+        if view is not last_view or ships != last_ships:
+            ranks = ranks_from(view, agents)
+            self._ranks = (view, ships, ranks)
+        return ranks
 
     def paint_up_next(self, view, ships: list[Agent], rows: int, now: float, names: dict[str, str], idle: int) -> None:
         """Up next in `rows` rows, its title included, the pane's full width."""
@@ -420,6 +432,7 @@ class AgentPanelApp(App):
         width = self.size.width
         self.boats, _ = layout(agents, width, rows, self.boats)
         step(self.boats, agents, self._dt, width)
+        self.hoists.update(ranks, self.frame)  # a ship new to the top three, or at a new rank, runs its pennant up
         lab = labelled(agents, width, rows)
         # After the boats move: launched from, and perched by, the masts as this frame draws them.
         self.flock.repoint(agents, self.boats, width, rows, lab, self.frame, self.captain)
@@ -427,7 +440,7 @@ class AgentPanelApp(App):
         weather = Weather(hour=local_hour(), fog=snap is not None and rex_stale(snap), lit=self._lit)
         self._show(harbor, render_harbor(agents, self.boats, width, rows, self.frame, self.shots, self.flash > 0,
                                          self.captain, coal, weather=weather, gulls=self.flock.gulls, lab=lab,
-                                         ranks=ranks))
+                                         ranks=ranks, hoists=self.hoists))
 
     def _show(self, widget: Static, text: Text) -> None:
         if self._shown.get(widget.id) != text:

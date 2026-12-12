@@ -11,7 +11,7 @@ from agent_panel.lanes import BOB_PERIOD, labelled
 from agent_panel.model import Agent
 from agent_panel.pennants import draw_pennants
 from agent_panel.quay import draw_coal, draw_dock
-from agent_panel.sailing import Boat, docked, flagship_boat
+from agent_panel.sailing import Boat, active_ids, docked, flagship_boat
 from agent_panel.sky import draw_water
 from agent_panel.vessels import draw_boats
 from agent_panel.weather import WEATHER_MIN_ROWS, Weather, cloud_at, cloud_fits, draw_weather, raised_ids
@@ -20,7 +20,7 @@ from agent_panel.weather import WEATHER_MIN_ROWS, Weather, cloud_at, cloud_fits,
 def compose_harbor(agents: list[Agent], boats: dict[str, Boat], width: int, height: int, frame: int,
                    shots=(), flash: bool = False, captain: bool = True, coal: int | None = None, *,
                    weather: Weather | None = None, gulls=(), lab: bool | None = None,
-                   ranks=None) -> list[list[tuple[str, str]]]:
+                   ranks=None, hoists=None) -> list[list[tuple[str, str]]]:
     """The harbor's (char, style) grid; render_harbor's arguments. With weather, on WEATHER_MIN_ROWS or more (the one
     gate), the ships as compose_lifted draws them, the cannon's shots and flash over them, then the weather onto
     their blank cells. The gulls go last, onto the cells still blank, with or without weather. `lab`: the frame's
@@ -30,14 +30,14 @@ def compose_harbor(agents: list[Agent], boats: dict[str, Boat], width: int, heig
     if weather is None or height < WEATHER_MIN_ROWS:
         grid = compose_ships(agents, boats, width, height, frame, shots, flash, captain, coal, lab=lab)
         draw_gulls(grid, gulls)
-        draw_pennants(grid, boats, ranks, frame, lab)
+        draw_pennants(grid, boats, ranks, frame, lab, active_ids(agents) if ranks else (), hoists)
         return grid
     grid, lift, shown = compose_lifted(agents, boats, width, height, frame, flash, captain, coal, lab)
     if shots or flash:  # the same harbor, with the shots and the gunport flash this time
         grid = compose_ships(agents, boats, width, height, frame, shots, flash, captain, coal, lift, lab)
     draw_weather(grid, agents, boats, lab, weather, frame, captain, lift, shown)
     draw_gulls(grid, gulls)
-    draw_pennants(grid, boats, ranks, frame, lab)
+    draw_pennants(grid, boats, ranks, frame, lab, active_ids(agents) if ranks else (), hoists)
     return grid
 
 
@@ -101,15 +101,16 @@ def compose_ships(agents: list[Agent], boats: dict[str, Boat], width: int, heigh
 
 def render_harbor(agents: list[Agent], boats: dict[str, Boat], width: int, height: int, frame: int,
                   shots=(), flash: bool = False, captain: bool = True, coal: int | None = None, *,
-                  weather: Weather | None = None, gulls=(), lab: bool | None = None, ranks=None) -> Text:
+                  weather: Weather | None = None, gulls=(), lab: bool | None = None, ranks=None,
+                  hoists=None) -> Text:
     """The harbor in `width` x `height` cells. `coal`: the queue's unstarted items, for the coal pile on the quay
     (None or 0: no pile, as before the queue). `weather`: what the sky shows (agent_panel/weather.py); None, the
     default, shows no weather at all, not even a cloud over a blocked ship. `gulls`: the gulls in the air
     (agent_panel/gulls.py); none by default. `lab`: the frame's lanes.labelled, when the caller has it already.
-    `ranks`: {agent id: Up next rank, or a pennants.Rank} for the boats that show a rank, by pennant and label colour
-    (agent_panel/pennants.py); none by default."""
+    `ranks`: {agent id: pennants.Rank} for the boats that show a rank, by pennant and label colour
+    (agent_panel/pennants.py); none by default. `hoists`: the pennants.Hoists whose pennants are running up."""
     grid = compose_harbor(agents, boats, width, height, frame, shots, flash, captain, coal, weather=weather,
-                          gulls=gulls, lab=lab, ranks=ranks)
+                          gulls=gulls, lab=lab, ranks=ranks, hoists=hoists)
     out = Text(no_wrap=True)
     for y, row in enumerate(grid):
         for ch, style in row:
