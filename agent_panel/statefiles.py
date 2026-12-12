@@ -57,6 +57,9 @@ def read_bounded(path: Path, limit: int) -> bytes | None:
 
 
 DETECTORS = ("stream", "poll", "once", "bash", "waiting")  # what made the follower's last block check (bin/agent-session-inbox)
+# The ones that are a fallback from the stream (the feed polling, `--once`, the pure-bash check): the harbor's
+# lighthouse dims its beam for them. `stream` and `waiting` (a new feed, not yet trusted) keep it bright.
+DIM_DETECTORS = ("poll", "once", "bash")
 
 
 def read_heartbeat(path: Path) -> dict | None:

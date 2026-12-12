@@ -19,8 +19,8 @@ from agent_panel.effects import FLASH_FRAMES, Shot, advance, fire
 from agent_panel.gulls import Flock
 from agent_panel.harbor import render_harbor
 from agent_panel.pennants import Hoists, ranks_from, trusted
-from agent_panel.lanes import labelled, reserve_for
-from agent_panel.lighthouse import Light
+from agent_panel.lanes import labelled
+from agent_panel.lighthouse import Beam, Light, reserve_for
 from agent_panel.weather import Lightning, Weather
 from agent_panel.sailing import KEEP_DONE_S, Boat, flagship_boat, layout, retire, step
 from agent_panel.model import Agent
@@ -41,10 +41,10 @@ def fps_for(agents: list[Agent]) -> float:
 
 
 def lighthouse(snap: Snapshot | None, turned: float) -> Light | None:
-    """The harbor's lighthouse for this snapshot: there exactly when the header has an inbox mark
+    """The harbor's lighthouse for this snapshot: there exactly when the snapshot carries the header's inbox mark
     (Snapshot.inbox_watching is not None, which only a controller's panel reads), lit when the mark says watching,
-    and dim on the same fallback detectors whose hint it shows. `turned`: the seconds the beam has turned, from the
-    panel's own clock; the lighthouse never asks for a faster tick."""
+    its beam dimmer on a fallback detector (statefiles.DIM_DETECTORS; the header names every detector in its hint).
+    `turned`: the seconds the beam has turned (the panel's lighthouse.Beam); it never asks for a faster tick."""
     if snap is None or snap.inbox_watching is None:
         return None
     return Light(snap.inbox_watching is True, snap.inbox_detector, turned)
@@ -221,7 +221,7 @@ class AgentPanelApp(App):
         self.ships_log = ShipsLog()  # the band's right half: fed each fresh snapshot
         self.flock = Flock()  # the gulls: one from each ship the log sees check in, to the flagship's mast
         self.hoists = Hoists()  # the rank pennants running up, as ships come into Up next's top three
-        self._beam_start = time.monotonic()  # the lighthouse's beam turns from here (lighthouse.Light.at)
+        self.beam = Beam()  # the lighthouse's turn: moved on by the ticks only, never by a poll's paint
 
     def compose(self) -> ComposeResult:
         yield Static("agent-panel", id="header")
@@ -336,6 +336,7 @@ class AgentPanelApp(App):
         now = time.monotonic()
         self._dt, self._last_tick = now - self._last_tick, now
         self.frame += 1
+        self.beam.tick(self._fps)
         self.shots = advance(self.shots)
         self.flock.age()  # here only: paint also runs from poll
         self._lit = self.lightning.frame(now)
@@ -461,8 +462,8 @@ class AgentPanelApp(App):
             return
         width = self.size.width
         lab = labelled(agents, width, rows)
-        light = lighthouse(self.snapshot, time.monotonic() - self._beam_start)
-        reserve = reserve_for(width, rows, lab) if light is not None else None  # its strip: no boat goes under it
+        light = lighthouse(self.snapshot, self.beam.at)
+        reserve = reserve_for(agents, width, rows, lab) if light is not None else None  # its strip: none under it
         self.boats, _ = layout(agents, width, rows, self.boats, reserve)
         step(self.boats, agents, self._dt, width, reserve)
         self.hoists.update(ranks, self.frame, good)  # a ship new to the top three, or at a new rank: its pennant runs

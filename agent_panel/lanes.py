@@ -1,7 +1,7 @@
 """The harbor's map, in cells: its lanes, the dock's footprint at the right end of lane 0, the label rows, and where a
 boat sits this frame. Numbers only, no drawing, so every part of the harbor (and anything drawn over it later) can
 find a boat's rows without importing the code that draws it."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from agent_panel.model import Agent
 
@@ -56,56 +56,32 @@ def dock_x(width: int) -> int:
     return width - (PILE_W + PILE_STEP * (cards - 1) + 1 + pier) if cards else width
 
 
-def lane_width(lane: int, width: int, reserve: "Reserve | None" = None) -> int:
-    """Where a lane's open water ends: lane 0 at the dock, a lane the lighthouse's strip covers (`reserve`) short of
-    it, any other at the wall. It starts at WALL. The one right limit: sailing.bounds() keeps a boat inside it."""
-    end = dock_x(width) if lane == 0 else width
-    return min(end, width - reserve.cols) if reserve is not None and lane in reserve.lanes else end
-
-
-# The lighthouse (agent_panel/lighthouse.py) stands at the right wall, a few rows of clear sky above the dock's coal
-# pile, in a strip the lanes beside it leave clear: here, so placement (sailing) and drawing (lighthouse) share one
-# geometry.
 SKY_ROWS = 2  # the top rows of the harbor, which fog fills (weather)
-LIGHTHOUSE_W = 5  # the tower's columns, at the right wall
-LIGHTHOUSE_ROWS = 4
-LIGHTHOUSE_GAP = 4  # clear rows between the top of the tallest coal pile and its rock: far out, even with a long queue
-LIGHTHOUSE_MIN_W = 40  # narrower harbors have no dock and no lighthouse
-STRIP_W = LIGHTHOUSE_W + 1  # the columns a covered lane gives up; its boats keep their WALL from the new end
-COAL_ROWS = 3  # the tallest coal pile (quay), on lane 0's planks
-REACH_UP = 7  # rows above its hull row a lane's boats draw in: the sprite at its highest bob, its flag, lifted a row
 
 
 @dataclass(frozen=True)
 class Reserve:
-    """The lighthouse's strip: `cols` columns at the right wall, given up by `lanes`."""
+    """The lighthouse's strip (lighthouse.reserve_for): `cols` columns at the right wall, given up by `lanes`, so no
+    boat there draws past the strip's edge. `spans`: for a ship whose drawing is wider than its footprint (a blocked
+    ship's flag, from its sprite's left edge), the columns it draws from its x; in a covered lane its right limit
+    keeps that whole width clear of the strip."""
     cols: int
     lanes: frozenset[int]
+    spans: dict[str, int] = field(default_factory=dict)
+
+    def span(self, lane: int, agent_id: str, w: int, lane_w: int) -> int:
+        """The width boat `agent_id` (footprint `w`) keeps inside lane `lane` (open water `lane_w` wide): its drawn
+        width in a covered lane, at most the lane; its footprint elsewhere."""
+        if lane not in self.lanes:
+            return w
+        return max(w, min(self.spans.get(agent_id, w), lane_w))
 
 
-def lighthouse_at(width: int, height: int, lab: bool) -> tuple[int, int] | None:
-    """(left column, top row) of the lighthouse's tower: its rock LIGHTHOUSE_GAP clear rows above the top of the
-    tallest coal pile (COAL_ROWS on lane 0's planks), measured from the tallest pile so the gap holds whatever the
-    queue; or None where it doesn't stand: under LIGHTHOUSE_MIN_W columns, or a harbor too short for its top row to
-    clear the fog's rows (SKY_ROWS: under 15 rows, 16 with labels)."""
-    bottom = hull_row(height, 0, lab) - COAL_ROWS - LIGHTHOUSE_GAP - 1
-    top = bottom - LIGHTHOUSE_ROWS + 1
-    if width < LIGHTHOUSE_MIN_W or top < SKY_ROWS:
-        return None
-    return width - LIGHTHOUSE_W, top
-
-
-def reserve_for(width: int, height: int, lab: bool) -> Reserve | None:
-    """The strip a harbor with a lighthouse keeps clear: the lanes whose boats, flags or labels reach the tower's
-    rows (hull row - REACH_UP to the label row) end STRIP_W columns short of the wall. None where the lighthouse
-    doesn't stand. The only lanes it touches are those beside the tower; the lanes below keep the full width."""
-    at = lighthouse_at(width, height, lab)
-    if at is None:
-        return None
-    top, bottom = at[1], at[1] + LIGHTHOUSE_ROWS - 1
-    covered = frozenset(n for n in range(lane_count(width, height, lab))
-                        if hull_row(height, n, lab) - REACH_UP <= bottom and hull_row(height, n, lab) + lab >= top)
-    return Reserve(STRIP_W, covered)
+def lane_width(lane: int, width: int, reserve: Reserve | None = None) -> int:
+    """Where a lane's open water ends: lane 0 at the dock, a lane the lighthouse's strip covers (`reserve`) short of
+    it, any other at the wall. It starts at WALL. The one right limit: sailing.bounds() keeps a boat inside it."""
+    end = dock_x(width) if lane == 0 else width
+    return min(end, width - reserve.cols) if reserve is not None and lane in reserve.lanes else end
 
 
 BOB_PERIOD = 4  # frames a boat holds each bob height: every boat flips at once, every BOB_PERIOD frames

@@ -6,8 +6,8 @@ from pathlib import Path
 
 import agent_panel.app as app_mod
 from agent_panel.app import AgentPanelApp, lighthouse
-from agent_panel.lanes import labelled, lane_width, reserve_for
-from agent_panel.lighthouse import LOOK, Light
+from agent_panel.lanes import labelled, lane_width
+from agent_panel.lighthouse import LAMP, OUT, Light, reserve_for
 from agent_panel.sailing import _width, bounds
 from tests.helpers import polled
 from tests.test_app import OneSnapshot, controller_snap, run
@@ -76,15 +76,15 @@ def test_a_watching_controller_shows_a_lit_lighthouse_and_lays_out_with_its_stri
     assert "inbox ●" in out["header"]
     assert out["light"] is not None and out["light"].watching and out["light"].detector == "stream"
     rows, width = out["size"].height, out["size"].width
-    assert out["reserve"] == reserve_for(width, rows, labelled(fleet(), width, rows)) is not None
-    assert "▟█▙" in out["text"].plain and LOOK.lamp[0] in out["text"].plain
+    assert out["reserve"] == reserve_for(fleet(), width, rows, labelled(fleet(), width, rows)) is not None
+    assert "▟█▙" in out["text"].plain and LAMP[0] in out["text"].plain
 
 
 def test_a_controller_not_watching_shows_it_dark(monkeypatch):
     (out,) = drive(monkeypatch, [snap(False)])
     assert "inbox ○" in out["header"]
     assert out["light"] == Light(False, None, out["light"].at)
-    assert LOOK.out[0] in out["text"].plain and out["reserve"] is not None
+    assert OUT[0] in out["text"].plain and out["reserve"] is not None
 
 
 def test_no_mark_no_lighthouse_and_no_strip(monkeypatch):
@@ -126,9 +126,10 @@ def test_the_mark_appearing_moves_boats_out_of_the_strip_once(monkeypatch):
     assert {i: gone["boats"][i] for i in first["boats"]} == first["boats"]
 
 
-def test_the_beam_turns_by_the_panels_clock_and_never_speeds_it_up(monkeypatch):
-    """Light.at is the seconds since the panel's beam began (its own monotonic clock): moving that start back 1.5 s
-    turns the beam 1.5 s further. The lit lighthouse leaves an idle fleet's panel at its idle 2 fps."""
+def test_the_beam_turns_with_the_panels_ticks_and_never_speeds_it_up(monkeypatch):
+    """Light.at is the panel's lighthouse.Beam: each tick moves it on one tick's length at the panel's fps (0.5 s at
+    the idle 2 fps), a poll's paint doesn't move it, and the lit lighthouse leaves an idle fleet's panel at 2 fps.
+    No clock is read or patched."""
     seen = []
     real = app_mod.render_harbor
 
@@ -142,10 +143,15 @@ def test_the_beam_turns_by_the_panels_clock_and_never_speeds_it_up(monkeypatch):
         app = AgentPanelApp(source, Path("/proj/demo"))
         async with app.run_test(size=SIZE) as pilot:
             await polled(pilot)
-            first = seen[-1].at
-            app._beam_start -= 1.5
-            await polled(pilot)
-            return first, seen[-1].at, app._fps
-    first, second, fps = run(go())
-    assert 1.5 <= second - first < 3.0
+            idle_fps = app._fps  # as the panel set it for this fleet, lighthouse lit
+            app._timer.pause()  # only the ticks below: no real one lands between them
+            before = app.beam.tenths
+            await polled(pilot)  # a poll's paint: the beam stays where it was
+            after_poll = app.beam.tenths
+            app._fps = 2.0
+            app.tick()
+            app.tick()
+            return before, after_poll, app.beam.tenths, seen[-1].at, idle_fps
+    before, after_poll, after, at, fps = run(go())
+    assert after_poll == before and after == before + 10 and at == after / 10
     assert fps == 2

@@ -3,148 +3,216 @@ when nothing does (band design, "The sky", item 5). It shows what the header's i
 `inbox ○ not watching`), from the same Snapshot fields, and never decides it differently: the caller passes a Light
 built from them, and nothing here reads a heartbeat or the clock.
 
-Where it stands (lanes.lighthouse_at, the one geometry placement and drawing share): the last LIGHTHOUSE_W columns,
-its rock lanes.LIGHTHOUSE_GAP clear rows above the top of the tallest coal pile on the pier, so it reads as further
-out, with clear sky under it however long the queue. The lanes whose boats would reach its rows end short of the wall
-while it stands (lanes.reserve_for, passed to sailing.layout and sailing.step), so no boat, label, wake or pennant
-goes under it; the others keep the full width. It needs LIGHTHOUSE_MIN_W columns and 15 rows (16 with labels), so
-its top row clears the fog's: on a shorter harbor it drops, and with it the strip, before the weather does.
+Where it stands (`lighthouse_at`): the last TOWER_W columns, its rock GAP clear rows above the top of the tallest
+coal pile on the pier, so it reads as further out, with clear sky under it however long the queue. It needs MIN_W
+columns and 15 rows (16 with labels), so its top row clears the fog's (lanes.SKY_ROWS): on a shorter harbor it drops,
+and with it its strip, before the weather does.
+
+Its strip (`reserve_for`): the lanes whose drawing reaches the tower's rows, worked out from the drawing itself
+(vessels.placed, vessels.signal_at and weather.cloud_at, every tier at both bobs, flags lifted or not), end STRIP_W
+columns short of the wall, and in them a blocked ship keeps its whole flag and cloud, not just its hull, clear of the
+strip (lanes.Reserve.span). The one Reserve goes to sailing.layout and sailing.step, so no boat, label, wake, pennant,
+flag or cloud goes under the tower; the other lanes keep the full width.
 
 The composer draws it last of everything, cell by cell on blank cells only (weather.blank): it never covers anything.
-Nothing else stands in its strip, so what can take one of its cells is only something passing (a gull, a cannon's
-shot) or a flag whose kind runs long, and then that cell alone yields, for as long as it is there.
+What can still take one of its cells is something passing (a gull, a cannon's shot), or a blocked ship whose flag
+didn't fit (a neighbour in its way, or a kind longer than its lane): that cell alone yields, while it's there.
 
 The beam turns as a lighthouse's does seen from the side: it reaches out to the left across the sky and back as it
 comes round, flashes in the lantern as it faces you, glints once to the right, and is behind the tower for a moment.
-It turns by time, not frames, so it keeps the same pace at the panel's 2 fps and 10 fps: the caller passes the seconds
-it has turned (Light.at, from its own clock), a step every STEP_S seconds, TURN_S a turn. The panel never has to run
-at full speed for it: a step lasts a whole 2 fps frame."""
+It turns with the panel's ticks, not its paints (`Beam`): one step a tick at the idle 2 fps, one every five at 10 fps,
+TURN steps (3 s) a turn either way, never two steps in one tick, and at 2 fps never one twice. The panel never has to
+run at full speed for it."""
 from dataclasses import dataclass
 
-from agent_panel.lanes import lighthouse_at
-from agent_panel.weather import blank
+from agent_panel.boats import tier
+from agent_panel.lanes import SKY_ROWS, Reserve, hull_row, lane_count
+from agent_panel.model import Agent
+from agent_panel.sailing import Boat
+from agent_panel.statefiles import DIM_DETECTORS
+from agent_panel.vessels import placed, signal_at
+from agent_panel.weather import BOB_FRAMES, CLOUD, blank, cloud_at
 
-FALLBACK_DETECTORS = ("poll", "once", "bash")  # a follower checking without the stream: lit, a dimmer beam
+TOWER_W = 5  # the tower's columns, at the right wall
+GAP = 4  # clear rows between the top of the tallest coal pile and its rock: far out, even with a long queue
+COAL_ROWS = 3  # the tallest coal pile (quay), on lane 0's planks
+MIN_W = 40  # narrower harbors have no dock and no lighthouse
+STRIP_W = TOWER_W + 1  # the columns a covered lane gives up; its boats keep their WALL from the new end
+
+# The look, top row first: the lantern in a red housing, two rows of white tower, its rock with water either side.
+TOWER = (" ▐●▌ ",
+         " ▐█▌ ",
+         " ▐█▌ ",
+         "~▟█▙~")
+TOWER_ROWS = len(TOWER)
+_ROCK = ("dodger_blue3", "grey50", "grey50", "grey50", "dodger_blue3")
+_ROCK_DARK = ("dodger_blue3", "grey35", "grey35", "grey35", "dodger_blue3")
+STYLES = ("red3", "grey93", "grey93", _ROCK)  # a style per row, or one per cell
+DARK_STYLES = ("grey42", "grey35", "grey35", _ROCK_DARK)
+LANTERN = (0, 2)  # (row, column) of the light in TOWER
+LAMP = ("●", "bold bright_yellow")
+OUT = ("○", "grey50")
+FLASH = ("✸", "bold bright_white")
+# Each step of a turn: (cells to the left, cells to the right, the lantern flashes).
+TURN_STEPS = ((4, 0, False), (11, 0, False), (5, 0, False), (0, 0, True), (0, 1, False), (0, 0, False))
+TURN = len(TURN_STEPS)
+STEP_TENTHS = 5  # tenths of a second a step lasts: one tick at the panel's idle 2 fps
+TURN_S = TURN * STEP_TENTHS / 10  # a 3 s turn
+# The beam's (glyph, style) out from the lantern, nearest first, the last for the rest; DIM on a fallback detector.
+BEAM = (("━", "bold bright_yellow"), ("━", "bold bright_yellow"), ("━", "bright_yellow"), ("─", "yellow"),
+        ("─", "yellow"), ("─", "yellow"), ("╌", "dark_goldenrod"), ("╌", "dark_goldenrod"), ("·", "grey50"))
+DIM = (("━", "yellow"), ("━", "yellow"), ("─", "dark_goldenrod"), ("─", "dark_goldenrod"), ("╌", "grey50"),
+       ("╌", "grey50"), ("·", "grey42"))
 
 
 @dataclass(frozen=True)
 class Light:
     """What the lighthouse shows: `watching`, the header's mark (Snapshot.inbox_watching is True); `detector`, the
     follower's last block check (Snapshot.inbox_detector), which only changes how bright the beam is; `at`, the
-    seconds the beam has turned (any running clock the caller keeps: only its value modulo TURN_S matters)."""
+    seconds the beam has turned (Beam.at: only its place in the turn matters)."""
     watching: bool
     detector: str | None = None
     at: float = 0.0
 
     @property
     def fallback(self) -> bool:
-        return self.watching and self.detector in FALLBACK_DETECTORS
+        """Lit on a fallback detector (statefiles.DIM_DETECTORS): a dimmer beam, no flash."""
+        return self.watching and self.detector in DIM_DETECTORS
 
 
-@dataclass(frozen=True)
-class Look:
-    """A lighthouse's drawing. `tower`: its rows top to bottom, each LIGHTHOUSE_W cells, " " left out; `styles`: a
-    style per row (lit), or a tuple of one per cell; `dark`: the same unlit. `lantern`: (row, column) of the light
-    in `tower`, drawn `lamp` lit, `out` dark, `flash` as the beam faces you. `turn`: (cells left, cells right, flash)
-    for each step of a turn. `beam`: (glyph, style) for each cell out from the lantern, nearest first, its last entry
-    for the rest; `dim`: the same for a fallback detector."""
-    tower: tuple[str, ...]
-    styles: tuple
-    dark: tuple
-    lantern: tuple[int, int]
-    lamp: tuple[str, str]
-    out: tuple[str, str]
-    flash: tuple[str, str]
-    turn: tuple[tuple[int, int, bool], ...]
-    beam: tuple[tuple[str, str], ...]
-    dim: tuple[tuple[str, str], ...]
+class Beam:
+    """The beam's turn, counted in the panel's ticks: each tick moves it on by one tick's length at the panel's frame
+    rate, in whole tenths of a second (exact), so a step lasts one tick at 2 fps and five at 10 fps, and a turn takes
+    TURN_S either way. Only ticks move it, never a paint (a poll's), so at 2 fps no step is shown twice or skipped,
+    the flash included. Pure: the caller passes the fps."""
+
+    def __init__(self):
+        self.tenths = 0
+
+    def tick(self, fps: float) -> None:
+        self.tenths += max(1, round(10 / fps))
+
+    @property
+    def at(self) -> float:
+        return self.tenths / 10
 
 
-STEP_S = 0.5  # seconds a step of the turn holds: one frame at the panel's idle 2 fps, five at 10 fps
-_ROCK = ("dodger_blue3", "grey50", "grey50", "grey50", "dodger_blue3")
-_ROCK_DARK = ("dodger_blue3", "grey35", "grey35", "grey35", "dodger_blue3")
-
-LOOK = Look(
-    tower=(" ▐●▌ ",
-           " ▐█▌ ",
-           " ▐█▌ ",
-           "~▟█▙~"),
-    styles=("red3", "grey93", "grey93", _ROCK),
-    dark=("grey42", "grey35", "grey35", _ROCK_DARK),
-    lantern=(0, 2),
-    lamp=("●", "bold bright_yellow"),
-    out=("○", "grey50"),
-    flash=("✸", "bold bright_white"),
-    turn=((4, 0, False), (11, 0, False), (5, 0, False), (0, 0, True), (0, 1, False), (0, 0, False)),
-    beam=(("━", "bold bright_yellow"), ("━", "bold bright_yellow"), ("━", "bright_yellow"), ("─", "yellow"),
-          ("─", "yellow"), ("─", "yellow"), ("╌", "dark_goldenrod"), ("╌", "dark_goldenrod"), ("·", "grey50")),
-    dim=(("━", "yellow"), ("━", "yellow"), ("─", "dark_goldenrod"), ("─", "dark_goldenrod"), ("╌", "grey50"),
-         ("╌", "grey50"), ("·", "grey42")),
-)
-TURN = len(LOOK.turn)
-TURN_S = TURN * STEP_S  # a 3 s turn
-
-
-def step(light: Light, look: Look = LOOK) -> tuple[int, int, bool]:
+def step(light: Light) -> tuple[int, int, bool]:
     """(cells left, cells right, flash) of the turn at `light.at` seconds."""
-    return look.turn[int(light.at // STEP_S) % len(look.turn)]
+    return TURN_STEPS[round(light.at * 10) // STEP_TENTHS % TURN]
 
 
-tower_at = lighthouse_at  # (left column, top row) of the tower, or None where it doesn't stand
+def lighthouse_at(width: int, height: int, lab: bool) -> tuple[int, int] | None:
+    """(left column, top row) of the tower: its rock GAP clear rows above the top of the tallest coal pile (COAL_ROWS
+    on lane 0's planks), measured from that pile so the gap holds whatever the queue; or None where it doesn't stand:
+    under MIN_W columns, or a harbor too short for its top row to clear the fog's rows (under 15 rows, 16 with
+    labels)."""
+    bottom = hull_row(height, 0, lab) - COAL_ROWS - GAP - 1
+    top = bottom - TOWER_ROWS + 1
+    if width < MIN_W or top < SKY_ROWS:
+        return None
+    return width - TOWER_W, top
 
 
-def tower_cells(light: Light, x0: int, top: int, look: Look = LOOK) -> list[tuple[int, int, str, str]]:
+_PROBE_BURNS = (1_000, 80_000, 400_000)  # a boat of every tier
+
+
+def _probe(burn: int, flagship: bool) -> Agent:
+    """A blocked agent to measure the drawing with."""
+    return Agent("probe", None, 0, "probe", "", "", None, "blocked", burn, 0, 0, None, blocked_kind="question",
+                 ship="" if flagship else "probe")
+
+
+def _reach(n: int, width: int, height: int, lab: bool) -> tuple[int, int]:
+    """(top row, bottom row) lane `n`'s drawing can take, from the drawing itself: every tier's sprite at both bobs, a
+    blocked ship's flag (or the captain's call of it, on lane 0) lifted or not, and the storm cloud around it; down to
+    the label row."""
+    top = hull_row(height, n, lab)
+    for burn in _PROBE_BURNS:
+        for flagship in (False, True) if n == 0 else (False,):
+            a = _probe(burn, flagship)
+            b = Boat(a.id, 0.0, n, 1, tier(burn), flagship, "", lab)
+            for f in BOB_FRAMES:
+                for lift in (False, True):
+                    cloud_top = cloud_at(b, a, height, width, lab, f, True, lift)[1]
+                    sig = signal_at(b, a, height, width, lab, f, True, lift)
+                    top = min(top, placed(b, f, height, lab)[2], sig.y, cloud_top)
+    return top, hull_row(height, n, lab) + lab
+
+
+def _span(a: Agent, width: int, height: int, lab: bool) -> int:
+    """The columns blocked ship `a` draws from its boat's x: its flag (signal_at: from the sprite's left edge, the
+    flag's whole text) and its storm cloud, as well as its sprite, at both bobs, lifted or not."""
+    b = Boat(a.id, 0.0, 0, 1, tier(a.burn), a.flagship, "", lab)
+    x0 = placed(b, 0, height, lab)[1]
+    out = 0
+    for f in BOB_FRAMES:
+        for lift in (False, True):
+            sig = signal_at(b, a, height, width, lab, f, True, lift)
+            cloud_x = cloud_at(b, a, height, width, lab, f, True, lift)[0]
+            out = max(out, sig.x + len(sig.text) - x0, cloud_x + len(CLOUD) - x0)
+    return out
+
+
+def reserve_for(agents: list[Agent], width: int, height: int, lab: bool) -> Reserve | None:
+    """The strip a harbor with the lighthouse keeps clear, for sailing.layout and sailing.step: the lanes whose
+    drawing (`_reach`) reaches the tower's rows, each ending STRIP_W columns short of the wall, and each blocked ship's
+    drawn width (`_span`), which a covered lane keeps clear of the strip. None where the lighthouse doesn't stand."""
+    at = lighthouse_at(width, height, lab)
+    if at is None:
+        return None
+    top, bottom = at[1], at[1] + TOWER_ROWS - 1
+    covered = frozenset(n for n in range(lane_count(width, height, lab))
+                        if (r := _reach(n, width, height, lab))[0] <= bottom and r[1] >= top)
+    spans = {a.id: _span(a, width, height, lab) for a in agents if a.status == "blocked"}
+    return Reserve(STRIP_W, covered, spans)
+
+
+def tower_cells(light: Light, x0: int, top: int) -> list[tuple[int, int, str, str]]:
     """(x, row, glyph, style) of each of the tower's drawn cells, with the lantern lit, out or flashing."""
-    _, _, flash = step(light, look)
-    lr, lc = look.lantern
+    _, _, flash = step(light)
     out = []
-    for r, row in enumerate(look.tower):
+    for r, row in enumerate(TOWER):
         for c, ch in enumerate(row):
             if ch == " ":
                 continue
-            style = look.styles[r] if light.watching else look.dark[r]
+            style = STYLES[r] if light.watching else DARK_STYLES[r]
             style = style if isinstance(style, str) else style[c]
-            if (r, c) == (lr, lc):
+            if (r, c) == LANTERN:
                 if not light.watching:
-                    ch, style = look.out
-                elif flash and not light.fallback:
-                    ch, style = look.flash
+                    ch, style = OUT
+                elif light.fallback:
+                    ch, style = LAMP[0], DIM[0][1]
                 else:
-                    ch, style = look.lamp if not light.fallback else (look.lamp[0], look.dim[0][1])
+                    ch, style = FLASH if flash else LAMP
             out.append((x0 + c, top + r, ch, style))
     return out
 
 
-def beam_cells(light: Light, x0: int, top: int, width: int, look: Look = LOOK) -> list[tuple[int, int, str, str]]:
+def beam_cells(light: Light, x0: int, top: int, width: int) -> list[tuple[int, int, str, str]]:
     """(x, row, glyph, style) of the beam's cells, on the lantern's row: none while dark."""
     if not light.watching:
         return []
-    left, right, _ = step(light, look)
-    lr, _ = look.lantern
-    row = look.tower[lr]
+    left, right, _ = step(light)
+    row = TOWER[LANTERN[0]]
     edge_l = x0 + len(row) - len(row.lstrip())  # the first column left of the housing is edge_l - 1
     edge_r = x0 + len(row.rstrip())
-    shades = look.dim if light.fallback else look.beam
-    out = []
-    for d in range(left):
-        ch, style = shades[min(d, len(shades) - 1)]
-        out.append((edge_l - 1 - d, top + lr, ch, style))
-    for d in range(right):
-        if edge_r + d < width:
-            ch, style = shades[min(d, len(shades) - 1)]
-            out.append((edge_r + d, top + lr, ch, style))
+    shades = DIM if light.fallback else BEAM
+    y = top + LANTERN[0]
+    out = [(edge_l - 1 - d, y, *shades[min(d, len(shades) - 1)]) for d in range(left)]
+    out += [(edge_r + d, y, *shades[min(d, len(shades) - 1)]) for d in range(right) if edge_r + d < width]
     return out
 
 
-def draw_lighthouse(grid, light: Light | None, lab: bool, look: Look = LOOK) -> None:
+def draw_lighthouse(grid, light: Light | None, lab: bool) -> None:
     """The lighthouse onto the harbor, tower then beam, each cell only where it is blank. None: no lighthouse (an
     agent's panel, or a snapshot with no heartbeat read). The composer calls it last."""
     if light is None:
         return
     width = len(grid[0])
-    at = tower_at(width, len(grid), lab)
+    at = lighthouse_at(width, len(grid), lab)
     if at is None:
         return
-    for x, y, ch, style in tower_cells(light, *at, look) + beam_cells(light, *at, width, look):
+    for x, y, ch, style in tower_cells(light, *at) + beam_cells(light, *at, width):
         if blank(grid, x, y):
             grid[y][x] = (ch, style)

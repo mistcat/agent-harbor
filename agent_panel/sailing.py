@@ -49,6 +49,16 @@ def bounds(lane_w: int, w: int, flagship: bool) -> tuple[int, int]:
     return 0, lane_w - w
 
 
+def limits(lane: int, width: int, w: int, flagship: bool, agent_id: str = "",
+           reserve: Reserve | None = None) -> tuple[int, int]:
+    """(the lowest x, the highest) for boat `agent_id`, `w` wide, in `lane` of a harbor `width` wide: bounds() over
+    the lane's open water (lane_width), keeping, in a lane the lighthouse's strip covers, the boat's whole drawn width
+    (Reserve.span: its flag too) clear of the strip. The one right limit placement, kept boats, followers and sailing
+    use."""
+    lane_w = lane_width(lane, width, reserve)
+    return bounds(lane_w, reserve.span(lane, agent_id, w, lane_w) if reserve is not None else w, flagship)
+
+
 def flagship_boat(boats: dict[str, Boat]) -> Boat | None:
     return next((b for b in boats.values() if b.flagship), None)
 
@@ -136,32 +146,45 @@ def layout(agents: list[Agent], width: int, height: int, prev: dict[str, Boat],
     def allowed(a: Agent) -> list[int]:
         return list(range(lanes)) if a.flagship or lanes == 1 else list(range(1, lanes))
 
-    def kept(a: Agent) -> Boat | None:
-        """The agent's boat from the last frame, if that position is still legal on its own."""
+    def kept(a: Agent) -> list[Boat]:
+        """The agent's boat from the last frame, if that position is still legal on its own: moved left just enough
+        to keep its drawn width clear of the lighthouse's strip, else (a neighbour in the way) just enough for its
+        footprint, as without the strip, so a ship that blocks there keeps its place and isn't re-seated."""
         old = prev.get(a.id)
         t = tier(a.burn)
         label = boat_label(a, names)
         w = footprint(a.flagship, t, label)
         if old and old.lane in allowed(a) and 0 <= old.x and lane_width(old.lane, width, reserve) - w >= 0:
             # A boat that grew (a tier upgrade, a longer label) at the right end moves left just enough.
-            lo, hi = bounds(lane_width(old.lane, width, reserve), w, a.flagship)
-            x = max(min(old.x, float(hi)), float(lo))
-            return Boat(a.id, x, old.lane, old.direction, t, a.flagship, label, lab)
-        return None
+            out = []
+            for span_of in (a.id, ""):  # its drawn width, then its footprint alone
+                lo, hi = limits(old.lane, width, w, a.flagship, span_of, reserve)
+                x = max(min(old.x, float(hi)), float(lo))
+                b = Boat(a.id, x, old.lane, old.direction, t, a.flagship, label, lab)
+                if b not in out:
+                    out.append(b)
+            return out
+        return []
 
     # Tier by tier, each tier keeps its old positions and then places its newcomers before the next tier
     # is seated, so a boat from an earlier frame can't hold water a higher tier needs. A newcomer prefers a
     # slot that leaves lower tiers' old positions free and takes one only when there is no other room.
     tiers = [[a for a in sailors if rank(a) == r] for r in range(3)]
-    olds = {a.id: b for a in sailors if (b := kept(a))}
+    olds = {a.id: bs for a in sailors if (bs := kept(a))}
     boats: dict[str, Boat] = {}
     siblings: dict[str, int] = {}
     for n, group in enumerate(tiers):
         for a in group:
-            b = olds.get(a.id)
-            if b and lane_clear(b.x, _width(b), b.lane, boats.values()):
+            # Its first position that is clear of the boats seated so far and of where the other kept boats stay
+            # (their last position, the least move), else its first clear of the seated ones: so a ship moving
+            # out of the lighthouse's strip never takes a neighbour's water. One position each without a strip.
+            stay = [bs[-1] for i, bs in olds.items() if i != a.id and i not in boats]
+            cands = olds.get(a.id, [])
+            b = next((b for b in cands if lane_clear(b.x, _width(b), b.lane, [*boats.values(), *stay])), None) or \
+                next((b for b in cands if lane_clear(b.x, _width(b), b.lane, boats.values())), None)
+            if b:
                 boats[a.id] = b
-        later = [olds[a.id] for g in tiers[n + 1:] for a in g if a.id in olds]
+        later = [olds[a.id][0] for g in tiers[n + 1:] for a in g if a.id in olds]
         for a in group:
             if a.id in boats:
                 continue
@@ -179,7 +202,7 @@ def layout(agents: list[Agent], width: int, height: int, prev: dict[str, Boat],
             for others in ([*boats.values(), *later], list(boats.values())):
                 spot = next(((lane, float(lo + s * SLOT_W)) for lane in order
                              if lane_width(lane, width, reserve) >= w
-                             for lo, hi in [bounds(lane_width(lane, width, reserve), w, a.flagship)]
+                             for lo, hi in [limits(lane, width, w, a.flagship, a.id, reserve)]
                              for s in range(lane_width(lane, width, reserve) // SLOT_W + 1)
                              if lo + s * SLOT_W <= hi
                              and lane_clear(lo + s * SLOT_W, w, lane, others)), None)
@@ -206,7 +229,7 @@ def step(boats: dict[str, Boat], agents: list[Agent], dt: float, width: int, res
             continue
         parent = boats.get(a.parent_id) if a.parent_id else None
         if not parent or a.parent_id not in active or parent.lane == b.lane:
-            _sail(b, dt, lane_width(b.lane, width, reserve), boats.values())
+            _sail(b, dt, limits(b.lane, width, _width(b), b.flagship, b.agent_id, reserve), boats.values())
         else:
             by_parent.setdefault(a.parent_id, []).append(b)
     for pid, kids in by_parent.items():
@@ -216,7 +239,7 @@ def step(boats: dict[str, Boat], agents: list[Agent], dt: float, width: int, res
             w = _width(b)
             b.direction = parent.direction
             target = parent.x - parent.direction * SLOT_W * k + (lead if parent.direction < 0 else 0)
-            lo, hi = bounds(lane_width(b.lane, width, reserve), w, b.flagship)
+            lo, hi = limits(b.lane, width, w, b.flagship, b.agent_id, reserve)
             if not lo <= target <= hi:  # out of range (leader at an edge): hold, don't pile up
                 continue
             x = min(max(b.x + (target - b.x) * min(1.0, 4 * dt), float(lo)), float(hi))
@@ -224,10 +247,10 @@ def step(boats: dict[str, Boat], agents: list[Agent], dt: float, width: int, res
                 b.x = x
 
 
-def _sail(b: Boat, dt: float, room: int, others) -> None:
+def _sail(b: Boat, dt: float, room: tuple[int, int], others) -> None:
     w = _width(b)
     x = b.x + b.direction * SPEED * dt
-    lo, hi = bounds(room, w, b.flagship)  # it turns wall() short of either wall: its stern then faces it
+    lo, hi = room  # limits(): it turns wall() short of either wall, its stern then facing it
     if x > hi:
         x, turn = float(max(hi, lo)), True
     elif x < lo:
