@@ -27,23 +27,25 @@ def compose_harbor(agents: list[Agent], boats: dict[str, Boat], width: int, heig
     lanes.labelled, when the caller has it already."""
     width, height = max(width, 1), max(height, 1)
     lab = labelled(agents, width, height) if lab is None else lab
+    active = active_ids(agents)  # once a frame: the boats' wakes and signals, the pennants' flutter
     if weather is None or height < WEATHER_MIN_ROWS:
-        grid = compose_ships(agents, boats, width, height, frame, shots, flash, captain, coal, lab=lab)
+        grid = compose_ships(agents, boats, width, height, frame, shots, flash, captain, coal, lab=lab, active=active)
         draw_gulls(grid, gulls)
-        draw_pennants(grid, boats, ranks, frame, lab, active_ids(agents) if ranks else (), hoists)
+        draw_pennants(grid, boats, ranks, frame, lab, active, hoists)
         return grid
-    grid, lift, shown = compose_lifted(agents, boats, width, height, frame, flash, captain, coal, lab)
+    grid, lift, shown = compose_lifted(agents, boats, width, height, frame, flash, captain, coal, lab, active)
     if shots or flash:  # the same harbor, with the shots and the gunport flash this time
-        grid = compose_ships(agents, boats, width, height, frame, shots, flash, captain, coal, lift, lab)
+        grid = compose_ships(agents, boats, width, height, frame, shots, flash, captain, coal, lift, lab,
+                             active=active)
     draw_weather(grid, agents, boats, lab, weather, frame, captain, lift, shown)
     draw_gulls(grid, gulls)
-    draw_pennants(grid, boats, ranks, frame, lab, active_ids(agents) if ranks else (), hoists)
+    draw_pennants(grid, boats, ranks, frame, lab, active, hoists)
     return grid
 
 
 def compose_lifted(agents: list[Agent], boats: dict[str, Boat], width: int, height: int, frame: int,
-                   flash: bool = False, captain: bool = True, coal: int | None = None, lab: bool | None = None
-                   ) -> tuple[list[list[tuple[str, str]]], frozenset[str], frozenset[str]]:
+                   flash: bool = False, captain: bool = True, coal: int | None = None, lab: bool | None = None,
+                   active=None) -> tuple[list[list[tuple[str, str]]], frozenset[str], frozenset[str]]:
     """(the ships' grid without the cannon's shots and flash, the lifted ids, the ids whose cloud is shown) for a
     harbor with weather. A blocked ship with room flies its flag one row up inside its storm cloud: the ships
     raised_ids finds room for, less any whose cloud then doesn't fit the harbor as drawn (cloud_fits, the check every
@@ -59,11 +61,12 @@ def compose_lifted(agents: list[Agent], boats: dict[str, Boat], width: int, heig
     def fits(grid, i: str, f: int, raised: bool) -> bool:
         return cloud_fits(grid, *cloud_at(boats[i], by_id[i], height, width, lab, f, captain, raised), raised)
     while True:
-        grid = compose_ships(agents, boats, width, height, frame, (), flash, captain, coal, lift, lab, effects=False)
+        grid = compose_ships(agents, boats, width, height, frame, (), flash, captain, coal, lift, lab, effects=False,
+                             active=active)
         if not lift:
             break
         later = compose_ships(agents, boats, width, height, frame + BOB_PERIOD, (), flash, captain, coal, lift, lab,
-                              effects=False)
+                              effects=False, active=active)
         bare = {i for i in lift if not (fits(grid, i, frame, True) and fits(later, i, frame + BOB_PERIOD, True))}
         if not bare:
             break
@@ -75,11 +78,12 @@ def compose_lifted(agents: list[Agent], boats: dict[str, Boat], width: int, heig
 
 def compose_ships(agents: list[Agent], boats: dict[str, Boat], width: int, height: int, frame: int,
                   shots=(), flash: bool = False, captain: bool = True, coal: int | None = None,
-                  lift: frozenset[str] = frozenset(), lab: bool | None = None, effects: bool = True
-                  ) -> list[list[tuple[str, str]]]:
+                  lift: frozenset[str] = frozenset(), lab: bool | None = None, effects: bool = True,
+                  active=None) -> list[list[tuple[str, str]]]:
     """Everything but the weather; `lift`: the blocked ships whose flag goes one row up for a cloud. `lab`: whether
     the harbor shows labels, when the caller has already worked it out. `effects`: False leaves out the cannon's
-    shots, splashes and gunport flash (the harbor the weather is decided on)."""
+    shots, splashes and gunport flash (the harbor the weather is decided on). `active`: sailing.active_ids(agents),
+    when the caller has it already."""
     width, height = max(width, 1), max(height, 1)
     grid = [[(" ", "")] * width for _ in range(height)]
     draw_water(grid)
@@ -87,7 +91,7 @@ def compose_ships(agents: list[Agent], boats: dict[str, Boat], width: int, heigh
         lab = labelled(agents, width, height)
     if coal:
         draw_coal(grid, coal, lab)
-    draw_boats(grid, agents, boats, frame, flash, captain, lab, lift)
+    draw_boats(grid, agents, boats, frame, flash, captain, lab, lift, active)
     over = len(agents) - len(docked(agents)) - len(boats)
     more = f"+{over} more"[:width] if over > 0 else ""
     draw_dock(grid, docked(agents), width - len(more) - 1 if more else width, lab)

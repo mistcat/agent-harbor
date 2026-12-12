@@ -438,32 +438,50 @@ def test_flutter_and_hoist_take_only_blank_cells(monkeypatch):
                         assert with_r[y][x][0] == cell[0], (f, x, y)
 
 
-def test_a_hoist_runs_the_pennant_up_when_a_ship_comes_in_or_changes_rank():
-    agents = fleet()
-    boats = harbor(agents)
-    lab = labelled(agents, 72, 24)
-    b = boats["v/main"]
+def test_a_hoist_runs_the_pennant_out_in_its_own_row_and_a_sailing_ship_shows_every_stage():
+    """A running ship, its wake astern on the hull row: one triangle by the stern, then the pair, at the pennant's
+    own row, every frame of the hoist, the wake drawn under it all along."""
+    agents = runners()
+    w, h = 100, 24
+    boats = harbor(agents, w, h)
+    lab = labelled(agents, w, h)
+    b = boats["r1/main"]
     hoists = pn.Hoists()
-    hoists.update({"v/main": Rank(2)}, 10)
-    rows, counts = [], []
+    hoists.update({"r1/main": Rank(2)}, 10)
+    counts = []
     for f in range(10, 10 + pn.HOIST_FRAMES + 2):
-        grid = [[BLANK] * 72 for _ in range(24)]
-        pn.draw_pennants(grid, boats, {"v/main": Rank(2)}, f, lab, hoists=hoists)
-        drawn = [(x, y) for y, row in enumerate(grid) for x, c in enumerate(row) if c[0] in pn.PENNANT]
-        place = pennant_cells(b, f, 24, lab)[0][1]  # its row this frame (it bobs)
-        rows.append({y - place for _, y in drawn})  # rows below its place
-        counts.append(len(drawn))
-    assert rows[0] == {pn.PENNANT_UP} and counts[0] == 1  # one triangle, beside the stern on the hull row
-    assert rows[pn.HOIST_STEP] == {pn.PENNANT_UP} and counts[pn.HOIST_STEP] == 2
-    assert rows[2 * pn.HOIST_STEP] == {0} and counts[2 * pn.HOIST_STEP] == 1
-    assert rows[-1] == {0} and counts[-1] == 2  # hoisted: the pair at its place
+        grid = compose_harbor(agents, boats, w, h, f, ranks={"r1/main": Rank(2)}, hoists=hoists)
+        full = pennant_cells(b, f, h, lab)
+        counts.append(sum(grid[y][x] == (ch, RANK_STYLES[2]) for x, y, ch in full))
+        assert all(grid[y][x] == BLANK for x, y, _ in full[counts[-1]:])  # nothing past the cells shown
+        x0, _, hull = hull_row(b, f, h, lab)
+        assert "".join(grid[hull][x0 - 1 - k][0] for k in range(len(WAKE))) == WAKE  # its wake, under it
+    assert counts == [1] * pn.HOIST_STEP + [2] * pn.HOIST_STEP + [2, 2]  # every stage shows; then hoisted
     assert hoists.busy(10) and not hoists.busy(10 + pn.HOIST_FRAMES)
-    hoists.update({"v/main": Rank(2)}, 30)  # the same rank: no new hoist
-    assert hoists.stage("v/main", 30) is None
-    hoists.update({"v/main": Rank(1)}, 31)  # a new rank: hoisted again
-    assert hoists.stage("v/main", 31) == 0
-    hoists.update({"v/main": Rank(1, pennant=False)}, 32)  # a label-only rank never hoists
-    assert hoists.stage("v/main", 32) is None
+    hoists.update({"r1/main": Rank(2)}, 30)  # the same rank: no new hoist
+    assert hoists.stage("r1/main", 30) is None
+    hoists.update({"r1/main": Rank(1)}, 31)  # a new rank: hoisted again
+    assert hoists.stage("r1/main", 31) == 0
+    hoists.update({"r1/main": Rank(1, pennant=False)}, 32)  # a label-only rank never hoists
+    assert hoists.stage("r1/main", 32) is None
+
+
+def test_a_bad_read_between_two_good_ones_hoists_nothing():
+    """A stale or unread queue shows no ranks for a poll; when the next good read brings the same ranks back, no
+    pennant runs up again. Only a real change of rank does."""
+    hoists = pn.Hoists()
+    ranks = {"a/main": Rank(1), "b/main": Rank(2)}
+    hoists.update(ranks, 0)
+    later = pn.HOIST_FRAMES + 5
+    hoists.update({}, later, good=False)  # stale: the pennants hide, the hoists remember
+    hoists.update(ranks, later + 1)
+    assert hoists.stage("a/main", later + 1) is None and hoists.stage("b/main", later + 1) is None
+    hoists.update({"a/main": Rank(2), "b/main": Rank(1)}, later + 2)  # a real swap
+    assert hoists.stage("a/main", later + 2) == hoists.stage("b/main", later + 2) == 0
+    from agent_panel.queuedata import UNREAD
+    from tests.upnexthelp import ROADMAP, item, view
+    assert not pn.trusted(None) and not pn.trusted(UNREAD)
+    assert not pn.trusted(view(source={**ROADMAP, "stale": True})) and pn.trusted(view(items=(item("f-1"),)))
 
 
 def test_the_hoist_switch_turns_it_off(monkeypatch):
@@ -478,3 +496,40 @@ def test_a_subagent_takes_its_ships_rank_by_ship():
     agents = queue_fleet() + [ag("ui/main/r/x", "ui/main/r", 2, "Find the callers", ship="ui", worktree="ui")]
     ranks = pn.ranks_from(view(items=(item("f-1", agent="ui"),)), agents)
     assert ranks["ui/main/r/x"] == ranks["ui/main/r"] == Rank(1, pennant=False)
+
+
+def test_a_boat_in_its_lanes_last_slot_sails_into_its_turn_without_jumping():
+    """Placement, kept boats and sailing share one limit (sailing.bounds), so an idle boat seated in a lane's last
+    slot that starts running moves forward to the limit, or turns where it is: never 2 cells back."""
+    from agent_panel.sailing import SPEED, bounds, footprint, step
+    from tests.upnexthelp import flagship, ship
+    for width in range(48, 131, 7):
+        idle = [flagship()] + [ship(f"s{i}", "idle") for i in range(12)]
+        boats, _ = layout(idle, width, 30, {})
+        last = max((b for b in boats.values() if not b.flagship), key=lambda b: (b.lane, b.x))
+        lo, hi = bounds(width, footprint(last.flagship, last.tier, last.label), last.flagship)
+        assert lo <= last.x <= hi, width
+        running = [dataclasses.replace(a, status="running") if a.id == last.agent_id else a for a in idle]
+        for _ in range(10):
+            x, d = last.x, last.direction
+            step(boats, running, 0.1, width)
+            moved = last.x - x
+            assert abs(moved) <= SPEED * 0.1 + 1e-9, width
+            assert moved * d >= 0, (width, x, last.x)  # forward, or still as it turns
+
+
+def test_a_running_boat_in_a_lane_too_narrow_for_both_margins_shuttles():
+    from agent_panel.sailing import bounds, step
+    agents = [ag("main", None, 0, "main", status="idle"), ag("r/main", None, 0, "r", status="running", ship="r",
+                                                             burn=1_000)]
+    width = 8  # a rowboat (5) and 3 columns: less than its two margins
+    assert bounds(width, 5, False) == (0, 3)
+    boats, _ = layout(agents, width, 20, {})
+    b = boats["r/main"]
+    seen, turns = set(), 0
+    for _ in range(40):
+        d = b.direction
+        step(boats, agents, 0.1, width)
+        seen.add(round(b.x))
+        turns += b.direction != d
+    assert {0, 3} <= seen and turns >= 2  # across what's there and back

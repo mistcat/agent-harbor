@@ -100,13 +100,14 @@ def signal_at(b: Boat, a: Agent, height: int, width: int, lab: bool, frame: int,
 
 
 def draw_boats(grid, agents: list[Agent], boats: dict[str, Boat], frame: int, flash: bool, captain: bool,
-               lab: bool, lift: frozenset[str] = frozenset()) -> None:
+               lab: bool, lift: frozenset[str] = frozenset(), active=None) -> None:
     """Each sailing boat onto the grid: its label under the hull, its sprite (bobbing), the captain on the flagship's
     deck, its wake while it runs, and its signal (zzz, or a blocked ship's flag). `lift`: ids of blocked ships whose
-    flag or call-out goes one row higher, to make room for a storm cloud's bottom row under it (weather.raised_ids)."""
+    flag or call-out goes one row higher, to make room for a storm cloud's bottom row under it (weather.raised_ids).
+    `active`: sailing.active_ids(agents), when the caller has it already."""
     height, width = len(grid), len(grid[0])
     by_id = {a.id: a for a in agents}
-    active = active_ids(agents)
+    active = active_ids(agents) if active is None else active
     for b in sorted(boats.values(), key=lambda b: b.flagship):  # the flagship last, so a crossing boat can't hide the captain
         a = by_id.get(b.agent_id)
         if a is None:

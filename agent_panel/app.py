@@ -18,7 +18,7 @@ from agent_panel.upnext import (available, budget, coal_cue, render_up_next, roo
 from agent_panel.effects import FLASH_FRAMES, Shot, advance, fire
 from agent_panel.gulls import Flock
 from agent_panel.harbor import render_harbor
-from agent_panel.pennants import Hoists, ranks_from
+from agent_panel.pennants import Hoists, ranks_from, trusted
 from agent_panel.lanes import labelled
 from agent_panel.weather import Lightning, Weather
 from agent_panel.sailing import KEEP_DONE_S, Boat, flagship_boat, layout, retire, step
@@ -203,7 +203,6 @@ class AgentPanelApp(App):
         self.ships_log = ShipsLog()  # the band's right half: fed each fresh snapshot
         self.flock = Flock()  # the gulls: one from each ship the log sees check in, to the flagship's mast
         self.hoists = Hoists()  # the rank pennants running up, as ships come into Up next's top three
-        self._ranks: tuple = (None, None, {})  # (the queue view, the fleet's ships, their ranks): ranks_from's last
 
     def compose(self) -> ComposeResult:
         yield Static("agent-panel", id="header")
@@ -373,17 +372,7 @@ class AgentPanelApp(App):
         self._show(tree, rendered)
         coal = unstarted(view) if view is not None and not view.unread else None
         # The ships on Up next's top items fly a rank pennant (a controller's panel only: view is None elsewhere).
-        self.paint_harbor(agents, tree_h, band + upnext, coal, self.ranks(view, agents))
-
-    def ranks(self, view, agents: list[Agent]) -> dict:
-        """The Up next ranks for the harbor (pennants.ranks_from), worked out again only when the queue view or the
-        fleet's ships change, not on every frame."""
-        ships = tuple((a.id, a.ship, a.worktree, a.parent_id, a.controller, a.other_repo) for a in agents)
-        last_view, last_ships, ranks = self._ranks
-        if view is not last_view or ships != last_ships:
-            ranks = ranks_from(view, agents)
-            self._ranks = (view, ships, ranks)
-        return ranks
+        self.paint_harbor(agents, tree_h, band + upnext, coal, ranks_from(view, agents), trusted(view))
 
     def paint_up_next(self, view, ships: list[Agent], rows: int, now: float, names: dict[str, str], idle: int) -> None:
         """Up next in `rows` rows, its title included, the pane's full width."""
@@ -419,10 +408,11 @@ class AgentPanelApp(App):
             self._show(log, render_log(events, self.snapshot, log_w, log_rows_))
 
     def paint_harbor(self, agents: list[Agent], tree_h: int, band: int = 0, coal: int | None = None,
-                     ranks=None) -> None:
+                     ranks=None, good: bool = False) -> None:
         """The harbor in the rows below the header, the table (`tree_h` rows on screen), Up next and the band (`band`
         counts both). `coal`: the queue's unstarted items, for the coal pile (None: no queue read). `ranks`: the
-        boats that show an Up next rank (pennants.ranks_from); none by default."""
+        boats that show an Up next rank (pennants.ranks_from); none by default. `good`: they come from a trusted read
+        of the queue (pennants.trusted), the only kind that can start a hoist."""
         harbor = self.query_one("#harbor", Static)
         rows = self.size.height - 1 - tree_h - band
         harbor.display = rows >= MIN_HARBOR_ROWS
@@ -432,7 +422,7 @@ class AgentPanelApp(App):
         width = self.size.width
         self.boats, _ = layout(agents, width, rows, self.boats)
         step(self.boats, agents, self._dt, width)
-        self.hoists.update(ranks, self.frame)  # a ship new to the top three, or at a new rank, runs its pennant up
+        self.hoists.update(ranks, self.frame, good)  # a ship new to the top three, or at a new rank: its pennant runs
         lab = labelled(agents, width, rows)
         # After the boats move: launched from, and perched by, the masts as this frame draws them.
         self.flock.repoint(agents, self.boats, width, rows, lab, self.frame, self.captain)

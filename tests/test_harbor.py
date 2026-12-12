@@ -209,7 +209,7 @@ def test_fps_for():
 
 
 # ---- Task 8: flotillas ----
-from agent_panel.lanes import SLOT_W
+from agent_panel.lanes import SLOT_W, WALL
 
 
 def fleet(child_status="running", parent_status="running"):
@@ -870,7 +870,8 @@ def test_a_tier_upgrade_at_the_right_edge_keeps_the_boat_there():
     after, _ = layout(grown, 100, 17, boats)
     assert after["a1"].tier == "galleon"
     assert after["a1"].lane == sub.lane
-    assert after["a1"].x == 100 - footprint(False, "galleon")  # nudged left just enough, not re-slotted to x=0
+    # Nudged left just enough, to its right limit (WALL short of the wall: sailing.bounds), not re-slotted to x=0.
+    assert after["a1"].x == 100 - footprint(False, "galleon") - WALL
 
 
 # ---- Role labels: the controller is the Captain, a subagent shows what it does ----

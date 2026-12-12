@@ -214,8 +214,14 @@ def _first_unmet(it: dict, view: UpNextView) -> str | None:
     return None
 
 
+def item_ship(it: dict, by_tree: dict[str, Agent]) -> Agent | None:
+    """The ship root an item's row names: the one its `agent` (a worktree) links, from `by_tree` ({worktree: root}
+    over roots()); matches alone link none. The rank pennants (pennants.ranks_from) use the same rule."""
+    return by_tree.get(it.get("agent") or "")
+
+
 def _ship_part(it: dict, view: UpNextView, by_tree: dict[str, Agent], names: dict[str, str], frame: int) -> Text:
-    a = by_tree.get(it.get("agent") or "")
+    a = item_ship(it, by_tree)
     if a is not None:
         m = mark(a, frame)
         t = Text(m, style=BLOCKED_STYLE if m == BLOCKED_FLAG else "")
