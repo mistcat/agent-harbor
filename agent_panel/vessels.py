@@ -74,17 +74,24 @@ def _signal(b: Boat, text: str, blocked: bool, height: int, width: int, lab: boo
             lift: bool = False, flash: bool = False) -> Signal:
     """Where `text` (zzz, a blocked ship's ⚑kind) goes: the captain calls it above his hat when he is seated (the
     cannon's call-out instead while it flashes), else it flies over the sail (zzz) or from the bow (a flag). `lift`:
-    one row higher, over a storm cloud's bottom row (weather)."""
+    one row higher, over a storm cloud's bottom row (weather). A blocked flagship's kind that doesn't fit, past the
+    harbor's edge or into its own rig (a galleon's mast top shares the row above the hat), leaves the flag alone."""
     sprite, x0, top = placed(b, frame, height, lab)
     w = len(sprite[0])
     spot = _captain_spot(b, x0, top + len(sprite) - 1, w, width, height) if captain and b.flagship else None
     if spot:
         cx, ctop = spot
-        say = CALL_OUT if flash else text
-        if say.startswith(FLAG) and cx + len(say) > width:
-            say = FLAG  # a blocked flagship's kind that doesn't fit: the flag alone
-        return Signal(cx, ctop - 1 - lift, say, cx, CAPTAIN_W, True)
+        say, y = CALL_OUT if flash else text, ctop - 1 - lift
+        if say.startswith(FLAG) and (cx + len(say) > width or _crosses_rig(sprite, x0, top, cx, y, len(say))):
+            say = FLAG  # the flag alone, which always clears the rig: the hat's columns are open above it
+        return Signal(cx, y, say, cx, CAPTAIN_W, True)
     return Signal(x0 if blocked else x0 + w // 2 + 1, top - 1 - lift, text, x0, w, False)
+
+
+def _crosses_rig(sprite: list[str], x0: int, top: int, x: int, y: int, n: int) -> bool:
+    """Whether `n` cells from (x, y) cross a drawn cell of the boat's own sprite (at x0, top)."""
+    r = y - top
+    return 0 <= r < len(sprite) and sprite[r][max(x - x0, 0):max(x - x0 + n, 0)].strip() != ""
 
 
 def blocked_text(a: Agent) -> str:
