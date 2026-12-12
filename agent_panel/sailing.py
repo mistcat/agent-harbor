@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 from agent_panel.boats import sprite_key, sprite_width, tier
 from agent_panel.labels import boat_label, ship_labels
-from agent_panel.lanes import SLOT_W, WALL, _lanes, labelled, lane_width
+from agent_panel.lanes import SLOT_W, WALL, Reserve, _lanes, labelled, lane_width
 from agent_panel.model import Agent
 
 SPEED = 6.0  # cells per second for a running boat
@@ -111,12 +111,16 @@ def _blocked(b: Boat, x: float, w: int, boats) -> bool:
                for o in boats)
 
 
-def layout(agents: list[Agent], width: int, height: int, prev: dict[str, Boat]) -> tuple[dict[str, Boat], int]:
+def layout(agents: list[Agent], width: int, height: int, prev: dict[str, Boat],
+           reserve: Reserve | None = None) -> tuple[dict[str, Boat], int]:
     """Place one boat per sailing agent, keeping earlier positions. Finished subagents dock instead (see
     `docked`). Lane 0 is the flagship's (and the dock's) unless it is the only lane. No two boats in a lane
     ever overlap: an agent with no room left joins the overflow count. A boat's open water starts at `wall` (WALL
     columns in, but the flagship's at the wall), so a ship facing right there still has room astern for its rank
-    pennant; one kept facing left stays that far from the right end. Returns (boats, overflow count)."""
+    pennant; one kept facing left stays that far from the right end. `reserve`: the lighthouse's strip
+    (lanes.reserve_for), which the lanes it covers end short of (lanes.lane_width); a boat kept from `prev` that is
+    in it moves out once, just far enough, and holds there. The same `reserve` goes to `step`. Returns (boats,
+    overflow count)."""
     lab = labelled(agents, width, height)
     names = ship_labels(agents) if lab else {}
     lanes, _ = _lanes(width, height, lab)
@@ -138,9 +142,9 @@ def layout(agents: list[Agent], width: int, height: int, prev: dict[str, Boat]) 
         t = tier(a.burn)
         label = boat_label(a, names)
         w = footprint(a.flagship, t, label)
-        if old and old.lane in allowed(a) and 0 <= old.x and lane_width(old.lane, width) - w >= 0:
+        if old and old.lane in allowed(a) and 0 <= old.x and lane_width(old.lane, width, reserve) - w >= 0:
             # A boat that grew (a tier upgrade, a longer label) at the right end moves left just enough.
-            lo, hi = bounds(lane_width(old.lane, width), w, a.flagship)
+            lo, hi = bounds(lane_width(old.lane, width, reserve), w, a.flagship)
             x = max(min(old.x, float(hi)), float(lo))
             return Boat(a.id, x, old.lane, old.direction, t, a.flagship, label, lab)
         return None
@@ -174,9 +178,9 @@ def layout(agents: list[Agent], width: int, height: int, prev: dict[str, Boat]) 
             spot = None
             for others in ([*boats.values(), *later], list(boats.values())):
                 spot = next(((lane, float(lo + s * SLOT_W)) for lane in order
-                             if lane_width(lane, width) >= w
-                             for lo, hi in [bounds(lane_width(lane, width), w, a.flagship)]
-                             for s in range(lane_width(lane, width) // SLOT_W + 1)
+                             if lane_width(lane, width, reserve) >= w
+                             for lo, hi in [bounds(lane_width(lane, width, reserve), w, a.flagship)]
+                             for s in range(lane_width(lane, width, reserve) // SLOT_W + 1)
                              if lo + s * SLOT_W <= hi
                              and lane_clear(lo + s * SLOT_W, w, lane, others)), None)
                 if spot is not None:
@@ -186,8 +190,9 @@ def layout(agents: list[Agent], width: int, height: int, prev: dict[str, Boat]) 
     return boats, len(sailors) - len(boats)
 
 
-def step(boats: dict[str, Boat], agents: list[Agent], dt: float, width: int) -> None:
-    """Move sailing boats; running children follow their parent. Idle boats stay put.
+def step(boats: dict[str, Boat], agents: list[Agent], dt: float, width: int, reserve: Reserve | None = None) -> None:
+    """Move sailing boats; running children follow their parent. Idle boats stay put. `reserve`: the lighthouse's
+    strip, as `layout` was given it: no boat sails into it.
 
     No move ever makes two boats in a lane overlap. A lead boat (a ship, a boat whose parent is anchored,
     or a child sharing its parent's lane) turns around when it meets another boat or the end of its open
@@ -201,7 +206,7 @@ def step(boats: dict[str, Boat], agents: list[Agent], dt: float, width: int) -> 
             continue
         parent = boats.get(a.parent_id) if a.parent_id else None
         if not parent or a.parent_id not in active or parent.lane == b.lane:
-            _sail(b, dt, lane_width(b.lane, width), boats.values())
+            _sail(b, dt, lane_width(b.lane, width, reserve), boats.values())
         else:
             by_parent.setdefault(a.parent_id, []).append(b)
     for pid, kids in by_parent.items():
@@ -211,7 +216,7 @@ def step(boats: dict[str, Boat], agents: list[Agent], dt: float, width: int) -> 
             w = _width(b)
             b.direction = parent.direction
             target = parent.x - parent.direction * SLOT_W * k + (lead if parent.direction < 0 else 0)
-            lo, hi = bounds(lane_width(b.lane, width), w, b.flagship)
+            lo, hi = bounds(lane_width(b.lane, width, reserve), w, b.flagship)
             if not lo <= target <= hi:  # out of range (leader at an edge): hold, don't pile up
                 continue
             x = min(max(b.x + (target - b.x) * min(1.0, 4 * dt), float(lo)), float(hi))

@@ -1,20 +1,23 @@
-"""The lighthouse (agent_panel/lighthouse.py): on its own rock at the right end of lane 0's top rows, beyond the quay,
-drawn last of everything in the harbor on blank cells only (the tower whole or not at all, the beam cell by cell), so
-it never covers or moves anything; lit with a turning beam while the follower watches, dark with no beam when not,
-and no lighthouse at all by default."""
+"""The lighthouse (agent_panel/lighthouse.py) and its strip (lanes.reserve_for): a 4-row tower at the top right, just
+under the fog, with a clear row between its rock and the tallest coal pile; the lanes beside it end short of the
+wall while it stands, so no boat, placed or sailing, goes under it, and a boat caught there moves out once and holds;
+the lanes below, and every harbor without a lighthouse, are laid out as before. Drawn last, cell by cell on blank
+cells only; lit with a 3 s turn by time, dark with no beam, none by default."""
 import dataclasses
+import time
 
 import pytest
 
 from agent_panel import lighthouse as lh
-from agent_panel.harbor import compose_harbor, render_harbor
-from agent_panel.lanes import hull_row, labelled, lane_width
-from agent_panel.lighthouse import (LOOK, STEP_S, TOWER_W, TURN, TURN_S, Light, beam_cells, step, tower_at,
-                                   tower_cells)
-from agent_panel.sailing import layout
-from agent_panel.weather import BLANK, SKY_ROWS, Weather
 from agent_panel.effects import Shot, advance, fire
-from agent_panel.sailing import flagship_boat
+from agent_panel.gulls import GULL_W, span
+from agent_panel.harbor import compose_harbor, render_harbor
+from agent_panel.lanes import (COAL_ROWS, LIGHTHOUSE_ROWS, LIGHTHOUSE_W, REACH_UP, SKY_ROWS, STRIP_W, Reserve,
+                               hull_row, labelled, lane_count, lane_width, lighthouse_at, reserve_for)
+from agent_panel.lighthouse import LOOK, STEP_S, TURN, TURN_S, Light, beam_cells, step, tower_at, tower_cells
+from agent_panel.sailing import _width, bounds, flagship_boat, layout
+from agent_panel.sailing import step as sail
+from agent_panel.weather import BLANK, Weather
 from tests.test_gulls import flying, on
 from tests.test_pennants import all_ranked, runners
 from tests.test_tree import ag
@@ -22,15 +25,16 @@ from tests.test_weather import blocked_fleet, fleet
 
 LIT = Light(True, "stream")
 DARK = Light(False)
-SIZES = [(40, 10), (45, 12), (60, 12), (72, 15), (72, 24), (100, 24), (130, 30)]
+SIZES = [(40, 12), (45, 13), (60, 15), (72, 15), (72, 24), (100, 24), (130, 30)]
 SKY = Weather(hour=12, fog=True, lit=frozenset({"w/main", "main"}))
 
 
-def many(n):
+def many(n, running=True):
     """A flagship and `n` ships of every tier and state: enough to fill the lanes and overflow into "+N more"."""
-    return [ag("main", None, 0, "main", "opus 5.5", burn=400_000)] + [
+    states = ("running", "idle", "blocked") if running else ("idle", "idle", "blocked")
+    return [ag("main", None, 0, "main", "opus 5.5", burn=400_000, status="running" if running else "idle")] + [
         ag(f"x{i}/main", None, 0, f"x{i}", burn=(1_000, 80_000, 400_000)[i % 3], ship=f"x{i}",
-           status=("running", "idle", "blocked")[i % 3], blocked_kind="question") for i in range(n)]
+           status=states[i % 3], blocked_kind="question") for i in range(n)]
 
 
 def fleets():
@@ -43,17 +47,19 @@ def L(light, k):
     return dataclasses.replace(light, at=k * STEP_S)
 
 
-def grid(agents, w, h, frame=0, light=None, **kw):
-    """The harbor at `frame`, its lighthouse at step `frame` of the turn."""
-    boats, _ = layout(agents, w, h, {})
+def strip(agents, w, h):
+    return reserve_for(w, h, labelled(agents, w, h))
+
+
+def boats_of(agents, w, h):
+    """The boats as a panel showing the lighthouse lays them out: with its strip."""
+    return layout(agents, w, h, {}, strip(agents, w, h))[0]
+
+
+def grid(agents, w, h, frame=0, light=None, boats=None, **kw):
+    """The harbor at `frame`, its lighthouse at step `frame` of the turn, its boats laid out with the strip."""
+    boats = boats_of(agents, w, h) if boats is None else boats
     return compose_harbor(agents, boats, w, h, frame, lighthouse=L(light, frame) if light else None, **kw)
-
-
-def test_the_broad_checks_do_throw_shots_and_fly_gulls():
-    """The extras are what they say: some frame has a shot in flight and some has a gull on the grid."""
-    agents = fleet(2, done=3)
-    assert any(extras(agents, 72, 15, f)["shots"] for f in range(TURN))
-    assert any(extras(agents, 72, 15, f)["gulls"] for f in range(TURN))
 
 
 def volley(boats, age):
@@ -66,170 +72,15 @@ def volley(boats, age):
 
 
 def extras(agents, w, h, frame):
-    """The rest of the sky at once: weather with fog and lit clouds, gulls `frame` frames into their flight (TURN
-    frames reach the perch), ranks, a full coal pile, the cannon's shots and the gunport flash."""
-    boats, _ = layout(agents, w, h, {})
+    """The rest of the sky at once: weather with fog and lit clouds, gulls well into their flight, ranks, a full coal
+    pile, the cannon's shots and the gunport flash."""
+    boats = boats_of(agents, w, h)
     ships = [a.ship for a in agents if a.parent_id is None and a.ship != "main"][:2]
     flock = flying(agents, boats, ships, w, h, 0)
-    for f in range(1, 3 * frame + 1):  # three frames a step: a whole flight within the turn
+    for f in range(1, 4 * frame + 1):
         on(flock, agents, boats, f, w, h)
     return dict(weather=SKY, gulls=flock.gulls, ranks=all_ranked(agents), coal=9, shots=volley(boats, 2 * frame),
                 flash=frame % 3 == 0)
-
-
-def at(agents, w, h):
-    return tower_at(w, h, labelled(agents, w, h))
-
-
-def test_no_lighthouse_by_default_and_none_draws_nothing():
-    agents = fleet(2, done=3)
-    boats, _ = layout(agents, 72, 15, {})
-    plain = compose_harbor(agents, boats, 72, 15, 3, coal=4)
-    assert grid(agents, 72, 15, 3, None, coal=4) == plain
-    assert render_harbor(agents, boats, 72, 15, 3, coal=4).plain == render_harbor(
-        agents, boats, 72, 15, 3, coal=4, lighthouse=None).plain
-
-
-@pytest.mark.parametrize("w,h", SIZES)
-@pytest.mark.parametrize("light", [LIT, DARK, Light(True, "poll")])
-def test_it_only_ever_takes_blank_cells(w, h, light):
-    """Whatever else the harbor shows, the lighthouse changes only cells that were blank without it."""
-    for agents in fleets():
-        for frame in range(TURN):
-            for kw in ({}, {"captain": False}, extras(agents, w, h, frame)):
-                base = grid(agents, w, h, frame, None, **kw)
-                kw = extras(agents, w, h, frame) if "gulls" in kw else kw  # a fresh flock: drawing settles the gulls
-                lit = grid(agents, w, h, frame, light, **kw)
-                assert all(lit[y][x] == base[y][x] or base[y][x] == BLANK
-                           for y in range(h) for x in range(w)), (w, h, frame)
-
-
-@pytest.mark.parametrize("w,h", SIZES)
-def test_the_tower_stands_whole_on_every_harbor_it_fits(w, h):
-    """Its cells are never used by anything else, so wherever it stands it is drawn, whole, every frame."""
-    for agents in fleets():
-        spot = at(agents, w, h)
-        assert spot is not None
-        for frame in range(TURN):
-            kw = extras(agents, w, h, frame)
-            g = grid(agents, w, h, frame, LIT, **kw)
-            shot = {(x, y) for x, y in shot_cells(kw["shots"], h)}
-            assert all(g[y][x] == (ch, style) for x, y, ch, style in tower_cells(L(LIT, frame), *spot)
-                       if (x) not in shot)
-
-
-def test_it_stands_beyond_lane_zeros_water_above_the_coal_and_below_the_fog():
-    for w, h in SIZES:
-        for agents in fleets():
-            lab = labelled(agents, w, h)
-            x0, top = at(agents, w, h)
-            assert x0 == w - TOWER_W and x0 >= lane_width(0, w)  # past the dock's start: no boat of lane 0 sails here
-            assert top >= SKY_ROWS
-            assert top + len(LOOK.tower) - 1 <= hull_row(h, 0, lab) - 4  # the tallest coal pile is 3 rows
-
-
-@pytest.mark.parametrize("w,h,lab", [(72, 9, False), (72, 10, True), (39, 24, False), (20, 15, False)])
-def test_it_drops_on_a_short_or_narrow_harbor(w, h, lab):
-    """Under 10 rows (11 with labels) its top would reach the fog rows; under 40 columns there is no dock."""
-    assert tower_at(w, h, lab) is None
-
-
-def test_the_shortest_harbors_it_stands_on():
-    assert tower_at(72, 10, False) is not None and tower_at(72, 11, True) is not None
-
-
-def test_dark_has_no_beam_and_an_unlit_lantern_in_grey():
-    agents = fleet(2, done=3)
-    x0, top = at(agents, 72, 15)
-    lr, lc = LOOK.lantern
-    for frame in range(TURN):
-        assert beam_cells(L(DARK, frame), x0, top, 72) == []
-        g = grid(agents, 72, 15, frame, DARK, coal=4)
-        assert g[top + lr][x0 + lc] == LOOK.out
-        row = top + lr
-        assert all(g[row][x] == grid(agents, 72, 15, frame, None, coal=4)[row][x] for x in range(x0))
-        assert all("yellow" not in s for _, _, _, s in tower_cells(L(DARK, frame), x0, top))
-
-
-def test_lit_the_beam_turns_out_left_and_back_flashes_and_glints_right():
-    x0, top = 67, 5
-    lengths = [len([c for c in beam_cells(L(LIT, f), x0, top, 72) if c[0] < x0]) for f in range(TURN)]
-    rights = [len([c for c in beam_cells(L(LIT, f), x0, top, 72) if c[0] >= x0]) for f in range(TURN)]
-    assert max(lengths) >= 10 and 0 in lengths and lengths != sorted(lengths)
-    assert max(rights) == 1
-    flashes = [f for f in range(TURN) if (LOOK.flash[0], LOOK.flash[1]) in [(c, s) for *_, c, s in
-                                                                            tower_cells(L(LIT, f), x0, top)]]
-    assert len(flashes) == 1
-    assert all(y == top + LOOK.lantern[0] for f in range(TURN) for _, y, _, _ in beam_cells(L(LIT, f), x0, top, 72))
-    assert lengths == [len([c for c in beam_cells(L(LIT, f + TURN), x0, top, 72) if c[0] < x0]) for f in range(TURN)]
-
-
-def test_the_beam_starts_next_to_the_lantern_and_reaches_out_contiguously():
-    x0, top = 67, 5
-    for f in range(TURN):
-        xs = sorted(x for x, *_ in beam_cells(L(LIT, f), x0, top, 72) if x < x0 + 1)
-        if xs:
-            assert xs == list(range(xs[0], xs[-1] + 1)) and xs[-1] == x0  # the cell left of the housing
-
-
-def test_the_beam_passes_behind_whatever_is_on_its_row():
-    """A cell of its row that something else holds keeps it; the beam takes the blank ones around it."""
-    agents = fleet(2, done=3)
-    x0, top = at(agents, 72, 15)
-    f = max(range(TURN), key=lambda k: len(beam_cells(L(LIT, k), x0, top, 72)))
-    boats, _ = layout(agents, 72, 15, {})
-    g = compose_harbor(agents, boats, 72, 15, f, coal=4)
-    held = x0 - 4
-    g[top][held] = ("X", "red")
-    lh.draw_lighthouse(g, L(LIT, f), labelled(agents, 72, 15))
-    assert g[top][held] == ("X", "red")
-    assert g[top][held - 1][0] in {ch for ch, _ in LOOK.beam} and g[top][held + 1][0] in {ch for ch, _ in LOOK.beam}
-
-
-def test_a_taken_tower_cell_hides_the_whole_lighthouse_beam_and_all():
-    agents = fleet(2, done=3)
-    x0, top = at(agents, 72, 15)
-    boats, _ = layout(agents, 72, 15, {})
-    g = compose_harbor(agents, boats, 72, 15, 3, coal=4)
-    g[top + 1][x0 + 2] = ("X", "red")
-    before = [row[:] for row in g]
-    lh.draw_lighthouse(g, L(LIT, 3), labelled(agents, 72, 15))
-    assert g == before
-
-
-@pytest.mark.parametrize("detector", ["poll", "once", "bash"])
-def test_a_fallback_detector_dims_the_beam_and_the_lamp_and_never_flashes(detector):
-    x0, top = 67, 5
-    light = Light(True, detector)
-    assert light.fallback
-    beam_styles = {s for _, s in LOOK.beam}
-    for f in range(TURN):
-        assert {s for *_, s in beam_cells(L(light, f), x0, top, 72)}.isdisjoint(beam_styles - {s for _, s in LOOK.dim})
-        assert LOOK.flash not in [(c, s) for *_, c, s in tower_cells(L(light, f), x0, top)]
-        xs = [x for x, *_ in beam_cells(L(light, f), x0, top, 72)]
-        assert xs == [x for x, *_ in beam_cells(L(LIT, f), x0, top, 72)]
-
-
-@pytest.mark.parametrize("detector", ["stream", "waiting", None, "something-new"])
-def test_stream_waiting_and_unnamed_detectors_show_the_full_beam(detector):
-    x0, top = 67, 5
-    light = Light(True, detector)
-    assert not light.fallback
-    for f in range(TURN):
-        assert beam_cells(L(light, f), x0, top, 72) == beam_cells(L(LIT, f), x0, top, 72)
-        assert tower_cells(L(light, f), x0, top) == tower_cells(L(LIT, f), x0, top)
-
-
-def test_not_watching_is_dark_whatever_the_detector():
-    assert not Light(False, "poll").fallback
-    assert beam_cells(L(Light(False, "stream"), 3), 67, 5, 72) == []
-
-
-def test_the_look_is_well_formed():
-    assert all(len(r) == TOWER_W for r in LOOK.tower) and len(LOOK.tower) == lh.TOWER_ROWS
-    assert len(LOOK.styles) == len(LOOK.dark) == len(LOOK.tower)
-    assert all(isinstance(s, str) or len(s) == TOWER_W for s in LOOK.styles + LOOK.dark)
-    assert LOOK.tower[LOOK.lantern[0]][LOOK.lantern[1]] != " "
 
 
 def shot_cells(shots, h):
@@ -237,35 +88,275 @@ def shot_cells(shots, h):
     out = set()
     for s in shots:
         x = int(round(s.x))
-        out |= {(x + dx, h - 1 - 1) for dx in (-1, 0, 1)} if s.splash else {(x, h - 1 - int(round(s.y)))}
+        out |= {(x + dx, h - 2) for dx in (-1, 0, 1)} if s.splash else {(x, h - 1 - int(round(s.y)))}
     return out
 
 
-@pytest.mark.parametrize("weather", [None, SKY])
-def test_a_shot_through_the_tower_takes_one_cell_for_a_frame_not_the_lighthouse(weather):
-    """Shots can arc through its cells: it is decided on the harbor without them (as storm clouds are), so a shot
-    passing takes its one cell and the rest of the tower and the beam stay."""
+def gull_cells(gulls, h):
+    return {(span(g, h)[0] + i, span(g, h)[1]) for g in gulls for i in range(GULL_W)}
+
+
+def at(agents, w, h):
+    return tower_at(w, h, labelled(agents, w, h))
+
+
+def in_strip(b, w, r):
+    """Whether boat `b` sits past the right limit its lane has with the strip."""
+    return b.lane in r.lanes and b.x > bounds(lane_width(b.lane, w, r), _width(b), b.flagship)[1]
+
+
+# Where it stands ------------------------------------------------------------------------------------------------------
+
+def test_no_lighthouse_by_default_and_none_draws_nothing():
+    agents = fleet(2, done=3)
+    boats, _ = layout(agents, 72, 15, {})
+    plain = compose_harbor(agents, boats, 72, 15, 3, coal=4)
+    assert compose_harbor(agents, boats, 72, 15, 3, coal=4, lighthouse=None) == plain
+    assert render_harbor(agents, boats, 72, 15, 3, coal=4).plain == render_harbor(
+        agents, boats, 72, 15, 3, coal=4, lighthouse=None).plain
+
+
+@pytest.mark.parametrize("lab", [False, True])
+def test_it_stands_at_the_top_right_under_the_fog_clear_of_the_tallest_coal(lab):
+    for w in (40, 72, 160):
+        for h in range(8, 61):
+            spot = lighthouse_at(w, h, lab)
+            if spot is None:
+                continue
+            x0, top = spot
+            assert (x0, top) == (w - LIGHTHOUSE_W, SKY_ROWS)
+            # A blank row between its rock and the top of the tallest pile, which stands on lane 0's planks.
+            assert top + LIGHTHOUSE_ROWS - 1 < hull_row(h, 0, lab) - COAL_ROWS - 1
+
+
+@pytest.mark.parametrize("w,h,lab,shown", [(72, 11, False, False), (72, 12, False, True), (72, 12, True, False),
+                                           (72, 13, True, True), (39, 30, False, False), (40, 30, False, True)])
+def test_the_height_and_width_it_needs(w, h, lab, shown):
+    """12 rows (13 with labels) and 40 columns; every taller or wider harbor too."""
+    assert (lighthouse_at(w, h, lab) is not None) == shown
+    if shown:
+        assert all(lighthouse_at(w + dw, h + dh, lab) for dw in range(0, 80, 7) for dh in range(0, 40))
+
+
+def test_the_look_is_four_rows_lantern_on_top_rock_below():
+    assert len(LOOK.tower) == LIGHTHOUSE_ROWS == 4 and all(len(r) == LIGHTHOUSE_W for r in LOOK.tower)
+    assert len(LOOK.styles) == len(LOOK.dark) == len(LOOK.tower)
+    assert all(isinstance(s, str) or len(s) == LIGHTHOUSE_W for s in LOOK.styles + LOOK.dark)
+    assert LOOK.lantern[0] == 0 and LOOK.tower[0][LOOK.lantern[1]] != " "
+
+
+# The strip ------------------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("lab", [False, True])
+def test_the_strip_covers_exactly_the_lanes_that_reach_the_tower(lab):
+    """A lane is covered when its boats (from REACH_UP rows over its hull row down to its label row) reach the
+    tower's rows; the others, the lanes below, keep their full width. No lighthouse, no strip."""
+    for w in (40, 72, 130):
+        for h in range(8, 61):
+            r = reserve_for(w, h, lab)
+            if lighthouse_at(w, h, lab) is None:
+                assert r is None
+                continue
+            assert r.cols == STRIP_W
+            for n in range(lane_count(w, h, lab)):
+                reaches = hull_row(h, n, lab) - REACH_UP <= SKY_ROWS + LIGHTHOUSE_ROWS - 1
+                assert (n in r.lanes) == reaches
+                assert lane_width(n, w, r) == (min(lane_width(n, w), w - STRIP_W) if reaches else lane_width(n, w))
+
+
+def test_lanes_below_the_tower_keep_the_full_width_on_a_tall_harbor():
+    r = reserve_for(100, 40, False)
+    top = lane_count(100, 40, False) - 1
+    assert r.lanes == {top}
+    assert all(lane_width(n, 100, r) == lane_width(n, 100) for n in range(top))
+
+
+@pytest.mark.parametrize("w,h", SIZES + [(72, 11), (160, 40)])
+def test_a_panel_without_the_lighthouse_lays_out_as_before(w, h):
+    """No reserve (an agent's panel, no inbox mark, or a harbor it doesn't fit): placement and sailing are
+    cell-for-cell what they were, and so is a reserve that covers no lane."""
+    for agents in fleets():
+        base = layout(agents, w, h, {})
+        assert layout(agents, w, h, {}, None) == base
+        assert layout(agents, w, h, {}, Reserve(STRIP_W, frozenset())) == base
+        a, b = layout(agents, w, h, {})[0], layout(agents, w, h, {})[0]
+        for _ in range(40):
+            sail(a, agents, 0.1, w)
+            sail(b, agents, 0.1, w, None)
+        assert a == b
+        assert compose_harbor(agents, base[0], w, h, 3) == compose_harbor(agents, base[0], w, h, 3, lighthouse=None)
+
+
+@pytest.mark.parametrize("w,h", SIZES)
+def test_no_boat_is_placed_or_sails_into_the_strip(w, h):
+    """Laid out and sailed as the panel does it (layout from the last frame's boats, then a step), for 30 s of
+    running ships at 10 fps: no boat in a covered lane ever reaches past the strip's edge."""
+    for agents in (many(8), many(12), many(30), runners(), fleet(3, done=2)):
+        r = strip(agents, w, h)
+        boats = {}
+        for _ in range(300):
+            boats, _ = layout(agents, w, h, boats, r)
+            sail(boats, agents, 0.1, w, r)
+            assert not any(in_strip(b, w, r) for b in boats.values()), (w, h)
+
+
+@pytest.mark.parametrize("w,h", SIZES)
+def test_nothing_ever_stands_under_the_tower(w, h):
+    """Drawn over 20 s of sailing at 10 fps, with every ship state: the tower shows whole every frame, so no boat,
+    label, wake, flag or pennant took one of its cells."""
+    for agents in (many(8), many(30), runners(), blocked_fleet(6)):
+        r = strip(agents, w, h)
+        spot = at(agents, w, h)
+        boats = {}
+        for f in range(200):
+            boats, _ = layout(agents, w, h, boats, r)
+            sail(boats, agents, 0.1, w, r)
+            g = compose_harbor(agents, boats, w, h, f, coal=9, ranks=all_ranked(agents), lighthouse=L(LIT, f))
+            assert all(g[y][x] == (ch, s) for x, y, ch, s in tower_cells(L(LIT, f), *spot)), (w, h, f)
+
+
+def test_a_boat_in_the_strip_moves_out_once_and_then_holds():
+    """Ships moored right up to the wall before the lighthouse appears: the first frame with the strip moves the ones
+    in it out of it; every later frame leaves every boat where it is."""
+    w, h = 72, 15
+    agents = many(12, running=False)
+    before, _ = layout(agents, w, h, {})
+    r = strip(agents, w, h)
+    caught = {i for i, b in before.items() if in_strip(b, w, r)}
+    assert caught  # the test needs a boat there to begin with
+    first, _ = layout(agents, w, h, before, r)
+    assert not any(in_strip(b, w, r) for b in first.values())
+    assert all(first.get(i) != before[i] for i in caught)
+    held = first
+    for _ in range(50):
+        held, _ = layout(agents, w, h, held, r)
+        sail(held, agents, 0.1, w, r)
+    assert held == first
+
+
+def test_a_running_boat_caught_in_the_strip_moves_out_and_never_goes_back():
+    w, h = 72, 15
+    agents = many(12)
+    boats, _ = layout(agents, w, h, {})
+    for _ in range(30):  # sailing without the strip first, so some are up at the wall
+        boats, _ = layout(agents, w, h, boats)
+        sail(boats, agents, 0.1, w)
+    r = strip(agents, w, h)
+    for _ in range(300):
+        boats, _ = layout(agents, w, h, boats, r)
+        assert not any(in_strip(b, w, r) for b in boats.values())
+        sail(boats, agents, 0.1, w, r)
+        assert not any(in_strip(b, w, r) for b in boats.values())
+
+
+def test_the_strip_going_away_moves_nobody_back():
+    """With the lighthouse gone (the inbox mark hidden, the harbor too short), the boats stay where the strip left
+    them: nothing jumps back towards the wall (a ship that had no room may now find some, in the water freed)."""
+    w, h = 72, 15
+    agents = many(12, running=False)
+    r = strip(agents, w, h)
+    with_strip, _ = layout(agents, w, h, layout(agents, w, h, {})[0], r)
+    without, _ = layout(agents, w, h, with_strip, None)
+    assert {i: without[i] for i in with_strip} == with_strip
+
+
+@pytest.mark.parametrize("n,w,h,most", [(8, 72, 15, 1), (12, 72, 15, 1), (30, 72, 15, 1), (30, 100, 24, 0),
+                                        (30, 120, 30, 0), (8, 60, 15, 0), (30, 160, 40, 0)])
+def test_the_strip_costs_at_most_one_ship_into_the_overflow(n, w, h, most):
+    agents = many(n)
+    _, base = layout(agents, w, h, {})
+    _, over = layout(agents, w, h, {}, strip(agents, w, h))
+    assert 0 <= over - base <= most
+
+
+# Drawing -------------------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("w,h", SIZES)
+@pytest.mark.parametrize("light", [LIT, DARK, Light(True, "poll")])
+def test_it_only_ever_takes_blank_cells(w, h, light):
+    """Whatever else the harbor shows, the lighthouse changes only cells that were blank without it."""
+    for agents in fleets():
+        boats = boats_of(agents, w, h)
+        for frame in range(TURN):
+            for kw in ({}, {"captain": False}, extras(agents, w, h, frame)):
+                base = grid(agents, w, h, frame, None, boats, **kw)
+                kw = extras(agents, w, h, frame) if "gulls" in kw else kw  # a fresh flock: drawing settles the gulls
+                lit = grid(agents, w, h, frame, light, boats, **kw)
+                assert all(lit[y][x] == base[y][x] or base[y][x] == BLANK
+                           for y in range(h) for x in range(w)), (w, h, frame)
+
+
+@pytest.mark.parametrize("w,h", SIZES)
+def test_the_tower_stands_whole_but_for_a_passing_shot_or_gull(w, h):
+    for agents in fleets():
+        spot = at(agents, w, h)
+        for frame in range(TURN):
+            kw = extras(agents, w, h, frame)
+            passing = shot_cells(kw["shots"], h) | gull_cells(kw["gulls"], h)
+            g = grid(agents, w, h, frame, LIT, **kw)
+            assert all(g[y][x] == (ch, s) for x, y, ch, s in tower_cells(L(LIT, frame), *spot)
+                       if (x, y) not in passing)
+
+
+def test_a_taken_cell_yields_only_that_cell():
+    """A shot (or a gull, or a long flag) on one of its cells keeps it; the rest of the tower and the beam draw."""
     agents = fleet(2, done=3)
     w, h = 72, 15
     x0, top = at(agents, w, h)
-    f = max(range(TURN), key=lambda k: len(beam_cells(L(LIT, k), x0, top, w)))
-    boats, _ = layout(agents, w, h, {})
+    k = max(range(TURN), key=lambda i: len(beam_cells(L(LIT, i), x0, top, w)))
+    boats = boats_of(agents, w, h)
     hit = (x0 + 2, top + 1)
-    shot = Shot(x=hit[0], y=h - 1 - hit[1], vx=1.0)
-    g = compose_harbor(agents, boats, w, h, f, [shot], coal=4, weather=weather, lighthouse=L(LIT, f))
-    assert g[hit[1]][hit[0]] == ("*", "bold bright_yellow")
-    cells = tower_cells(L(LIT, f), x0, top) + beam_cells(L(LIT, f), x0, top, w)
-    assert all(g[y][x] == (ch, st) for x, y, ch, st in cells if (x, y) != hit)
+    for weather in (None, SKY):
+        shot = Shot(x=hit[0], y=h - 1 - hit[1], vx=1.0)
+        g = compose_harbor(agents, boats, w, h, k, [shot], coal=4, weather=weather, lighthouse=L(LIT, k))
+        assert g[hit[1]][hit[0]] == ("*", "bold bright_yellow")
+        cells = tower_cells(L(LIT, k), x0, top) + beam_cells(L(LIT, k), x0, top, w)
+        assert all(g[y][x] == (ch, st) for x, y, ch, st in cells if (x, y) != hit)
 
 
-def test_without_shots_a_taken_cell_still_hides_it_whole():
-    """`shown` given by the composer only when shots fly; otherwise the grid decides, whole or not at all."""
+def test_the_beam_passes_behind_whatever_is_on_its_row():
     agents = fleet(2, done=3)
-    boats, _ = layout(agents, 72, 15, {})
-    g = compose_harbor(agents, boats, 72, 15, 3, coal=4)
-    before = [row[:] for row in g]
-    lh.draw_lighthouse(g, L(LIT, 3), labelled(agents, 72, 15), shown=False)
-    assert g == before
+    x0, top = at(agents, 72, 15)
+    k = max(range(TURN), key=lambda i: len(beam_cells(L(LIT, i), x0, top, 72)))
+    g = compose_harbor(agents, boats_of(agents, 72, 15), 72, 15, 0, coal=4)
+    held = x0 - 4
+    g[top][held] = ("X", "red")
+    lh.draw_lighthouse(g, L(LIT, k), labelled(agents, 72, 15))
+    assert g[top][held] == ("X", "red")
+    assert g[top][held - 1][0] in {ch for ch, _ in LOOK.beam} and g[top][held + 1][0] in {ch for ch, _ in LOOK.beam}
+
+
+def test_dark_has_no_beam_and_an_unlit_lantern_in_grey():
+    agents = fleet(2, done=3)
+    x0, top = at(agents, 72, 15)
+    lr, lc = LOOK.lantern
+    for k in range(TURN):
+        assert beam_cells(L(DARK, k), x0, top, 72) == []
+        g = grid(agents, 72, 15, k, DARK, coal=4)
+        assert g[top + lr][x0 + lc] == LOOK.out
+        assert all(g[top + lr][x] == grid(agents, 72, 15, k, None, coal=4)[top + lr][x] for x in range(x0))
+        assert all("yellow" not in s for _, _, _, s in tower_cells(L(DARK, k), x0, top))
+
+
+# The turn ------------------------------------------------------------------------------------------------------------
+
+def test_lit_the_beam_turns_out_left_and_back_flashes_and_glints_right():
+    x0, top = 67, 2
+    lengths = [len([c for c in beam_cells(L(LIT, k), x0, top, 72) if c[0] < x0]) for k in range(TURN)]
+    rights = [len([c for c in beam_cells(L(LIT, k), x0, top, 72) if c[0] >= x0]) for k in range(TURN)]
+    assert max(lengths) >= 10 and 0 in lengths and lengths != sorted(lengths)
+    assert max(rights) == 1
+    flashes = [k for k in range(TURN) if LOOK.flash in [(c, s) for *_, c, s in tower_cells(L(LIT, k), x0, top)]]
+    assert len(flashes) == 1
+    assert all(y == top + LOOK.lantern[0] for k in range(TURN) for _, y, _, _ in beam_cells(L(LIT, k), x0, top, 72))
+
+
+def test_the_beam_starts_next_to_the_lantern_and_reaches_out_contiguously():
+    x0, top = 67, 2
+    for k in range(TURN):
+        xs = sorted(x for x, *_ in beam_cells(L(LIT, k), x0, top, 72) if x <= x0)
+        if xs:
+            assert xs == list(range(xs[0], xs[-1] + 1)) and xs[-1] == x0  # the cell left of the housing
 
 
 def test_a_turn_takes_three_seconds_at_any_frame_rate():
@@ -280,10 +371,37 @@ def test_a_turn_takes_three_seconds_at_any_frame_rate():
     assert step(Light(True, at=4.0)) == step(Light(True, at=1.0))  # only its place in the turn matters
 
 
-def test_the_beam_never_reads_the_clock(monkeypatch):
-    """Drawing is pure: the same Light draws the same cells whatever the time is."""
-    import time
-    a = beam_cells(L(LIT, 1), 67, 5, 72)
+def test_drawing_never_reads_the_clock(monkeypatch):
+    a = beam_cells(L(LIT, 1), 67, 2, 72)
     monkeypatch.setattr(time, "time", lambda: 1e12)
     monkeypatch.setattr(time, "monotonic", lambda: 1e12)
-    assert beam_cells(L(LIT, 1), 67, 5, 72) == a
+    assert beam_cells(L(LIT, 1), 67, 2, 72) == a
+
+
+# Detectors -----------------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("detector", ["poll", "once", "bash"])
+def test_a_fallback_detector_dims_the_beam_and_the_lamp_and_never_flashes(detector):
+    x0, top = 67, 2
+    light = Light(True, detector)
+    assert light.fallback
+    bright = {s for _, s in LOOK.beam} - {s for _, s in LOOK.dim}
+    for k in range(TURN):
+        assert {s for *_, s in beam_cells(L(light, k), x0, top, 72)}.isdisjoint(bright)
+        assert LOOK.flash not in [(c, s) for *_, c, s in tower_cells(L(light, k), x0, top)]
+        xs = [x for x, *_ in beam_cells(L(light, k), x0, top, 72)]
+        assert xs == [x for x, *_ in beam_cells(L(LIT, k), x0, top, 72)]
+
+
+@pytest.mark.parametrize("detector", ["stream", "waiting", None, "something-new"])
+def test_stream_waiting_and_unnamed_detectors_show_the_full_beam(detector):
+    light = Light(True, detector)
+    assert not light.fallback
+    for k in range(TURN):
+        assert beam_cells(L(light, k), 67, 2, 72) == beam_cells(L(LIT, k), 67, 2, 72)
+        assert tower_cells(L(light, k), 67, 2) == tower_cells(L(LIT, k), 67, 2)
+
+
+def test_not_watching_is_dark_whatever_the_detector():
+    assert not Light(False, "poll").fallback
+    assert beam_cells(L(Light(False, "stream"), 3), 67, 2, 72) == []
