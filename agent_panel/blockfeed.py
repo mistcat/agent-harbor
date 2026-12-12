@@ -2,30 +2,28 @@
 Claude is blocked, decided by the panel's own rule (episodes.EpisodeRule).
 
     agent-panel __blockfeed --inbox <inbox> --launcher <agent-session> --root <repo> --beat <file> --now <file>
-                            [--interval <seconds>]                     the feed, a child of `--follow`
+                            [--interval <seconds>] [--timeout <seconds>]     the feed, a child of `--follow`
     agent-panel __blockfeed --once --inbox <inbox> --launcher <agent-session> --root <repo> --now <file>
-                            [--timeout <seconds>]                      one check, the follower's own poll
-    agent-panel __blockfeed --probe                                     prints PROBE_REPLY: this agent-panel has it
+                            [--timeout <seconds>]                            one check, the follower's own pass
+    agent-panel __blockfeed --probe                                           prints PROBE_REPLY: it has the feed
 
 bin/agent-session-inbox starts the feed and keeps everything else: printing and claiming the inbox, its heartbeat,
-unfurling sessions. The feed reads the repo's ships through RexLive (the watch.lua stream, `__ships` snapshots under
-it, polling as RexLive's own fallback). While the follower doesn't trust the feed it runs `--once` each pass instead:
-one `__ships` read, the same rule, the same files. Both write, for each new episode of an agent (never the controller;
-`new`'s names only; a record Rex dated), an inbox report in the follower's format, then the marker
-<state>/blocked/<name>. Report first, marker second: an interrupt can repeat a report, never lose one.
+unfurling sessions. The feed reads the repo's ships through RexLive (the watch.lua stream, plain `__ships --json`
+snapshots under it, polling as RexLive's own fallback). When the follower has no feed it can use (none running, or
+one it has just stopped) it runs `--once` instead: one `__ships` read, the same rule, the same files. Both write, for
+each new episode of an agent (never the controller; `new`'s names only; a record Rex dated), an inbox report in the
+follower's format, then the marker <state>/blocked/<name>, one line: the episode (the record's updated_at). Report
+first, marker second: an interrupt can repeat a report, never lose one.
 
-The markers are shared by every writer (the feed, `--once` passes, the follower's pure-bash check when no agent-panel
-can be found), so they are safe for two at once:
-- A marker holds the episode (the record's updated_at, its first line: what the bash check reads) and the time it was
-  written (its second line).
-- A report is claimed first: the claim file <state>/blocked/claims/<name>@<episode> is created exclusively (O_EXCL),
-  holding the claimant's pid. Only the one that creates it reports; another adopts the episode. A claim whose pid has
-  gone without a marker for its episode (a writer killed between claim and marker) is taken over, so a report is
-  never lost to a crash.
-- A marker is removed only when a read shows the agent listed and not blocked (the episode ENDED), and only by a read
-  taken after the marker was written: an older view, served while another writer reported, can't undo it. `done`
-  removes an agent's marker and claims too. A ship missing from a listing never ends its episode (one failed
-  worktree listing must not repeat a report), so markers have no absence count.
+One writer at a time: the follower never runs `--once` (or its pure-bash check) while a feed process lives; it stops
+a feed before it checks itself. So the markers need no locking: a writer that starts (a new feed, a `--once`) loads
+them, and a writer killed between report and marker can only repeat that report.
+
+A marker is removed when a read lists the agent and shows its Claude not blocked (the episode ENDED). A listed ship
+with no status record (`status: null`) is a gap in the reads, not an end: its marker stays, as the panel's rule keeps
+an episode through a missing read. A ship missing from a listing keeps its marker too (one failed worktree listing
+must not repeat a report). Markers of agents that are gone (not listed, and their worktree folder doesn't exist) are
+swept when a writer first reads a state dir; `done` removes its agent's marker as well.
 
 The feed writes two files for the follower, each atomically (a temp file, then a rename):
   --beat (every LOOP_S): pid=<its pid>, at=<epoch seconds>, mode=<stream|starting|poll> (RexLive's),
@@ -50,14 +48,13 @@ from pathlib import Path
 
 from agent_panel.episodes import BEGAN, ENDED, EpisodeRule
 
-VIEW_MAX_S = 10.0  # a view older than this decides nothing (the follower's own FEED_STALE_S: it polls instead)
+VIEW_MAX_S = 10.0  # a view older than this decides nothing (the follower's own FEED_STALE_S: it checks instead)
 LOOP_S = 0.5  # how often the feed reads its view (RexLive serves it from memory while the stream is live)
-ONCE_TIMEOUT_S = 10.0  # `--once`'s `__ships` read may take this long (the follower's own bound: 10 s or 3 intervals)
+SHIPS_TIMEOUT_S = 10.0  # one `__ships` read may take this long (the follower's bound: 10 s or 3 intervals)
 NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]*")  # `new`'s names, as the Stop hook and the follower check
 NAME_MAX = 41
 PROBE_REPLY = "blockfeed 1"
 REPORTED_MAX = 100
-CLAIM_FILL_S = 10.0  # an empty claim file younger than this is a writer between creating and filling it
 
 
 def valid_name(name) -> bool:
@@ -78,33 +75,17 @@ def _write_atomic(path: Path, text: str) -> bool:
         return False
 
 
-def _lines(path: Path) -> list[str] | None:
+def _first_line(path: Path) -> str | None:
     try:
         with open(path) as f:
-            return f.read(4096).splitlines()
+            return f.readline().rstrip("\n") or None
     except OSError:
         return None
 
 
-def _pid_gone(pid: str) -> bool:
-    if not pid.isdigit() or int(pid) <= 0:
-        return True
-    try:
-        os.kill(int(pid), 0)
-    except PermissionError:
-        return False
-    except OSError:
-        return True
-    return False
-
-
-def _safe(episode: str) -> str:
-    return re.sub(r"[^A-Za-z0-9.+-]", "_", episode)
-
-
 class BlockFeed:
-    """The feed's decisions, one `__ships` view at a time (see the module docstring). `step(view, at)` takes a view
-    known current at wall-clock `at` and returns the --now lines, or None when the view gives nothing to go by."""
+    """The feed's decisions, one `__ships` view at a time (see the module docstring). `step(view)` returns the --now
+    lines, or None when the view gives nothing to go by."""
 
     def __init__(self, inbox: Path, pid: int | None = None, clock=time.time):
         self.inbox = inbox
@@ -115,111 +96,45 @@ class BlockFeed:
         self.reported: deque = deque(maxlen=REPORTED_MAX)  # names reported, newest last (tests and the live check)
         self.retry = False  # the last step left a report unwritten: the next view must be stepped even if unchanged
 
-    # ---- the shared files ----
-
     def _markers(self) -> Path:
         return self.state / "blocked"
 
-    def _claims(self) -> Path:
-        return self._markers() / "claims"
-
-    def marker(self, name: str) -> tuple[str | None, float | None]:
-        """(episode, written at) of an agent's marker: (None, None) when there is none. A marker the bash check wrote
-        has no time: it counts as written long ago (0)."""
-        lines = _lines(self._markers() / name)
-        if not lines or not lines[0]:
-            return None, None
-        try:
-            at = float(lines[1]) if len(lines) > 1 else 0.0
-        except ValueError:
-            at = 0.0
-        return lines[0], at
-
-    def _load(self, state: Path) -> None:
-        """A new state dir: a fresh rule, its markers taken as known episodes (a restart, or a `--once` before us);
-        an earlier scheme's <name>.key files dropped."""
+    def _load(self, view: dict, state: Path) -> None:
+        """A state dir read for the first time: a fresh rule, its markers taken as known episodes (a restart, or a
+        `--once` before us); an earlier scheme's <name>.key files dropped, and the markers of agents that are gone
+        (not listed in `view`, no folder under its `worktrees`) swept."""
         self.state, self.rule = state, EpisodeRule()
         try:
             entries = list(self._markers().iterdir())
         except OSError:
             return
+        listed = {s.get("name") for s in view["ships"] if isinstance(s, dict)}
+        trees = view.get("worktrees")
+        trees = Path(trees) if isinstance(trees, str) and trees.startswith("/") else None
         for f in entries:
             if f.name.endswith(".key"):
-                try:
-                    f.unlink()
-                except OSError:
-                    pass
+                self._unlink(f)
             elif valid_name(f.name) and f.is_file():
-                episode, _ = self.marker(f.name)
+                if f.name not in listed and trees is not None and not (trees / f.name).exists():
+                    self._unlink(f)  # its agent is gone: its episode with it
+                    continue
+                episode = _first_line(f)
                 if episode:
                     self.rule.known[f.name] = episode
 
-    def claim(self, name: str, episode: str) -> bool:
-        """Whether this writer may report `name`'s episode: it created the claim file, or took over one whose writer
-        is gone without having recorded the marker."""
+    @staticmethod
+    def _unlink(f: Path) -> None:
         try:
-            self._claims().mkdir(parents=True, exist_ok=True)
+            f.unlink()
         except OSError:
-            return False
-        path = self._claims() / f"{name}@{_safe(episode)}"
-        for _ in range(2):
-            try:
-                fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
-            except FileExistsError:
-                holder = (_lines(path) or [""])[0]
-                if self.marker(name)[0] == episode:
-                    return False  # reported: adopt it
-                if not holder:  # its writer is between creating and filling it, unless that was long ago
-                    try:
-                        if time.time() - path.stat().st_mtime < CLAIM_FILL_S:
-                            return False
-                    except OSError:
-                        return False
-                elif not _pid_gone(holder):
-                    return False  # being reported: adopt it
-                try:
-                    path.unlink()  # its writer died between claim and marker: take it over
-                except OSError:
-                    return False
-                continue
-            except OSError:
-                return False
-            with os.fdopen(fd, "w") as f:
-                f.write(f"{self.pid}\n")
-            return True
-        return False
-
-    def _unclaim(self, name: str, episode: str | None = None) -> None:
-        """Drop `name`'s claims: one episode's (a report that failed), or all (its episode ended)."""
-        try:
-            claims = list(self._claims().iterdir())
-        except OSError:
-            return
-        for f in claims:
-            if f.name == f"{name}@{_safe(episode)}" if episode else f.name.startswith(name + "@"):
-                try:
-                    f.unlink()
-                except OSError:
-                    pass
+            pass
 
     def _record(self, name: str, episode: str) -> None:
         try:
             self._markers().mkdir(parents=True, exist_ok=True)
         except OSError:
             return
-        _write_atomic(self._markers() / name, f"{episode}\n{self.clock():.6f}\n")
-
-    def _end(self, name: str, at: float) -> None:
-        """A read at `at` shows `name` listed and not blocked: remove its marker and claims, unless the marker was
-        written after that read (another writer saw the block in a newer one)."""
-        _, written = self.marker(name)
-        if written is not None and written > at:
-            return
-        try:
-            (self._markers() / name).unlink()
-        except OSError:
-            pass
-        self._unclaim(name)
+        _write_atomic(self._markers() / name, episode + "\n")
 
     def report(self, name: str, status: dict) -> bool:
         """The inbox report for a new episode, in the follower's format and with its no-clobber publish."""
@@ -253,22 +168,16 @@ class BlockFeed:
         except OSError:
             return False
         finally:
-            try:
-                tmp.unlink()
-            except OSError:
-                pass
+            self._unlink(tmp)
 
-    # ---- one view ----
-
-    def step(self, view: dict | None, at: float | None = None) -> list[str] | None:
+    def step(self, view: dict | None) -> list[str] | None:
         if not isinstance(view, dict) or not isinstance(view.get("ships"), list):
             return None
         state = view.get("state")
         if not isinstance(state, str) or not state.startswith("/"):
             return None
-        at = self.clock() if at is None else at
         if self.state != Path(state):
-            self._load(Path(state))
+            self._load(view, Path(state))
         try:
             existing = {f.name for f in self._markers().iterdir()}
         except OSError:
@@ -279,7 +188,9 @@ class BlockFeed:
             if not isinstance(ship, dict) or ship.get("role") != "agent":
                 continue
             name, sid = ship.get("name"), ship.get("session_id")
-            st = ship.get("status") if isinstance(ship.get("status"), dict) else {}
+            st = ship.get("status")
+            read = isinstance(st, dict)
+            st = st if read else {}
             blocked = ship.get("open") is True and st.get("state") == "blocked"
             sid = sid if isinstance(sid, str) and sid else None
             if blocked and sid:
@@ -294,17 +205,18 @@ class BlockFeed:
                 if sid:
                     unfurl.append(sid)
                 if self.rule.see(name, True, updated) == BEGAN:
-                    if self.marker(name)[0] == updated or not self.claim(name, updated):
-                        continue  # another writer reported it, or is reporting it
+                    if _first_line(self._markers() / name) == updated:
+                        continue  # reported before this writer started (its marker was written meanwhile)
                     if self.report(name, st):
                         self.reported.append(name)
                         self._record(name, updated)
                     else:
-                        self._unclaim(name, updated)
                         self.rule.drop(name)  # not reported: the next read tries again
                         self.retry = True
+            elif not read:
+                self.rule.see(name, False, read=False)  # no record for it: a gap, not an end
             elif self.rule.see(name, False) == ENDED or name in existing:
-                self._end(name, at)
+                self._unlink(self._markers() / name)
         self.rule.forget(present)  # memory only: a missing ship's marker stays (see the module docstring)
         return [f"unfurl {s}" for s in unfurl] + [f"blocked {s}" for s in blocked_sids]
 
@@ -316,9 +228,9 @@ def fingerprint(view) -> tuple | None:
     out = [view.get("state")]
     for s in view["ships"]:
         if isinstance(s, dict):
-            st = s.get("status") if isinstance(s.get("status"), dict) else {}
-            out.append((s.get("role"), s.get("name"), s.get("session_id"), s.get("open"), st.get("state"),
-                        st.get("updated_at"), st.get("kind"), st.get("msg")))
+            st = s.get("status") if isinstance(s.get("status"), dict) else None
+            out.append((s.get("role"), s.get("name"), s.get("session_id"), s.get("open"), st is None,
+                        *((st or {}).get(k) for k in ("state", "updated_at", "kind", "msg"))))
     return tuple(out)
 
 
@@ -332,7 +244,7 @@ def parse_args(argv):
     p.add_argument("--beat", type=Path)
     p.add_argument("--now", type=Path)
     p.add_argument("--interval", type=float, default=2.0)
-    p.add_argument("--timeout", type=float, default=ONCE_TIMEOUT_S)
+    p.add_argument("--timeout", type=float, default=SHIPS_TIMEOUT_S)
     a = p.parse_args(argv)
     need = [] if a.probe else ["inbox", "launcher", "root", "now"] + ([] if a.once else ["beat"])
     missing = [f"--{n}" for n in need if getattr(a, n) is None]
@@ -341,19 +253,21 @@ def parse_args(argv):
     return a
 
 
-def once(args, fetch=None) -> int:
-    """One check (`--once`): read `__ships`, step, write --now. 3 when the read failed."""
+def ships_status(args, background: bool):
+    """A RexStatus for plain `__ships --json` (no --wide: the feed needs none of it) bounded at --timeout, the
+    follower's own bound."""
     from agent_panel.launcher import run_bounded
     from agent_panel.rexstatus import RexStatus
 
-    if fetch is None:
-        def runner(argv, **kw):
-            return run_bounded(argv, **{**kw, "timeout": args.timeout})
-        status = RexStatus(runner=runner, exe=args.launcher, background=False)
-        fetch = status.fetch
-    at = time.time()
-    view = fetch(args.root)
-    lines = BlockFeed(args.inbox).step(view, at)
+    def runner(argv, **kw):
+        return run_bounded(argv, **{**kw, "timeout": args.timeout})
+    return RexStatus(runner=runner, exe=args.launcher, background=background, wide=False)
+
+
+def once(args, fetch=None) -> int:
+    """One check (`--once`): read `__ships`, step, write --now. 3 when the read failed."""
+    fetch = fetch or ships_status(args, background=False).fetch
+    lines = BlockFeed(args.inbox).step(fetch(args.root))
     if lines is None:
         return 3
     _write_atomic(args.now, "".join(f"{x}\n" for x in lines))
@@ -362,14 +276,13 @@ def once(args, fetch=None) -> int:
 
 def run(args, live=None, loop_s: float = LOOP_S, loops: int | None = None) -> int:
     """The feed's loop (see the module docstring). `live`, `loop_s` and `loops` (a bound on the loops) are for tests."""
-    from agent_panel.rexstatus import RexStatus
     from agent_panel.rexstream import RexLive
 
     stop = []
     for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         signal.signal(sig, lambda *_: stop.append(1))
     parent = os.getppid()
-    live = live or RexLive(RexStatus(exe=args.launcher))
+    live = live or RexLive(ships_status(args, background=True))
     feed = BlockFeed(args.inbox)
     last_now = last_print = None
     n = 0
@@ -385,7 +298,7 @@ def run(args, live=None, loop_s: float = LOOP_S, loops: int | None = None) -> in
                 if print_ is not None and print_ == last_print and last_now is not None:
                     lines = last_now  # nothing changed: nothing to decide
                 else:
-                    lines = feed.step(view, time.time() - age)
+                    lines = feed.step(view)
                     last_print = print_ if lines is not None and not feed.retry else None
             if lines is not None and lines != last_now:
                 if _write_atomic(args.now, "".join(f"{x}\n" for x in lines)):
@@ -399,10 +312,7 @@ def run(args, live=None, loop_s: float = LOOP_S, loops: int | None = None) -> in
     finally:
         live.stop()
         for f in (args.beat, args.now):
-            try:
-                f.unlink()
-            except OSError:
-                pass
+            BlockFeed._unlink(f)
     return 0
 
 

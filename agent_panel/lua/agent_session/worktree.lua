@@ -623,17 +623,9 @@ function M.done(args, cfg, usage)
     io.stdout:flush()
   end
   prune()
-  -- Its blocked episode is over: the inbox follower's marker goes (feat-9: markers are removed only when a read
-  -- shows the agent unblocked, or here), with its report claims, so a missing ship never ends an episode.
-  pcall(function()
-    os.remove(cfg.state .. "/blocked/" .. name)
-    local claims = cfg.state .. "/blocked/claims"
-    if util.test("-d", claims) then
-      for f in util.lines(util.sh({ "ls", "-A", claims }).stdout or "") do
-        if f:sub(1, #name + 1) == name .. "@" then os.remove(claims .. "/" .. f) end
-      end
-    end
-  end)
+  -- Its blocked episode is over: the inbox follower's marker goes (feat-9: a missing ship never ends an episode,
+  -- so `done` does).
+  os.remove(cfg.state .. "/blocked/" .. name)
   local lok, lerr = pcall(remove_leftover, cfg, name, wt)
   if not lok then util.warn("warning: couldn't delete the leftover folder: " .. tostring(lerr)) end
   prune()

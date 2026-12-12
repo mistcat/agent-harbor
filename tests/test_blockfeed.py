@@ -140,75 +140,47 @@ def test_a_missing_ship_never_loses_its_marker_to_absence(tmp_path):
     assert reports(inbox) == ["alpha-1765489031"]
 
 
-# ---- two writers (the feed and a --once pass) on the same markers ----------------------------------------
+# ---- one writer at a time: what a writer that starts must honour ----------------------------------------
 
-def test_a_marker_records_its_episode_and_when(tmp_path):
+def test_a_marker_is_the_episode_alone(tmp_path):
     state, inbox, feed = setup(tmp_path)
     feed.step(view(state, ship("alpha", "blocked")))
-    lines = (state / "blocked" / "alpha").read_text().splitlines()
-    assert lines[0] == T1 and float(lines[1]) == 1765489031.0
+    assert (state / "blocked" / "alpha").read_text() == T1 + "\n"  # the one-line format every follower reads
 
 
-def test_an_older_view_cannot_remove_a_newer_marker(tmp_path):
-    """The feed reported from a newer read; a --once pass whose read was taken before then shows alpha idle: its
-    removal is refused, so the next read doesn't report the episode again."""
+def test_a_listed_ship_with_no_status_is_a_gap_not_an_end(tmp_path):
+    """`status: null` (no Rex record for it) keeps the episode, as the panel's rule keeps one through a missing read:
+    the same episode back is not reported again."""
     state, inbox, feed = setup(tmp_path)
-    feed.step(view(state, ship("alpha", "blocked")))  # marker written at 1765489031
-    poll = BlockFeed(inbox, pid=5555, clock=lambda: 1765489040.0)
-    poll.step(view(state, ship("alpha", "idle")), at=1765489030.0)  # read before the marker was written
+    feed.step(view(state, ship("alpha", "blocked")))
+    feed.step(view(state, ship("alpha", None)))
     assert marker(state, "alpha") == T1
-    poll.step(view(state, ship("alpha", "blocked")), at=1765489041.0)
-    assert reports(inbox) == ["alpha-1765489031"]
-    poll.step(view(state, ship("alpha", "idle")), at=1765489042.0)  # a newer read: the episode is over
-    assert marker(state, "alpha") is None
-    assert not list((state / "blocked" / "claims").iterdir())  # its claims go with it
-
-
-def test_two_writers_seeing_a_new_block_report_it_once(tmp_path):
-    state, inbox, a = setup(tmp_path)
-    b = BlockFeed(inbox, pid=os.getpid(), clock=lambda: 1765489032.0)
-    a.step(view(state, ship("alpha", "idle")))
-    b.step(view(state, ship("alpha", "idle")))
-    a.pid = os.getpid()  # both alive: a's claim holds
-    assert a.claim("alpha", T1) is True
-    assert b.claim("alpha", T1) is False  # created exclusively: only one
-    a._unclaim("alpha", T1)
-    a.step(view(state, ship("alpha", "blocked")))
-    b.step(view(state, ship("alpha", "blocked")))
-    assert len(reports(inbox)) == 1
-
-
-def test_a_claim_whose_writer_died_before_the_marker_is_taken_over(tmp_path):
-    """A writer killed between its claim and its report must not lose the report."""
-    state, inbox, feed = setup(tmp_path)
-    feed.step(view(state, ship("alpha", "idle")))
-    dead = subprocess.Popen(["true"])
-    dead.wait()
-    claims = state / "blocked" / "claims"
-    claims.mkdir(parents=True)
-    (claims / f"alpha@{blockfeed._safe(T1)}").write_text(f"{dead.pid}\n")
     feed.step(view(state, ship("alpha", "blocked")))
     assert reports(inbox) == ["alpha-1765489031"]
 
 
-def test_a_live_writers_claim_is_respected(tmp_path):
+def test_markers_of_gone_agents_are_swept_when_a_state_dir_is_first_read(tmp_path):
     state, inbox, feed = setup(tmp_path)
-    feed.step(view(state, ship("alpha", "idle")))
-    claims = state / "blocked" / "claims"
-    claims.mkdir(parents=True)
-    (claims / f"alpha@{blockfeed._safe(T1)}").write_text(f"{os.getppid()}\n")  # alive: it is reporting
-    feed.step(view(state, ship("alpha", "blocked")))
-    assert reports(inbox) == []
+    trees = tmp_path / "trees"
+    (trees / "here").mkdir(parents=True)
+    (state / "blocked").mkdir(parents=True)
+    for name in ("gone", "here", "listed"):
+        (state / "blocked" / name).write_text(T1 + "\n")
+    v = view(state, ship("listed", "idle", at=None, kind=None, msg=None))
+    v["ships"][0]["status"] = None  # listed, no record: not an end either
+    v["worktrees"] = str(trees)
+    feed.step(v)
+    assert marker(state, "gone") is None  # not listed, no worktree: its agent is gone
+    assert marker(state, "here") == T1  # not listed (a failed listing), but its worktree is there
+    assert marker(state, "listed") == T1
 
 
-def test_an_empty_fresh_claim_is_a_writer_filling_it(tmp_path):
+def test_without_a_worktrees_path_nothing_is_swept(tmp_path):
     state, inbox, feed = setup(tmp_path)
-    feed.step(view(state, ship("alpha", "idle")))
-    claims = state / "blocked" / "claims"
-    claims.mkdir(parents=True)
-    (claims / f"alpha@{blockfeed._safe(T1)}").write_text("")
-    feed.step(view(state, ship("alpha", "blocked")))
-    assert reports(inbox) == []
+    (state / "blocked").mkdir(parents=True)
+    (state / "blocked" / "gone").write_text(T1 + "\n")
+    feed.step(view(state))
+    assert marker(state, "gone") == T1
 
 
 def test_a_new_state_dir_starts_a_fresh_rule(tmp_path):
@@ -408,7 +380,7 @@ def test_an_unchanged_view_is_not_stepped(tmp_path, monkeypatch):
     state = tmp_path / "state"
     steps = []
     real = BlockFeed.step
-    monkeypatch.setattr(BlockFeed, "step", lambda self, v, at=None: steps.append(1) or real(self, v, at))
+    monkeypatch.setattr(BlockFeed, "step", lambda self, v: steps.append(1) or real(self, v))
     live = StillLive(view(state, ship("alpha", "idle"), ship("beta", "working")), age=1.0)
     blockfeed.run(args, live=Probe(live, args), loop_s=0, loops=10)
     assert len(steps) == 1  # idle: one step, then comparisons only
@@ -448,38 +420,11 @@ def test_probe_answers(capsys):
     assert capsys.readouterr().out.strip() == blockfeed.PROBE_REPLY
 
 
-RACER = """
-import json, sys, time
-from pathlib import Path
-from agent_panel.blockfeed import BlockFeed
-state, inbox, go, episode = sys.argv[1:5]
-v = {"state": state, "ships": [{"name": "alpha", "role": "agent", "session_id": "sid-alpha", "open": True,
-     "status": {"state": "blocked", "kind": "question", "msg": "Race?", "updated_at": episode}}]}
-while not Path(go).exists():
-    time.sleep(0.001)
-BlockFeed(Path(inbox)).step(v)
-"""
-
-
-def test_writers_racing_on_one_new_block_report_it_once(tmp_path):
-    """Eight writers (a feed and --once passes, say) see the same new episode at the same moment: one report."""
-    import sys
-    state, inbox = tmp_path / "state", tmp_path / "inbox"
-    root = Path(blockfeed.__file__).resolve().parent.parent
-    for round_ in range(5):
-        go = tmp_path / f"go-{round_}"
-        episode = f"2026-12-11T10:00:0{round_}.000000-07:00"
-        procs = [subprocess.Popen([sys.executable, "-c", RACER, str(state), str(inbox), str(go), episode],
-                                  env={**os.environ, "PYTHONPATH": str(root)}) for _ in range(8)]
-        time.sleep(0.5)  # all started and waiting on the go file
-        go.write_text("")
-        assert all(p.wait(timeout=30) == 0 for p in procs)
-        assert len(reports(inbox)) == round_ + 1, (round_, reports(inbox))
-
 
 def test_new_code_reads_an_old_one_line_marker(tmp_path):
-    """Markers written before follow-up 1 hold the episode alone: still the same episode (no report again), and
-    counted as written long ago, so a read showing the agent unblocked removes it."""
+    """The pre-feat-9 follower's markers (the episode alone, the format markers have again): the same episode (no
+    report again), and a read showing the agent unblocked removes it. A two-line marker from the branch's own earlier
+    round reads by its first line the same way."""
     state, inbox, feed = setup(tmp_path)
     (state / "blocked").mkdir(parents=True)
     (state / "blocked" / "alpha").write_text(T1 + "\n")
@@ -488,3 +433,17 @@ def test_new_code_reads_an_old_one_line_marker(tmp_path):
     assert BlockFeed(inbox).step(view(state, ship("alpha", "blocked"))) is not None and reports(inbox) == []
     feed.step(view(state, ship("alpha", "idle")))
     assert marker(state, "alpha") is None
+
+
+def test_reads_are_plain_ships_bounded_at_the_followers_bound(tmp_path, monkeypatch):
+    """The feed and --once ask for plain `__ships --json` (no --wide: nothing of it is used), each read bounded at
+    --timeout, the follower's own bound."""
+    import subprocess as sp
+    from agent_panel import launcher
+    calls = []
+    monkeypatch.setattr(launcher, "run_bounded",
+                        lambda argv, **kw: calls.append((argv, kw["timeout"])) or sp.CompletedProcess(argv, 1, "", None))
+    args = args_for(tmp_path)
+    args.timeout = 12.0
+    blockfeed.ships_status(args, background=False).fetch(args.root)
+    assert calls == [([EXE, "__ships", "--json"], 12.0)]

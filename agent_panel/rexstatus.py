@@ -62,7 +62,8 @@ class RexStatus:
     tests). Each ship's status record is read through `claude_record`."""
 
     def __init__(self, runner: Callable[..., subprocess.CompletedProcess] = run_bounded, exe: str | None = "",
-                 background: bool = True, clock: Callable[[], float] = time.monotonic, env: dict | None = None):
+                 background: bool = True, clock: Callable[[], float] = time.monotonic, env: dict | None = None,
+                 wide: bool = True):
         self.runner = runner
         self.exe = find_agent_session() if exe == "" else exe
         self.base_env = env  # None: the panel's own environment
@@ -82,7 +83,7 @@ class RexStatus:
         self._queue_due: dict[Path, float] = {}
         self._queue_tried: set[Path] = set()  # roots with at least one finished queue read, good or failed
         self._serials: dict[Path, int] = {}  # each root's count of good reads (a new read, not a repeated last one)
-        self._wide = True  # ask for --wide until a launcher refuses it and then answers without it
+        self._wide = wide  # ask for --wide (unless told not to) until a launcher refuses it and then answers without it
         self._wanted: dict[Path, float] = {}  # roots whose __ships read was asked for (request), and when
         self._lock = threading.Lock()
 
