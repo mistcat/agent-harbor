@@ -56,9 +56,13 @@ def read_bounded(path: Path, limit: int) -> bytes | None:
         return None
 
 
+DETECTORS = ("stream", "poll", "bash")  # what made the follower's last block check (bin/agent-session-inbox)
+
+
 def read_heartbeat(path: Path) -> dict | None:
     """{"pid", "at", "interval"} from a heartbeat file, plus "inbox" (the inbox its follower watches) when the file
-    names one (an older follower's doesn't), or None when it is missing, unreadable or malformed."""
+    names one (an older follower's doesn't) and "detector" (one of DETECTORS) when it names a known one, or None when
+    it is missing, unreadable or malformed."""
     try:
         raw = read_bounded(path, BEAT_MAX_BYTES)
     except FileNotFoundError:
@@ -75,6 +79,8 @@ def read_heartbeat(path: Path) -> dict | None:
         return None
     if "inbox" in fields:
         beat["inbox"] = fields["inbox"]
+    if fields.get("detector") in DETECTORS:
+        beat["detector"] = fields["detector"]
     return beat
 
 

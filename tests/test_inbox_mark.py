@@ -443,3 +443,53 @@ def test_the_healthy_dot_goes_before_a_warning_is_cut():
     for width in (25, 26):
         assert fit_header(P, rex_snap(True), width, ("coal: low",)).plain == "rex stale 40s · coal: low", width
     assert fit_header(P, rex_snap(True), 8).plain == "rex sta…"  # the warnings alone don't fit: cut at the right
+
+
+# ---- the detector hint (feat-9): which detector the follower's last block check used ----
+
+def test_the_beat_names_a_known_detector_only(tmp_path):
+    p = tmp_path / "hb"
+    p.write_text("pid=1\nat=5\ninterval=2\ninbox=/i\ndetector=stream\n")
+    assert read_heartbeat(p)["detector"] == "stream"
+    p.write_text("pid=1\nat=5\ninterval=2\ndetector=warp\n")
+    assert "detector" not in read_heartbeat(p)
+    p.write_text("pid=1\nat=5\ninterval=2\n")  # an older follower: no line
+    assert "detector" not in read_heartbeat(p)
+
+
+def test_a_watching_controllers_snapshot_carries_the_detector(tmp_path):
+    fleet, box = fleet_at(tmp_path)
+    p = write_beat(box, time.time())
+    p.write_text(p.read_text() + "detector=poll\n")
+    s = fleet.poll()
+    assert s.inbox_watching is True and s.inbox_detector == "poll"
+
+
+def test_a_stale_beat_has_no_detector(tmp_path):
+    fleet, box = fleet_at(tmp_path)
+    p = write_beat(box, time.time() - 600)
+    p.write_text(p.read_text() + "detector=stream\n")
+    s = fleet.poll()
+    assert s.inbox_watching is False and s.inbox_detector is None
+
+
+def hinted(detector, watching=True):
+    return Snapshot("abcdef12", [], 0, None, controller=True, inbox_watching=watching, inbox_detector=detector)
+
+
+def test_the_hint_text_and_style():
+    t = inbox_mark(hinted("stream"), hint=True)
+    assert t.plain == " · inbox ● watching (stream)"
+    assert {t.plain[s.start:s.end]: str(s.style) for s in t.spans}[" (stream)"] == "dim"
+    assert inbox_mark(hinted("stream")).plain == " · inbox ● watching"  # only when asked for
+    assert inbox_mark(hinted(None), hint=True).plain == " · inbox ● watching"
+    assert inbox_mark(hinted("bash", watching=False), hint=True).plain == " · inbox ○ not watching"
+
+
+def test_the_hint_is_the_first_thing_to_drop():
+    full = FULL + " · inbox ● watching (stream)"
+    assert fit_header(P, hinted("stream"), 80).plain == full
+    assert fit_header(P, hinted("stream"), 0).plain == full  # width unknown yet: the full form
+    one_short = fit_header(P, hinted("stream"), len(full) - 1).plain
+    assert one_short == FULL + " · inbox ● watching"  # the hint went; every part stayed
+    assert fit_header(P, hinted("poll"), 12).plain == "a… · inbox ●"

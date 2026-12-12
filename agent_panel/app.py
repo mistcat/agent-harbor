@@ -67,15 +67,18 @@ def rex_mark(snap: Snapshot) -> str:
     return ""
 
 
-def inbox_mark(snap: Snapshot, short: bool = False) -> Text:
+def inbox_mark(snap: Snapshot, short: bool = False, hint: bool = False) -> Text:
     """The header's inbox follower mark (Snapshot.inbox_watching): empty when the snapshot has none. `short` leaves
-    out the words after the dot."""
+    out the words after the dot; `hint` adds which detector a watching follower's last block check used
+    (Snapshot.inbox_detector: `(stream)`, `(poll)` or `(bash)`), when it names one."""
     if snap.inbox_watching is None:
         return Text("")
     t = Text(" · inbox ")
     t.append("●" if snap.inbox_watching else "○", style="green" if snap.inbox_watching else "red")
     if not short:
         t.append(" watching" if snap.inbox_watching else " not watching", style="dim" if snap.inbox_watching else "red")
+        if hint and snap.inbox_watching and snap.inbox_detector:
+            t.append(f" ({snap.inbox_detector})", style="dim")
     return t
 
 
@@ -106,8 +109,9 @@ def _line(left: list[str], marks: Text) -> Text:
 
 def fit_header(parts: HeaderParts, snap: Snapshot, width: int, cues: tuple[str, ...] = ()) -> Text:
     """The header in `width` cells (0: unknown, the full form): the left parts, then the Rex mark, the inbox mark and
-    `cues` (an unrecognised transcript format, then the coal cue, then a stale source), each a warning. Whole parts
-    drop in the user's order (fleet queue seam 3, decision 10): the session id, `K done`, `N ships`, the word `agent-panel`; then the healthy inbox mark
+    `cues` (an unrecognised transcript format, then the coal cue, then a stale source), each a warning. The inbox
+    mark's detector hint shows only in the fullest form: it is the first thing to go. Whole parts drop in the user's
+    order (fleet queue seam 3, decision 10): the session id, `K done`, `N ships`, the word `agent-panel`; then the healthy inbox mark
     shortens to `inbox ●`; the repo name is cut with `…`, then goes; then the healthy mark is the dot alone. Warnings
     never drop: when they alone don't fit, `inbox ○ not watching` shortens to `inbox ○`, then `○`, and the rest is
     cut at the right."""
@@ -126,7 +130,9 @@ def fit_header(parts: HeaderParts, snap: Snapshot, width: int, cues: tuple[str, 
     name = [parts.name] if parts.name else []
     shortened = short if healthy else full
     marks_full, marks_short = rex + full + tail, rex + shortened + tail
-    forms = [(name + sid + repo + ships + done, marks_full), (name + repo + ships + done, marks_full),
+    hinted = rex + inbox_mark(snap, hint=True) + tail
+    forms = [(name + sid + repo + ships + done, hinted), (name + sid + repo + ships + done, marks_full),
+             (name + repo + ships + done, marks_full),
              (name + repo + ships, marks_full), (name + repo, marks_full), (repo, marks_full), (repo, marks_short)]
     if width <= 0:
         return _line(forms[0][0], forms[0][1])

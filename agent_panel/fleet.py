@@ -435,12 +435,14 @@ class Fleet:
         expected = (self.rex is not None and bool(self.rex.exe) and self._main is not None
                     and self.rex.tried(self._main) and (self.in_rex or age is not None))
         # Only a controller's panel marks the inbox follower, and only once agent-session has named the inbox.
-        watching = None
+        watching = detector = None
         if self.controller and self.rex is not None and self.rex.inbox(self._main) is not None:
-            watching = inbox_watching(self.rex.heartbeat(self._main), now)
+            beat = self.rex.heartbeat(self._main)
+            watching = inbox_watching(beat, now)
+            detector = beat.get("detector") if watching else None
         return replace(snap, agents=agents, controller=self.controller, landed=landed, rex_age=age,
                        rex_expected=expected, rex_fresh_s=state_fresh_s(every) if age is not None else None,
-                       inbox_watching=watching,
+                       inbox_watching=watching, inbox_detector=detector,
                        todo=self.rex.todo(self._main) if self.controller and self.rex is not None else None,
                        todo_stale=self.controller and self.rex is not None and self.rex.todo_stale(self._main),
                        queue=self._queue())
