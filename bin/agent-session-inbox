@@ -10,33 +10,38 @@
 # Each prints whole up to REPORT_LINES (80) lines and REPORT_BYTES (16 KiB); a longer one prints
 # what fits, then "… N more lines: <its file>" (or "… N more bytes: <its file>").
 #
-# `--follow` also reports agents whose Claude is blocked (a question or a permission prompt). Each pass
-# it reads every ship from `agent-session __ships --json` (the launcher beside this script, by absolute
-# path, with AGENT_SESSION_NO_AUTOSTART=1 so it never starts Rex) and, for each agent (never the
-# controller) whose root Rex program status is `blocked` in an episode it hasn't reported, writes an
-# inbox report like the Stop hook's, then records the episode: its Rex updated_at in
-# <state>/blocked/<name>. One report per time Claude reports it's blocked: a record whose updated_at
-# differs from the stored one is a new episode (even with the same question); an episode's marker is
-# removed when a pass lists that agent not blocked (working, idle, closed); one missing from a listing keeps
-# its marker (a failed worktree listing must not repeat the report) until FORGET_AFTER (20) listings in a
-# row have missed it. A stale <name>.key (an earlier scheme) is
-# deleted when seen. Report first, record second: an interrupt can only repeat a report, never lose
-# one. The report prints in the same pass. A failed call (Rex down, say) or one slower than 10 seconds or 3 intervals skips the check
-# for that pass, silently. Plain `inbox`, --wait, --peek and --count don't poll Rex: they only read the
-# inbox, and see these reports as files like any other. (Every form still needs Rex once, before this
-# script starts: bin/agent-session checks the server and resolves the config and inbox path in Lua.)
+# `--follow` also reports agents whose Claude is blocked (a question or a permission prompt): for each agent
+# (never the controller) whose root Rex program status is `blocked` in an episode not yet reported, an inbox
+# report like the Stop hook's, then a marker, <state>/blocked/<name> (the episode, its Rex updated_at, and when
+# it was written). One report per time Claude reports it's blocked: another updated_at is a new episode (even
+# with the same question). A marker is removed when a read lists that agent not blocked (working, idle, closed),
+# and by `done`; one missing from a listing keeps its marker (a failed worktree listing must not repeat the
+# report). Report first, record second: an interrupt can only repeat a report, never lose one. A read that
+# fails (Rex down, say) or takes longer than 10 seconds or 3 intervals skips the check for that pass, silently.
+# Plain `inbox`, --wait, --peek and --count don't read Rex: they only read the inbox, and see these reports as
+# files like any other. (Every form still needs Rex once, before this script starts: bin/agent-session checks
+# the server and resolves the config and inbox path in Lua.)
 #
-# The block feed (feat-9). With a heartbeat path (below), `--follow` also starts the block feed as its child:
-# `agent-panel __blockfeed` (agent_panel/blockfeed.py; the agent-panel of the launcher's own install, else on
-# PATH; AGENT_HARBOR_BLOCKFEED names another command, and set but empty turns the feed off). The feed makes the
-# check above from the panel's Rex event stream (polling `__ships` itself while the stream is down), by the
-# panel's own episode rule, and writes the same reports and markers. Each pass the follower reads the feed's beat,
-# <state>/blockfeed.<pid>.beat. While its pid is the child's, it is under FEED_STALE_S (10 s) old and it says
-# view=ok, the follower trusts the feed: it skips its own `__ships` call and unfurls from the feed's blocked
-# sessions (<state>/blocked.<pid>.now). Otherwise that same pass polls as above. A feed that exits, or has no
-# good beat FEED_GRACE_S (15 s) after it started, is stopped (SIGTERM, SIGKILL a second later) and started again
-# after 2, 4, 8, 15, 30, then every 60 s (back to 2 s once a feed has been trusted for a minute). The follower's
-# end stops the feed and removes both files; files a killed follower left are swept by the next one.
+# Who checks (feat-9): one rule, the panel's (agent_panel/episodes.py EpisodeRule, run by
+# agent_panel/blockfeed.py), in all but the last case:
+# - The block feed, `agent-panel __blockfeed`, a child of `--follow` (with a heartbeat path, below). It reads the
+#   panel's Rex event stream, polling `__ships` itself while the stream is down. Each pass the follower reads its
+#   beat, <state>/blockfeed.<pid>.beat; while its pid is the child's, it is under FEED_STALE_S (10 s) old and it
+#   says view=ok, the follower trusts it, makes no check of its own and unfurls from the feed's blocked sessions
+#   (<state>/blocked.<pid>.now). A pass that doesn't trust it checks itself (next). Only a feed that exits, or has
+#   had no good beat for FEED_GRACE_S (15 s, since it started or since its last good beat), is stopped (SIGTERM,
+#   SIGKILL a second later) and started again after 2, 4, 8, 15, 30, then every 60 s (back to 2 s once a feed has
+#   been trusted for a minute).
+# - Otherwise the pass runs the same rule once, `agent-panel __blockfeed --once`: one `__ships` read, the same
+#   reports, markers and blocked sessions.
+# - The pure-bash check below (bash_check: `__ships` and jq) runs only when there is no agent-panel that answers
+#   `__blockfeed --probe` (asked once at start; a failure is said once on stderr), or when a `--once` can't run
+#   at all. It keeps the follower reporting without Python; it writes the same markers and honours theirs.
+# The markers are safe for those writers at once (see blockfeed.py): a report is claimed exclusively, and a read
+# can't remove a marker written after it. The agent-panel is AGENT_HARBOR_BLOCKFEED's command when that is set
+# (set but empty: none), else the one of the launcher's own install (beside it in a venv's bin/, or the clone's
+# .venv), else the one on PATH. The follower's end stops the feed and removes its files; files (and the feed's
+# temp files) a killed follower left are swept by the next one.
 #
 # With COLLAPSE_AGENTS=1 (the default, also when AGENT_SESSION_COLLAPSE_AGENTS is unset; bin/agent-session
 # passes the key for --follow), `--follow` also unfurls a blocked agent in the Rex app's sidebar, where
@@ -340,7 +345,7 @@ get_ships() { # get_ships: REPLY = `agent-session __ships --json`, or fail (erro
   return "$status"
 }
 
-report_blocked() { # one pass: an inbox report for each agent newly blocked in Rex (see the header)
+bash_check() { # one pass of the pure-bash check, for when no agent-panel answers (see the header)
   local ships state listing listed="" name updated sid dedupe seen f blocked_now=$'\n' blocked_sids=$'\n' all_blocked=$'\n'
   get_ships || return 0
   ships="$REPLY"
@@ -367,15 +372,14 @@ report_blocked() { # one pass: an inbox report for each agent newly blocked in R
     [[ "$seen" != "$updated" ]] || continue # the same episode: Claude hasn't reported blocked again
     mkdir -p "$INBOX" "$state/blocked" 2>/dev/null || continue
     write_blocked_report "$ships" "$name" 2>/dev/null || continue
-    printf '%s\n' "$updated" >"$dedupe.tmp" 2>/dev/null && mv "$dedupe.tmp" "$dedupe" 2>/dev/null || true
+    printf '%s\n%s\n' "$updated" "$(date +%s)" >"$dedupe.tmp" 2>/dev/null && mv "$dedupe.tmp" "$dedupe" 2>/dev/null || true
   done <<<"$listing"
   # Unfurl each newly blocked agent's session, and fold away the ones this follower unfurled that
   # aren't blocked any more (by session ID).
   [[ "$COLLAPSE" != 1 ]] || unfurl "$blocked_sids" "$all_blocked"
   # An agent listed not blocked this pass (working, idle, closed) has ended its episode: forget it, so the
   # same question asked again is a new one. One missing from the listing keeps its marker (a failed worktree
-  # listing must not repeat the report), until it has been missing FORGET_AFTER passes in a row.
-  local kept=$'\n' n
+  # listing must not repeat the report); `done` removes it.
   for f in "$state/blocked"/*; do
     [[ -f "$f" ]] || continue
     name="${f##*/}"
@@ -386,23 +390,8 @@ report_blocked() { # one pass: an inbox report for each agent newly blocked in R
         return 0
       listed=$'\n'"$listed"$'\n'
     fi
-    if [[ "$listed" == *$'\n'"$name"$'\n'* ]]; then rm -f "$f" 2>/dev/null || true; continue; fi
-    absent_of "$name"
-    n=$((REPLY + 1))
-    if ((n >= FORGET_AFTER)); then rm -f "$f" 2>/dev/null || true; else kept+="$name"$'\t'"$n"$'\n'; fi
+    if [[ "$listed" == *$'\n'"$name"$'\n'* ]]; then rm -f "$f" 2>/dev/null || true; fi
   done
-  absent="$kept"
-}
-
-FORGET_AFTER=20 # passes a blocked agent may be missing from the listing before its marker goes (episodes.py's)
-absent=$'\n'    # "<name>\t<n>": markers whose agent the last n listings missed
-
-absent_of() { # absent_of <name>: REPLY = the listings in a row that missed it
-  local line
-  REPLY=0
-  while IFS= read -r line; do
-    [[ "${line%%$'\t'*}" != "$1" || -z "$line" ]] || REPLY="${line#*$'\t'}"
-  done <<<"$absent"
 }
 
 # The block feed (agent-panel __blockfeed, agent_panel/blockfeed.py): see the header. AGENT_HARBOR_BLOCKFEED names
@@ -417,11 +406,14 @@ find_feed() {
 }
 FEED="${AGENT_HARBOR_BLOCKFEED-$(find_feed)}"
 FEED_STALE_S=10  # a feed beat older than this, or not view=ok, isn't trusted: the follower polls that pass
-FEED_GRACE_S="${AGENT_HARBOR_FEED_GRACE_S:-15}" # how long a started feed may go without a good beat before it
-                                                # is stopped and started again (the variable is for tests)
+FEED_GRACE_S="${AGENT_HARBOR_FEED_GRACE_S:-15}" # how long a feed may go without a good beat (since it started,
+                                                # or its last good one) before it is stopped and started again
+                                                # (the variable is for tests)
 FEED_STABLE_S=60 # a feed trusted this long resets the restart backoff
 FEED_BACKOFF=(2 4 8 15 30 60) # seconds before the next start, after each failure in a row (the last repeats)
-feed_pid="" feed_started=0 feed_next=0 feed_fails=0 feed_ok_since=0
+feed_pid="" feed_last_ok=0 feed_next=0 feed_fails=0 feed_ok_since=0
+PROBE_REPLY="blockfeed 1" # what `agent-panel __blockfeed --probe` prints (blockfeed.py's PROBE_REPLY)
+once_dir=""      # where `--once` writes its blocked sessions (follow_inbox makes it)
 detector=""      # which detector the last pass used: stream or poll (the feed's mode), bash; "" before any
 
 feed_beat() { # feed_beat <now>: whether the feed's beat is fresh, its pid the child's and view=ok; FEED_MODE = its mode
@@ -441,7 +433,7 @@ start_feed() { # start_feed <now> <interval>: the feed in the background, when o
   [[ -n "$FEED" && -n "$BEAT" && -z "$feed_pid" ]] && (($1 >= feed_next)) || return 0
   "$FEED" __blockfeed --inbox "$INBOX" --launcher "$LAUNCHER" --root "$PWD" --beat "$FEED_BEAT" \
     --now "$FEED_NOW" --interval "$2" </dev/null >/dev/null 2>&1 &
-  feed_pid=$! feed_started=$1 feed_ok_since=0
+  feed_pid=$! feed_last_ok=$1 feed_ok_since=0
 }
 
 stop_feed() { # stop the feed: SIGTERM (it finishes a report it started), then SIGKILL after a second
@@ -466,15 +458,63 @@ feed_failed() { # feed_failed <now>: the feed exited or went stale: stopped, and
   feed_fails=$((feed_fails + 1))
 }
 
-feed_unfurl() { # unfurl from the feed's blocked sessions (its --now file); none to read: no change this pass
+feed_unfurl() { # feed_unfurl <file>: unfurl from the blocked sessions a --now file names; none to read: no change
   local line sids=$'\n' all=$'\n'
-  [[ "$COLLAPSE" == 1 && -f "$FEED_NOW" ]] || return 0
+  [[ "$COLLAPSE" == 1 && -f "$1" ]] || return 0
   while IFS= read -r line; do
     case "$line" in
       "unfurl "*) sids+="${line#unfurl }"$'\n' ;; "blocked "*) all+="${line#blocked }"$'\n' ;;
     esac
-  done <"$FEED_NOW" 2>/dev/null || return 0
+  done <"$1" 2>/dev/null || return 0
   unfurl "$sids" "$all"
+}
+
+run_bounded_bg() { # run_bounded_bg <ticks> <out> <cmd...>: run cmd in the background (stdout to out), cut off after
+                   # <ticks> tenths of a second or when the follower stops; REPLY = its exit status (124: cut off)
+  local ticks=0 max="$1" out="$2" status=0
+  shift 2
+  "$@" >"$out" 2>/dev/null </dev/null &
+  ships_pid=$!
+  while kill -0 "$ships_pid" 2>/dev/null; do
+    if [[ "$stop" != 0 ]] || ((ticks >= max)); then
+      end_ships_call
+      REPLY=124
+      return 0
+    fi
+    sleep 0.1 & # in the background, then waited for, as get_ships
+    wait "$!" 2>/dev/null || true
+    ticks=$((ticks + 1))
+  done
+  wait "$ships_pid" 2>/dev/null || status=$?
+  ships_pid=""
+  REPLY="$status"
+}
+
+once_check() { # once_check <interval>: the follower's own pass, by the feed's rule (`__blockfeed --once`); a once
+               # that can't run (not a read failure, which it reports as 3) falls back to the pure-bash check
+  local secs
+  secs="$(awk -v i="$1" 'BEGIN { t = i * 3; print (t < 10 ? 10 : t) }')"
+  rm -f "$once_dir/now" 2>/dev/null || true
+  run_bounded_bg "$((SHIPS_TICKS + 50))" /dev/null env AGENT_SESSION_NO_AUTOSTART=1 "$FEED" __blockfeed --once \
+    --inbox "$INBOX" --launcher "$LAUNCHER" --root "$PWD" --now "$once_dir/now" --timeout "$secs"
+  case "$REPLY" in
+    0) feed_unfurl "$once_dir/now" ;;
+    3) ;; # Rex couldn't be read: the pass is skipped, as the bash check skips it
+    *) [[ "$stop" != 0 ]] || bash_check ;;
+  esac
+}
+
+probe_feed() { # keep FEED only if it answers `__blockfeed --probe`; else say why, once, and check without it
+  local out reply=""
+  [[ -n "$FEED" ]] || return 0
+  out="$(mktemp "${TMPDIR:-/tmp}/agent-session-probe.XXXXXX")" || { FEED=""; return 0; }
+  run_bounded_bg 100 "$out" "$FEED" __blockfeed --probe
+  IFS= read -r reply <"$out" 2>/dev/null || true
+  rm -f "$out"
+  if [[ "$REPLY" != 0 || "$reply" != "$PROBE_REPLY" ]]; then
+    [[ "$stop" != 0 ]] || echo "agent-session: $FEED has no block feed (__blockfeed --probe: exit $REPLY); the follower checks for blocked agents itself" >&2
+    FEED=""
+  fi
 }
 
 detect_blocked() { # detect_blocked <interval>: one pass of block detection, by the feed while it is trusted, else here
@@ -484,25 +524,34 @@ detect_blocked() { # detect_blocked <interval>: one pass of block detection, by 
     if ! kill -0 "$feed_pid" 2>/dev/null; then
       feed_failed "$now"
     elif feed_beat "$now"; then
+      feed_last_ok="$now"
       ((feed_ok_since > 0)) || feed_ok_since="$now"
       ((now - feed_ok_since < FEED_STABLE_S)) || feed_fails=0
       [[ "$FEED_MODE" == stream ]] && detector=stream || detector=poll
-      feed_unfurl
+      feed_unfurl "$FEED_NOW"
       return 0
-    elif ((now - feed_started > FEED_GRACE_S)); then
-      feed_failed "$now"
+    else
+      feed_ok_since=0 # trust lapsed: this pass checks itself; only a feed with no good beat for the grace restarts
+      ((now - feed_last_ok <= FEED_GRACE_S)) || feed_failed "$now"
     fi
   fi
   start_feed "$now" "$1"
   detector=bash
-  report_blocked
+  if [[ -n "$FEED" ]]; then once_check "$1"; else bash_check; fi
 }
 
-sweep_feed_files() { # remove blockfeed.<pid>.beat and blocked.<pid>.now files whose follower is gone; never fails
+sweep_feed_files() { # remove blockfeed.<pid>.beat and blocked.<pid>.now files whose follower is gone, and the
+                      # feed's own temp files (<file>.<feed pid>.tmp) whose feed is gone; never fails
   local f pid
   for f in "$BEAT_DIR"/blockfeed.*.beat "$BEAT_DIR"/blocked.*.now; do
     [[ -f "$f" ]] || continue
     pid="${f%.*}"
+    pid="${pid##*.}"
+    if gone "$pid"; then rm -f "$f" 2>/dev/null || true; fi
+  done
+  for f in "$BEAT_DIR"/blockfeed.*.beat.*.tmp "$BEAT_DIR"/blocked.*.now.*.tmp; do
+    [[ -f "$f" ]] || continue
+    pid="${f%.tmp}"
     pid="${pid##*.}"
     if gone "$pid"; then rm -f "$f" 2>/dev/null || true; fi
   done
@@ -574,6 +623,10 @@ follow_inbox() { # follow_inbox <interval>: print reports as they land until SIG
   if [[ "$COLLAPSE" == 1 ]]; then
     jobdir="$(mktemp -d "${TMPDIR:-/tmp}/agent-session-app.XXXXXX")" || COLLAPSE=0
   fi
+  if [[ -n "$FEED" ]]; then # the feed and its `--once` checks, if this agent-panel has them (asked once)
+    once_dir="$(mktemp -d "${TMPDIR:-/tmp}/agent-session-once.XXXXXX")" || FEED=""
+    probe_feed
+  fi
   while [[ "$stop" == 0 ]]; do
     beat "$interval"
     detect_blocked "$interval" || true
@@ -595,6 +648,7 @@ follow_inbox() { # follow_inbox <interval>: print reports as they land until SIG
   stop_feed # the feed goes with the follower
   # Calls still running finish on their own (bounded); their results have nowhere to go.
   [[ -z "$jobdir" ]] || rm -rf "$jobdir" 2>/dev/null || true
+  [[ -z "$once_dir" ]] || rm -rf "$once_dir" 2>/dev/null || true
 }
 
 peek_inbox() { # print every readable unread report without claiming it

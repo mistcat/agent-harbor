@@ -1717,7 +1717,7 @@ def test_follow_reports_blocked_agent_once(world, status, followers):
     m = read_report(f)
     assert (m["name"], m["body"]) == ("a1", "blocked (question): Which branch should I use?")
     assert f.quiet(1.5)  # not again, and never the controller
-    assert blocked_dedupe(world, "a1").read_text() == st["updated_at"] + "\n"
+    assert blocked_dedupe(world, "a1").read_text().splitlines()[0] == st["updated_at"]
     assert not blocked_dedupe(world, "controller").exists()
     assert inbox_files(world) == [m["file"]]
     assert f.stop() == 0
@@ -1763,7 +1763,7 @@ def test_new_blocked_episode_reported_again(world, status, followers):
     second = status.wait("a1", "blocked", after=first["updated_at"])
     assert read_report(f)["body"] == "blocked (permission): Second?"
     assert f.quiet(1)
-    assert blocked_dedupe(world, "a1").read_text() == second["updated_at"] + "\n"
+    assert blocked_dedupe(world, "a1").read_text().splitlines()[0] == second["updated_at"]
     assert len(inbox_files(world)) == 2
     f.stop()
 
@@ -1791,7 +1791,7 @@ def test_same_updated_at_is_one_episode_and_a_new_one_with_same_question_is_repo
     status.set("a1", "blocked", "question", "Same?")
     second = status.wait("a1", "blocked", after=first["updated_at"])  # updated_at really moved
     assert read_report(g)["body"] == "blocked (question): Same?"
-    assert blocked_dedupe(world, "a1").read_text() == second["updated_at"] + "\n"
+    assert blocked_dedupe(world, "a1").read_text().splitlines()[0] == second["updated_at"]
     assert len(inbox_files(world)) == 2
     assert not stale.exists()
     assert g.stop() == 0

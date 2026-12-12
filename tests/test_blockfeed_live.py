@@ -107,7 +107,7 @@ def test_the_feed_reports_a_block_seen_on_the_stream(world, status, feed_env, fo
     latency = time.monotonic() - t0
     assert (m["name"], m["body"]) == ("a1", "blocked (question): Which branch should I use?")
     st = status.wait("a1", "blocked")
-    assert blocked_dedupe(world, "a1").read_text() == st["updated_at"] + "\n"
+    assert blocked_dedupe(world, "a1").read_text().splitlines()[0] == st["updated_at"]
     assert f.quiet(1.5)  # once
     assert latency < 5, latency
     assert beat(world)["detector"] == "stream"
@@ -181,3 +181,20 @@ def test_a_follower_killed_hard_takes_its_feed_and_the_next_sweeps_its_files(wor
     feed_pid(world)  # the new feed, for cleanup
     assert g.quiet(2)  # the episode is the same one: not reported again
     assert g.stop() == 0
+
+
+def test_done_removes_the_marker_and_the_claims(world, status, feed_env, followers):
+    """Markers end only on a read showing the agent unblocked, or by `done`: done clears the agent's marker and its
+    report claims, so a re-made agent of that name starts clean."""
+    controller(world)
+    new(world, "a1")
+    f = start(world, feed_env, followers)
+    feed_pid(world)
+    status.set("a1", "blocked", "question", "Done soon?")
+    read_report(f)
+    claims = state_dir(world) / "blocked" / "claims"
+    wait_until(lambda: blocked_dedupe(world, "a1").exists() and list(claims.glob("a1@*")))
+    r = world.session("done", "a1", "--force")
+    assert r.returncode == 0, r.stderr
+    assert not blocked_dedupe(world, "a1").exists() and not list(claims.glob("a1@*"))
+    assert f.stop() == 0

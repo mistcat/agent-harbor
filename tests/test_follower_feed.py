@@ -31,11 +31,20 @@ esac
 
 STUB_FEED = r"""#!/bin/sh
 d="$(cd "$(dirname "$0")" && pwd)"
-echo "start $$ $*" >>"$d/feed.log"
-beat="" now=""
+case " $* " in
+  *" --probe "*) [ -e "$d/probe-wrong" ] && { echo "nope"; exit 0; }; echo "blockfeed 1"; exit 0 ;;
+esac
+all="$*" beat="" now="" once=""
+for a in "$@"; do [ "$a" = --once ] && once=1; done
 while [ $# -gt 0 ]; do
   case "$1" in --beat) beat="$2"; shift 2 ;; --now) now="$2"; shift 2 ;; *) shift ;; esac
 done
+if [ -n "$once" ]; then  # one check: the rc in once-rc (5, can't run, unless set), --now from once-now
+  echo "once" >>"$d/once.log"
+  [ -e "$d/once-now" ] && cp "$d/once-now" "$now"
+  exit "$(cat "$d/once-rc" 2>/dev/null || echo 5)"
+fi
+echo "start $$ $all" >>"$d/feed.log"
 trap 'echo "term $$" >>"$d/feed.log"; rm -f "$beat" "$now"; exit 0' TERM INT
 while :; do
   if [ -e "$d/feed-die" ]; then echo "die $$" >>"$d/feed.log"; exit 3; fi
@@ -386,12 +395,23 @@ def test_a_ship_missing_from_one_listing_keeps_its_marker_in_the_poll(rig):
     assert rig.stop() == 0
 
 
-def test_a_ship_gone_for_forget_after_passes_loses_its_marker(rig):
+def test_a_missing_ship_keeps_its_marker_however_long(rig):
+    """No absence count (follow-up 1): a marker goes only when a read lists the agent unblocked, or by `done`."""
     rig.set_ships([ship("a1", "session:s1")])
     rig.start(feed="")
     wait_until(lambda: (rig.state / "blocked" / "a1").exists())
     rig.set_ships([])
-    wait_until(lambda: not (rig.state / "blocked" / "a1").exists(), timeout=WAIT_S + 10)  # 20 passes of 0.2 s+
+    rig.wait_polls(25)  # more passes than the old FORGET_AFTER
+    assert (rig.state / "blocked" / "a1").exists()
+    assert rig.stop() == 0
+
+
+def test_the_bash_check_marker_records_episode_and_time(rig):
+    rig.set_ships([ship("a1", "session:s1")])
+    rig.start(feed="")
+    wait_until(lambda: (rig.state / "blocked" / "a1").exists())
+    lines = (rig.state / "blocked" / "a1").read_text().splitlines()
+    assert lines[0] == "2026-12-07T10:00:00Z" and lines[1].isdigit()
     assert rig.stop() == 0
 
 
@@ -420,4 +440,80 @@ def test_unset_finds_the_clones_venv(rig):
     rig.start(feed=None)
     trusted(rig)
     assert rig.starts()[0].split()[2] == "__blockfeed"
+    assert rig.stop() == 0
+
+
+# ---- follow-up 1: one hiccup, --once, the probe, temp files ---------------------------------------------------
+
+def test_one_untrusted_beat_after_long_trust_does_not_kill_the_feed(rig):
+    """The grace runs from the last good beat, not the feed's start: a feed trusted past the grace window survives a
+    hiccup (that pass checks itself, nothing more)."""
+    rig.start(grace=2)
+    trusted(rig)
+    t0 = time.monotonic()
+    while time.monotonic() - t0 < 3:  # trusted for longer than the grace
+        rig.wait_beats(1)
+    rig.ctl("feed-old")  # its beats read old: not trusted
+    wait_until(lambda: rig.beat_of().get("detector") == "bash")
+    rig.unctl("feed-old")
+    wait_until(lambda: rig.beat_of().get("detector") == "stream")
+    assert len(rig.starts()) == 1 and not [l for l in rig.feed_log() if l.startswith("term ")]
+    assert rig.stop() == 0
+
+
+def test_an_untrusted_pass_runs_the_rule_once_not_the_bash_check(rig):
+    rig.ctl("feed-view", "none\n")
+    rig.ctl("once-rc", "0\n")
+    rig.ctl("once-now", "unfurl session:s1\nblocked session:s1\n")
+    rig.set_ships([ship("a1", "session:s1")])  # a bash check would report this: --once (a stub) doesn't
+    rig.start()
+    wait_until(lambda: len(rig._lines("once.log")) >= 3)
+    wait_until(lambda: "expand session:s1" in rig.app_log())  # unfurled from --once's blocked sessions
+    assert rig.ships_calls() == 0 and reports(rig) == []
+    assert rig.stop() == 0
+
+
+def test_a_once_that_cannot_read_rex_skips_the_pass(rig):
+    rig.ctl("feed-view", "none\n")
+    rig.ctl("once-rc", "3\n")
+    rig.set_ships([ship("a1", "session:s1")])
+    rig.start()
+    wait_until(lambda: len(rig._lines("once.log")) >= 3)
+    assert rig.ships_calls() == 0 and reports(rig) == []
+    assert rig.stop() == 0
+
+
+def test_a_once_that_cannot_run_falls_back_to_the_bash_check(rig):
+    rig.ctl("feed-view", "none\n")  # once-rc unset: the stub's --once exits 5
+    rig.set_ships([ship("a1", "session:s1")])
+    rig.start()
+    wait_until(lambda: reports(rig))
+    assert rig.ships_calls() >= 1
+    assert rig.stop() == 0
+
+
+def test_a_feed_without_blockfeed_is_said_once_and_not_restarted(rig):
+    rig.ctl("probe-wrong")
+    rig.set_ships([ship("a1", "session:s1")])
+    rig.start()
+    wait_until(lambda: reports(rig))
+    rig.wait_polls(5)
+    assert rig.starts() == [] and rig._lines("once.log") == []
+    wait_until(lambda: rig.beat_of().get("detector") == "bash")
+    assert rig.stop() == 0
+    err = rig.proc.stderr.read()
+    assert err.count("has no block feed") == 1, err
+
+
+def test_the_feeds_temp_files_are_swept_by_dead_pid(rig):
+    dead = subprocess.Popen(["true"])
+    dead.wait()
+    live = os.getpid()
+    gone = [rig.state / f"blockfeed.{live}.beat.{dead.pid}.tmp", rig.state / f"blocked.{live}.now.{dead.pid}.tmp"]
+    kept = rig.state / f"blockfeed.{live}.beat.{live}.tmp"
+    for f in (*gone, kept):
+        f.write_text("x\n")
+    rig.start(feed="")
+    wait_until(lambda: not any(f.exists() for f in gone))
+    assert kept.exists()  # its writer is alive
     assert rig.stop() == 0
