@@ -179,7 +179,7 @@ def test_panel_args_passed(world):
     new(world, "a1")
     rec = world.fakes.wait_recorded("agent-panel", 1)
     assert rec[0]["argv"][-2:] == ["--also-repo", str(world.tmp) + "/x"]
-    r = world.session("panel", "a1")
+    r = world.session("panel", "a1", "--restart")
     assert r.returncode == 0, r.stderr
     rec = world.fakes.wait_recorded("agent-panel", 2)
     assert len(rec) == 2

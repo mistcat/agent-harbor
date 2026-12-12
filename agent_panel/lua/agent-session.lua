@@ -25,7 +25,7 @@ agent-session ls
 agent-session peek <name> [lines]
 agent-session inbox [--wait [--timeout <seconds>] | --follow [--interval <seconds>] | --peek | --count]
 agent-session controller [--fresh] [--model <m>] [--advisor <m>] [prompt...]
-agent-session panel [name]
+agent-session panel [name] [--restart]
 agent-session todo [--json | add "<line>" [--detail <text> | --detail-file <path>] [--where <text>] | done <id>]
 agent-session queue [add|order|link|after|done|rm|suggest|suggestions|apply|reject|setup|sync|help] ...
 ]]
@@ -42,7 +42,7 @@ function COMMANDS.controller(args, root)
 end
 
 function COMMANDS.panel(args, root)
-  return load("agent_session.controller").panel(args, config.load(root))
+  return load("agent_session.controller").panel(args, config.load(root), usage)
 end
 
 function COMMANDS.new(args, root)

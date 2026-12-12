@@ -14,7 +14,7 @@ agent-session ls
 agent-session peek <name> [lines]
 agent-session inbox [--wait [--timeout SECONDS] | --follow [--interval SECONDS] | --peek | --count]
 agent-session controller [--fresh] [--model M] [--advisor M] [prompt...]
-agent-session panel [name]
+agent-session panel [name] [--restart]
 agent-session todo [--json | add LINE [--detail TEXT | --detail-file FILE] [--where TEXT] | done ID]
 ```
 
@@ -47,7 +47,8 @@ environment and the config, and any other word starting with `-` is a usage erro
 `new` and `controller` also open `agent-panel` in a split beside the Agent tab's Claude, following that
 checkout. Turn it off with `AGENT_SESSION_PANEL=0` or `PANEL=0` in `.agent-session/config`; if `agent-panel`
 isn't on PATH it is skipped with a note, and a panel problem never fails the command. `agent-session panel`
-opens one by hand beside the controller, or beside agent session `<name>`.
+opens one by hand beside the controller, or beside agent session `<name>`. If that Agent tab already has a panel,
+it focuses that panel instead of opening a second; `--restart` replaces it with a new one.
 
 `new` also opens a Tests tab, a shell beside the Agent tab. It is most useful with worktrees, since it opens in that
 agent's worktree with setup's values in its environment, so nobody has to find the directory and open a terminal

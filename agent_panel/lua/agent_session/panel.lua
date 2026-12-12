@@ -24,6 +24,24 @@ function M.beside(node, panel_bin, dir, args)
   return { split = { direction = "horizontal", ratio = M.RATIO, before = node, after = M.block(panel_bin, dir, args) } }
 end
 
+-- The panel blocks already in view's Agent window (blocks labelled LABEL there, in layout order): the
+-- ones `new`, `controller` or `panel` put beside Claude. A panel whose program exits closes its block,
+-- so a block found here is a live one. Returns a list of block IDs, empty for none.
+function M.open_in(view)
+  local ids = {}
+  for _, w in ipairs(type(view) == "table" and view.windows or {}) do
+    if w.label == rexids.AGENT_WINDOW then
+      for _, layer in ipairs(w.layers or {}) do
+        for _, b in ipairs(layer.blocks or {}) do
+          if b.block_id and b.label == M.LABEL then ids[#ids + 1] = b.block_id end
+        end
+      end
+      break
+    end
+  end
+  return ids
+end
+
 -- Split panel_bin (running in dir) beside block_id of open session sid. Returns true, or nil and
 -- the error.
 function M.split(sid, block_id, panel_bin, dir, args)

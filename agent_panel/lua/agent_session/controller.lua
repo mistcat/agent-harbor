@@ -247,10 +247,22 @@ function M.controller(args, cfg, usage)
   return 0
 end
 
--- `panel [name]`: a panel by hand beside the controller's Agent tab, or agent <name>'s. PANEL=0
--- doesn't apply (it only stops the automatic one).
-function M.panel(args, cfg)
-  local name = args.argv[2] or ""
+-- `panel [name] [--restart]`: a panel by hand beside the controller's Agent tab, or agent <name>'s.
+-- One already open there is focused instead, so a second never stacks up; --restart opens a new one
+-- and then closes the old (so a failed split leaves the old one). PANEL=0 doesn't apply (it only
+-- stops the automatic one).
+function M.panel(args, cfg, usage)
+  local name, restart = "", false
+  for i = 2, #args.argv do
+    local a = args.argv[i]
+    if a == "--restart" then
+      restart = true
+    elseif a:sub(1, 1) == "-" or name ~= "" then
+      usage()
+    else
+      name = a
+    end
+  end
   local label, dir = cfg.controller, cfg.root
   if name ~= "" then
     worktree.valid_name(name)
@@ -263,12 +275,28 @@ function M.panel(args, cfg)
   if name ~= "" then sid = rexids.agent_sid(cfg, name) else sid = rexids.controller_sid(cfg) end
   if not sid then util.die("no Rex session named '" .. label .. "' is open") end
   -- A failed attach or read says so; "no Agent tab" only when the session really has none.
-  local block, err = rexids.agent_block(sid, nil, { saved = rexids.saved_block(dir) })
+  local block, err, view = rexids.agent_block(sid, nil, { saved = rexids.saved_block(dir) })
   if err then util.die("can't read Rex session '" .. label .. "': " .. err) end
   if not block then util.die("no Agent tab in Rex session '" .. label .. "'") end
+  local open = panel.open_in(view)
+  if #open > 0 and not restart then
+    local r, ferr = rex.call("session.focus_block", { session_id = sid, block_id = open[1] })
+    if not r then util.die("couldn't focus the panel: " .. tostring(ferr)) end
+    rexids.show_in_app(sid)
+    io.stdout:write("Panel already open beside the Agent tab of '", label, "'; focused it.\n")
+    return 0
+  end
   local ok, serr = panel.split(sid, block, panel_bin, dir, cfg.panel_args)
   if not ok then util.die("rex split failed: " .. tostring(serr)) end
-  io.stdout:write("Panel opened beside the Agent tab of '", label, "'.\n")
+  for _, id in ipairs(open) do
+    local r, cerr = rex.call("block.close", { session_id = sid, block_id = id })
+    if not r then util.die("couldn't close the old panel: " .. tostring(cerr)) end
+  end
+  if #open > 0 then
+    io.stdout:write("Panel restarted beside the Agent tab of '", label, "'.\n")
+  else
+    io.stdout:write("Panel opened beside the Agent tab of '", label, "'.\n")
+  end
   return 0
 end
 

@@ -321,8 +321,9 @@ def test_renamed_agent_found_by_saved_id(world):
     r = world.session("peek", "a1")
     assert r.returncode == 0, r.stderr
     r = world.session("panel", "a1")
-    assert (r.returncode, r.stdout) == (0, "Panel opened beside the Agent tab of 'proj-a1'.\n"), r.stderr
-    assert window_blocks(world, sid)["Agent"].count("Agents") == 2
+    assert (r.returncode, r.stdout) == (0, "Panel already open beside the Agent tab of 'proj-a1'; focused it.\n"), \
+        r.stderr
+    assert window_blocks(world, sid)["Agent"].count("Agents") == 1
     r = world.session("done", "a1")
     assert r.returncode == 0, r.stderr
     assert not [s for s in world.server.sessions() if s["session_id"] == sid]
@@ -455,13 +456,54 @@ def test_panel_command_ignores_panel_off(world):
     assert world.fakes.wait_recorded("agent-panel", 1)
 
 
+
+def _agent_window(world, sid):
+    return next(w for w in world.server.windows(sid) if w["label"] == "Agent")
+
+
+def _panel_ids(world, sid):
+    return [b["block_id"] for layer in _agent_window(world, sid).get("layers", [])
+            for b in layer.get("blocks", []) if b.get("label") == "Agents"]
+
+
+def test_panel_when_one_is_open_focuses_it(world):
+    # def-9: `panel` beside an Agent tab that already has one focuses that panel; it doesn't open a second.
+    sid = controller_sid_from(controller(world))
+    world.fakes.wait_recorded("agent-panel", 1)
+    [panel_id] = _panel_ids(world, sid)
+    r = world.session("panel")
+    assert (r.returncode, r.stdout, r.stderr) == (
+        0, "Panel already open beside the Agent tab of 'proj-controller'; focused it.\n", "")
+    assert _panel_ids(world, sid) == [panel_id]
+    assert _agent_window(world, sid).get("focused_block_id") == panel_id
+    assert len(world.fakes.recorded("agent-panel")) == 1
+
+
+def test_panel_restart_replaces_the_open_panel(world):
+    sid = controller_sid_from(controller(world))
+    world.fakes.wait_recorded("agent-panel", 1)
+    [old] = _panel_ids(world, sid)
+    r = world.session("panel", "--restart")
+    assert (r.returncode, r.stdout, r.stderr) == (
+        0, "Panel restarted beside the Agent tab of 'proj-controller'.\n", "")
+    world.fakes.wait_recorded("agent-panel", 2)
+    ids = _panel_ids(world, sid)
+    assert len(ids) == 1 and ids[0] != old
+
+
+def test_panel_rejects_unknown_option(world):
+    for args in (("--nope",), ("a1", "--nope"), ("a1", "a2")):
+        r = world.session("panel", *args)
+        assert (r.returncode, r.stdout) == (1, USAGE), args
+
+
 USAGE = """agent-session new <name> [--branch <b> | --brief] [--server] [--prompt <text> | --prompt-file <path>] [--model <m>] [--advisor <m>]
 agent-session done <name> [--force]
 agent-session ls
 agent-session peek <name> [lines]
 agent-session inbox [--wait [--timeout <seconds>] | --follow [--interval <seconds>] | --peek | --count]
 agent-session controller [--fresh] [--model <m>] [--advisor <m>] [prompt...]
-agent-session panel [name]
+agent-session panel [name] [--restart]
 agent-session todo [--json | add "<line>" [--detail <text> | --detail-file <path>] [--where <text>] | done <id>]
 agent-session queue [add|order|link|after|done|rm|suggest|suggestions|apply|reject|setup|sync|help] ...
 """
@@ -685,8 +727,9 @@ def test_controller_found_by_saved_id_after_rename(world):
     assert f"Controller already open in Rex session {sid}; switched to it." in r.stdout
     assert len(world.server.sessions()) == 1
     r = world.session("panel")
-    assert (r.returncode, r.stdout) == (0, "Panel opened beside the Agent tab of 'proj-controller'.\n"), r.stderr
-    assert window_blocks(world, sid)["Agent"].count("Agents") == 2
+    assert (r.returncode, r.stdout) == (
+        0, "Panel already open beside the Agent tab of 'proj-controller'; focused it.\n"), r.stderr
+    assert window_blocks(world, sid)["Agent"].count("Agents") == 1
 
 
 def test_panel_command_beside_controller_and_named_agent(world):
@@ -703,12 +746,12 @@ def test_panel_command_beside_controller_and_named_agent(world):
     rec = world.fakes.wait_recorded("agent-panel", before + 1)
     assert real(rec[-1]["cwd"]) == real(world.repo)
 
-    # a second panel beside the agent's Agent tab
+    # the agent's Agent tab has its panel already: --restart replaces it with one running in the worktree
     wt = world.wt("a1")
-    r = world.session("panel", "a1")
+    r = world.session("panel", "a1", "--restart")
     assert r.returncode == 0, r.stderr
-    assert r.stdout == "Panel opened beside the Agent tab of 'proj-a1'.\n"
-    assert window_blocks(world, asid)["Agent"].count("Agents") == 2
+    assert r.stdout == "Panel restarted beside the Agent tab of 'proj-a1'.\n"
+    assert window_blocks(world, asid)["Agent"].count("Agents") == 1
     rec = world.fakes.wait_recorded("agent-panel", before + 2)
     assert real(rec[-1]["cwd"]) == real(wt)
 
@@ -1525,7 +1568,8 @@ def test_in_pane_new_peek_and_panel(world):
 
     r = run([str(SESSION), "panel", "a1"], world.repo, env)
     assert r.returncode == 0, r.stderr
-    assert window_blocks(world, sid)["Agent"].count("Agents") == 2
+    assert r.stdout == "Panel already open beside the Agent tab of 'proj-a1'; focused it.\n"
+    assert window_blocks(world, sid)["Agent"].count("Agents") == 1
     assert window_blocks(world, caller) == shape
     assert len(world.server.sessions()) == 2
 
