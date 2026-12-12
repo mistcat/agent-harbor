@@ -1,0 +1,151 @@
+"""The lighthouse on the real panel (feat-6 slice 2): a controller's panel whose header shows the inbox mark passes
+the harbor a Light built from the same Snapshot fields (lit, dark, dim on a fallback detector) and lays its boats out
+with the lighthouse's strip; every other panel gets no lighthouse and no strip, so its boats sit where they did. The
+beam's time comes from the panel's clock, and the lighthouse never speeds the panel up."""
+from pathlib import Path
+
+import agent_panel.app as app_mod
+from agent_panel.app import AgentPanelApp, lighthouse
+from agent_panel.lanes import labelled, lane_width, reserve_for
+from agent_panel.lighthouse import LOOK, Light
+from agent_panel.sailing import _width, bounds
+from tests.helpers import polled
+from tests.test_app import OneSnapshot, controller_snap, run
+from tests.test_tree import ag
+
+SIZE = (100, 60)  # tall enough for the harbor to have the lighthouse under the table and the band
+
+
+def fleet(n=10):
+    """An idle flagship and `n` idle ships: anchored, so their places only change with the layout."""
+    return [ag("main", None, 0, "main", status="idle")] + [
+        ag(f"s{i}/main", None, 0, f"s{i}", status="idle", ship=f"s{i}", burn=80_000) for i in range(n)]
+
+
+def snap(watching=True, detector="stream", controller=True, agents=None):
+    s = controller_snap(None, agents=agents if agents is not None else fleet())
+    s.controller = controller
+    s.inbox_watching = watching
+    s.inbox_detector = detector if watching else None
+    return s
+
+
+def drive(monkeypatch, snaps, size=SIZE, polls=1):
+    """Run the panel through `snaps` (`polls` polls each); per snapshot, what the harbor and the layout were last
+    given, the boats, the harbor's text and the panel's fps."""
+    lights, reserves = [], []
+    real_render, real_layout = app_mod.render_harbor, app_mod.layout
+
+    def render(*a, **kw):
+        lights.append(kw.get("lighthouse"))
+        return real_render(*a, **kw)
+
+    def lay(*a, **kw):
+        reserves.append(a[4] if len(a) > 4 else kw.get("reserve"))
+        return real_layout(*a, **kw)
+    monkeypatch.setattr(app_mod, "render_harbor", render)
+    monkeypatch.setattr(app_mod, "layout", lay)
+    source = OneSnapshot(snaps[0])
+
+    async def go():
+        out = []
+        app = AgentPanelApp(source, Path("/proj/demo"))
+        async with app.run_test(size=size) as pilot:
+            for s in snaps:
+                source.snap = s
+                for _ in range(polls):
+                    await polled(pilot)
+                harbor = app.query_one("#harbor")
+                out.append(dict(light=lights[-1], reserve=reserves[-1], boats=dict(app.boats), text=harbor.content,
+                                fps=app._fps, size=harbor.size, header=str(app.query_one("#header").content)))
+        return out
+    return run(go())
+
+
+def test_the_lighthouse_follows_the_header_mark():
+    """None without a mark (an agent's panel, or a controller before agent-session names the inbox); else lit or
+    dark as the mark says, the detector passed on."""
+    assert lighthouse(None, 1.0) is None
+    assert lighthouse(snap(watching=None), 1.0) is None
+    assert lighthouse(snap(True, "poll"), 2.5) == Light(True, "poll", 2.5)
+    assert lighthouse(snap(False), 2.5) == Light(False, None, 2.5)
+
+
+def test_a_watching_controller_shows_a_lit_lighthouse_and_lays_out_with_its_strip(monkeypatch):
+    (out,) = drive(monkeypatch, [snap(True, "stream")])
+    assert "inbox ●" in out["header"]
+    assert out["light"] is not None and out["light"].watching and out["light"].detector == "stream"
+    rows, width = out["size"].height, out["size"].width
+    assert out["reserve"] == reserve_for(width, rows, labelled(fleet(), width, rows)) is not None
+    assert "▟█▙" in out["text"].plain and LOOK.lamp[0] in out["text"].plain
+
+
+def test_a_controller_not_watching_shows_it_dark(monkeypatch):
+    (out,) = drive(monkeypatch, [snap(False)])
+    assert "inbox ○" in out["header"]
+    assert out["light"] == Light(False, None, out["light"].at)
+    assert LOOK.out[0] in out["text"].plain and out["reserve"] is not None
+
+
+def test_no_mark_no_lighthouse_and_no_strip(monkeypatch):
+    """An agent's panel (and a controller with no inbox read): no lighthouse, and the layout is given no strip, so
+    its boats sit cell for cell where they did before the lighthouse existed."""
+    for s in (snap(None, controller=False), snap(None)):
+        (out,) = drive(monkeypatch, [s])
+        assert "inbox" not in out["header"]
+        assert out["light"] is None and out["reserve"] is None
+        assert "▟█▙" not in out["text"].plain
+
+
+def test_no_boat_on_the_controllers_harbor_is_in_the_strip(monkeypatch):
+    agents = fleet(40)  # every lane full; 72 wide, so without the strip the top lane's last boat is at the wall
+    outs = drive(monkeypatch, [snap(True, agents=agents)] * 3, size=(72, 60), polls=3)
+    for out in outs:
+        r = out["reserve"]
+        assert r is not None and r.lanes
+        w = out["size"].width
+        assert not any(b.lane in r.lanes and b.x > bounds(lane_width(b.lane, w, r), _width(b), b.flagship)[1]
+                       for b in out["boats"].values())
+    assert outs[0]["boats"] == outs[1]["boats"] == outs[2]["boats"]  # anchored: nobody moves
+
+
+def test_the_mark_appearing_moves_boats_out_of_the_strip_once(monkeypatch):
+    """A controller whose inbox mark appears (agent-session names the inbox): boats in the strip move out on that
+    frame, then hold; when the mark goes, nobody moves back."""
+    agents = fleet(40)  # every lane full, up to the wall
+    before, first, later, gone = drive(monkeypatch, [snap(None, agents=agents), snap(True, agents=agents),
+                                                     snap(True, agents=agents), snap(None, agents=agents)],
+                                     size=(72, 60), polls=2)  # 72 wide: the top lane's last slot is at the wall
+    r = first["reserve"]
+    w = first["size"].width
+    caught = {i for i, b in before["boats"].items()
+              if b.lane in r.lanes and b.x > bounds(lane_width(b.lane, w, r), _width(b), b.flagship)[1]}
+    assert caught
+    assert all(first["boats"][i] != before["boats"][i] for i in caught if i in first["boats"])
+    assert later["boats"] == first["boats"]
+    assert {i: gone["boats"][i] for i in first["boats"]} == first["boats"]
+
+
+def test_the_beam_turns_by_the_panels_clock_and_never_speeds_it_up(monkeypatch):
+    """Light.at is the seconds since the panel's beam began (its own monotonic clock): moving that start back 1.5 s
+    turns the beam 1.5 s further. The lit lighthouse leaves an idle fleet's panel at its idle 2 fps."""
+    seen = []
+    real = app_mod.render_harbor
+
+    def render(*a, **kw):
+        seen.append(kw.get("lighthouse"))
+        return real(*a, **kw)
+    monkeypatch.setattr(app_mod, "render_harbor", render)
+    source = OneSnapshot(snap(True))
+
+    async def go():
+        app = AgentPanelApp(source, Path("/proj/demo"))
+        async with app.run_test(size=SIZE) as pilot:
+            await polled(pilot)
+            first = seen[-1].at
+            app._beam_start -= 1.5
+            await polled(pilot)
+            return first, seen[-1].at, app._fps
+    first, second, fps = run(go())
+    assert 1.5 <= second - first < 3.0
+    assert fps == 2
