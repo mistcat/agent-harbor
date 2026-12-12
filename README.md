@@ -151,6 +151,8 @@ You rarely type the `agent-session` commands yourself. The controller runs them,
 - **Weather that means something:** a storm cloud over a blocked ship, lightning when it blocks (and every 15
   seconds while it waits), fog while Rex is stale, and a sun or moon by the clock.
 - **Gulls:** a ship that checks in sends a gull to the flagship's mast, on a controller's panel.
+- **Rank pennants:** the ships on Up next's top three items fly a gold, silver or bronze pennant behind their
+  stern, on a controller's panel.
 - An idle agent's row ends with how long it has been idle, such as `idle 12m`.
 - Sounds: a cannon when an agent checks in, thunder when one is blocked, "Ahoy, matey" when merged work lands.
   `--no-sound` turns them off.
@@ -182,8 +184,8 @@ You rarely type the `agent-session` commands yourself. The controller runs them,
 - An opt-in palette action, "Agents: Jump to Blocked Agent…" ([examples/rex/](examples/rex/README.md)).
 
 **On `main` since 0.6 (not yet in a tagged release):** Up next and the fleet queue, Your turn, the ship's log, the
-Rex event stream, agents' second lines, the coal pile, the weather, thunder and gulls. Installing from GitHub, as
-above, gets them. See [all releases](https://github.com/mistcat/agent-harbor/releases).
+Rex event stream, agents' second lines, the coal pile, the weather, thunder, gulls and rank pennants. Installing
+from GitHub, as above, gets them. See [all releases](https://github.com/mistcat/agent-harbor/releases).
 
 ## Feeding Up next
 
