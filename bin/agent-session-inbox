@@ -448,7 +448,11 @@ stop_feed() { # stop the feed: SIGTERM (it finishes a report it started), then S
   [[ -n "$feed_pid" ]] || return 0
   local n=0
   kill -TERM "$feed_pid" 2>/dev/null || true
-  while kill -0 "$feed_pid" 2>/dev/null && ((n < 10)); do sleep 0.1; n=$((n + 1)); done
+  while kill -0 "$feed_pid" 2>/dev/null && ((n < 10)); do
+    sleep 0.1 & # in the background, then waited for, as get_ships: a signal can't be lost in a foreground child
+    wait "$!" 2>/dev/null || true
+    n=$((n + 1))
+  done
   kill -KILL "$feed_pid" 2>/dev/null || true
   wait "$feed_pid" 2>/dev/null || true
   feed_pid=""
