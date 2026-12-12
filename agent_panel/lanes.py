@@ -63,12 +63,13 @@ def lane_width(lane: int, width: int, reserve: "Reserve | None" = None) -> int:
     return min(end, width - reserve.cols) if reserve is not None and lane in reserve.lanes else end
 
 
-# The lighthouse (agent_panel/lighthouse.py) stands at the top right, under the fog's rows, in a strip at the right wall
-# that the lanes beside it leave clear: here, so placement (sailing) and drawing (lighthouse) share one geometry.
+# The lighthouse (agent_panel/lighthouse.py) stands at the right wall, a few rows of clear sky above the dock's coal
+# pile, in a strip the lanes beside it leave clear: here, so placement (sailing) and drawing (lighthouse) share one
+# geometry.
 SKY_ROWS = 2  # the top rows of the harbor, which fog fills (weather)
 LIGHTHOUSE_W = 5  # the tower's columns, at the right wall
 LIGHTHOUSE_ROWS = 4
-LIGHTHOUSE_TOP = SKY_ROWS  # its top row: just under the fog
+LIGHTHOUSE_GAP = 4  # clear rows between the top of the tallest coal pile and its rock: far out, even with a long queue
 LIGHTHOUSE_MIN_W = 40  # narrower harbors have no dock and no lighthouse
 STRIP_W = LIGHTHOUSE_W + 1  # the columns a covered lane gives up; its boats keep their WALL from the new end
 COAL_ROWS = 3  # the tallest coal pile (quay), on lane 0's planks
@@ -83,13 +84,15 @@ class Reserve:
 
 
 def lighthouse_at(width: int, height: int, lab: bool) -> tuple[int, int] | None:
-    """(left column, top row) of the lighthouse's tower, or None where it doesn't stand: under LIGHTHOUSE_MIN_W
-    columns, or a harbor too short to leave a clear row between its rock and the tallest coal pile on the pier (under
-    12 rows, 13 with labels)."""
-    bottom = LIGHTHOUSE_TOP + LIGHTHOUSE_ROWS - 1
-    if width < LIGHTHOUSE_MIN_W or bottom > hull_row(height, 0, lab) - COAL_ROWS - 2:
+    """(left column, top row) of the lighthouse's tower: its rock LIGHTHOUSE_GAP clear rows above the top of the
+    tallest coal pile (COAL_ROWS on lane 0's planks), measured from the tallest pile so the gap holds whatever the
+    queue; or None where it doesn't stand: under LIGHTHOUSE_MIN_W columns, or a harbor too short for its top row to
+    clear the fog's rows (SKY_ROWS: under 15 rows, 16 with labels)."""
+    bottom = hull_row(height, 0, lab) - COAL_ROWS - LIGHTHOUSE_GAP - 1
+    top = bottom - LIGHTHOUSE_ROWS + 1
+    if width < LIGHTHOUSE_MIN_W or top < SKY_ROWS:
         return None
-    return width - LIGHTHOUSE_W, LIGHTHOUSE_TOP
+    return width - LIGHTHOUSE_W, top
 
 
 def reserve_for(width: int, height: int, lab: bool) -> Reserve | None:

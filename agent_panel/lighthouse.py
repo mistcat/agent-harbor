@@ -1,14 +1,14 @@
-"""A lighthouse on its own rock far out, at the top right of the harbor: lit, its beam turning, while the inbox follower
-watches; dark when nothing does (band design, "The sky", item 5). It shows what the header's inbox mark shows
-(`inbox ● watching` / `inbox ○ not watching`), from the same Snapshot fields, and never decides it differently: the
-caller passes a Light built from them, and nothing here reads a heartbeat or the clock.
+"""A lighthouse on its own rock out beyond the quay: lit, its beam turning, while the inbox follower watches; dark
+when nothing does (band design, "The sky", item 5). It shows what the header's inbox mark shows (`inbox ● watching` /
+`inbox ○ not watching`), from the same Snapshot fields, and never decides it differently: the caller passes a Light
+built from them, and nothing here reads a heartbeat or the clock.
 
-Where it stands (lanes.lighthouse_at, the one geometry placement and drawing share): the last LIGHTHOUSE_W columns of
-rows LIGHTHOUSE_TOP on, just under the fog's rows (lanes.SKY_ROWS), with at least a clear row between its rock and the
-tallest coal pile on the pier, so it reads as further out. The lanes whose boats would reach those rows end short of
-the wall while it stands (lanes.reserve_for, passed to sailing.layout and sailing.step), so no boat, label, wake or
-pennant goes under it; the lanes below keep the full width. It needs LIGHTHOUSE_MIN_W columns and 12 rows (13 with
-labels): on a shorter harbor it drops, and with it the strip, before the weather does.
+Where it stands (lanes.lighthouse_at, the one geometry placement and drawing share): the last LIGHTHOUSE_W columns,
+its rock lanes.LIGHTHOUSE_GAP clear rows above the top of the tallest coal pile on the pier, so it reads as further
+out, with clear sky under it however long the queue. The lanes whose boats would reach its rows end short of the wall
+while it stands (lanes.reserve_for, passed to sailing.layout and sailing.step), so no boat, label, wake or pennant
+goes under it; the others keep the full width. It needs LIGHTHOUSE_MIN_W columns and 15 rows (16 with labels), so
+its top row clears the fog's: on a shorter harbor it drops, and with it the strip, before the weather does.
 
 The composer draws it last of everything, cell by cell on blank cells only (weather.blank): it never covers anything.
 Nothing else stands in its strip, so what can take one of its cells is only something passing (a gull, a cannon's
