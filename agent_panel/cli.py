@@ -48,8 +48,10 @@ def main(argv: list[str] | None = None) -> int:
     # Rex says which ships are blocked (agent-session __ships, never autostarting Rex); without it, transcripts only.
     # One Rex event stream per panel (RexLive) stands in for most __ships calls; polling is its fallback.
     # Rex sets REX_BLOCK in every pane, so inside Rex a missing read shows as "no rex" in the header.
+    # It also follows the panel's own session (home=True): closed, the panel goes dormant until an undo brings the
+    # session back or Rex closes it for good (def-13).
     watcher = Fleet(cwd, args.config_dir, pinned=args.session, also_repos=[p.resolve() for p in args.also_repo],
-                    rex=RexLive(RexStatus()), in_rex="REX_BLOCK" in os.environ, progress=Progress())
+                    rex=RexLive(RexStatus(), home=True), in_rex="REX_BLOCK" in os.environ, progress=Progress())
     sounds = players(not args.no_sound)
     try:
         AgentPanelApp(watcher, cwd, sounds["cannon"], captain=not args.no_captain, keep_done=args.keep_done,

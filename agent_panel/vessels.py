@@ -74,16 +74,14 @@ def _signal(b: Boat, text: str, blocked: bool, height: int, width: int, lab: boo
             lift: bool = False, flash: bool = False) -> Signal:
     """Where `text` (zzz, a blocked ship's ⚑kind) goes: the captain calls it above his hat when he is seated (the
     cannon's call-out instead while it flashes), else it flies over the sail (zzz) or from the bow (a flag). `lift`:
-    one row higher, over a storm cloud's bottom row (weather)."""
+    one row higher, over a storm cloud's bottom row (weather). Where the captain's whole call-out of a flag doesn't
+    fit when drawn, draw_boats flies the flag alone."""
     sprite, x0, top = placed(b, frame, height, lab)
     w = len(sprite[0])
     spot = _captain_spot(b, x0, top + len(sprite) - 1, w, width, height) if captain and b.flagship else None
     if spot:
         cx, ctop = spot
-        say = CALL_OUT if flash else text
-        if say.startswith(FLAG) and cx + len(say) > width:
-            say = FLAG  # a blocked flagship's kind that doesn't fit: the flag alone
-        return Signal(cx, ctop - 1 - lift, say, cx, CAPTAIN_W, True)
+        return Signal(cx, ctop - 1 - lift, CALL_OUT if flash else text, cx, CAPTAIN_W, True)
     return Signal(x0 if blocked else x0 + w // 2 + 1, top - 1 - lift, text, x0, w, False)
 
 
@@ -133,16 +131,23 @@ def draw_boats(grid, agents: list[Agent], boats: dict[str, Boat], frame: int, fl
             _draw_captain(grid, b, sig.over_x, hull_y - CAPTAIN_ROWS, captain_pose(agents, flash))
         if a.id in active:
             draw_wake(grid, b, x0, hull_y, len(sprite[0]))
-        if sig.seated:  # the call-out above his hat, whole or not at all
-            if sig.text and sig.y >= 0 and sig.x + len(sig.text) <= width and all(
-                    grid[sig.y][sig.x + i][0] == " " for i in range(len(sig.text))):
-                for i, ch in enumerate(sig.text):
-                    grid[sig.y][sig.x + i] = (ch, "bold red" if sig.text == CALL_OUT
-                                              else FLAG_STYLE if sig.text.startswith(FLAG) else "grey50")
+        if sig.seated:  # the call-out above his hat, whole or not at all; a flag's falls back to the flag alone
+            say = sig.text
+            if say.startswith(FLAG) and not _clear(grid, sig.x, sig.y, len(say)):
+                say = FLAG  # its kind runs into something (its own mast, another boat, the edge): the flag alone
+            if say and _clear(grid, sig.x, sig.y, len(say)):
+                for i, ch in enumerate(say):
+                    grid[sig.y][sig.x + i] = (ch, "bold red" if say == CALL_OUT
+                                              else FLAG_STYLE if say.startswith(FLAG) else "grey50")
         elif sig.text:  # zzz over an anchored boat's sail, or a blocked ship's flag from its bow
             for i, ch in enumerate(sig.text):
                 if 0 <= sig.y < height - 1 and 0 <= sig.x + i < width and grid[sig.y][sig.x + i][0] == " ":
                     grid[sig.y][sig.x + i] = (ch, FLAG_STYLE if blocked else "grey50")
+
+
+def _clear(grid, x: int, y: int, n: int) -> bool:
+    """Whether the `n` cells from (x, y) are all on the grid and blank."""
+    return 0 <= y and 0 <= x and x + n <= len(grid[0]) and all(grid[y][x + i][0] == " " for i in range(n))
 
 
 def _draw_captain(grid, b: Boat, cx: int, top: int, pose: str) -> None:

@@ -20,6 +20,7 @@ from agent_panel.gulls import Flock
 from agent_panel.harbor import render_harbor
 from agent_panel.pennants import Hoists, ranks_from, trusted
 from agent_panel.lanes import labelled
+from agent_panel.lighthouse import Beam, Light, reserve_for
 from agent_panel.weather import Lightning, Weather
 from agent_panel.sailing import KEEP_DONE_S, Boat, flagship_boat, layout, retire, step
 from agent_panel.model import Agent
@@ -27,6 +28,7 @@ from agent_panel.fleet import Fleet
 from agent_panel.session import Snapshot, Watcher
 from agent_panel.sound import Attention, Boomer, FleetCalls, LoudClock
 from agent_panel.rexstatus import REX_LATE_S, STALE_S
+from agent_panel.rexstream import DORMANT, ENDED, HERE
 from agent_panel.tree import cut, fmt_age, render_tree, table_rows
 
 POLL_S = 0.5
@@ -36,6 +38,17 @@ SIDE_BY_SIDE_W = 90  # the band's Your turn and ship's log sit side by side from
 
 def fps_for(agents: list[Agent]) -> float:
     return 10 if any(a.status == "running" for a in agents) else 2
+
+
+def lighthouse(snap: Snapshot | None, turn: int) -> Light | None:
+    """The harbor's lighthouse for this snapshot: there exactly when the snapshot carries the header's inbox mark
+    (Snapshot.inbox_watching is not None, which only a controller's panel reads), lit when the mark says watching,
+    its beam dimmer on a fallback detector (statefiles.DIM_DETECTORS; the header names every detector in its hint).
+    `turn`: how far the beam has turned, in tenths of a second (the panel's lighthouse.Beam); it never asks for a
+    faster tick."""
+    if snap is None or snap.inbox_watching is None:
+        return None
+    return Light(snap.inbox_watching is True, snap.inbox_detector, turn)
 
 
 def tree_max_lines(height: int) -> int | None:
@@ -209,6 +222,7 @@ class AgentPanelApp(App):
         self.ships_log = ShipsLog()  # the band's right half: fed each fresh snapshot
         self.flock = Flock()  # the gulls: one from each ship the log sees check in, to the flagship's mast
         self.hoists = Hoists()  # the rank pennants running up, as ships come into Up next's top three
+        self.beam = Beam()  # the lighthouse's turn: moved on by the ticks only, never by a poll's paint
 
     def compose(self) -> ComposeResult:
         yield Static("agent-panel", id="header")
@@ -224,9 +238,9 @@ class AgentPanelApp(App):
         yield Static("", id="harbor")
 
     def on_mount(self) -> None:
+        self._timer = self.set_interval(1 / self._fps, self.tick)  # first: a poll that finds it unset starts one
         self.poll()
         self.set_interval(POLL_S, self.poll)
-        self._timer = self.set_interval(1 / self._fps, self.tick)
 
     def on_unmount(self) -> None:
         """The panel is closing: stop its Rex event stream child (RexLive), if it has one."""
@@ -238,6 +252,8 @@ class AgentPanelApp(App):
                 pass
 
     def poll(self) -> None:
+        if not self.home():
+            return
         fresh = False
         try:
             self.snapshot = self.watcher.poll() if self.watcher else None
@@ -264,6 +280,23 @@ class AgentPanelApp(App):
         self.set_fps(10 if self.shots or self.flash or self.flock.busy() or self.hoists.busy(self.frame)
                      or self.lightning.busy(time.monotonic(), 1 / self._fps)
                      else fps_for(self.snapshot.agents) if self.snapshot else 2)
+
+    def home(self) -> bool:
+        """Whether this poll goes ahead (def-13). The panel's own Rex session closed: dormant, it neither polls nor
+        draws (Fleet.home_state stops the stream child and checks now and then for an undo) until the session comes
+        back, and it exits once Rex holds it longer than it ever does."""
+        state = self.watcher.home_state() if isinstance(self.watcher, Fleet) else HERE
+        if state == ENDED:
+            self.exit()  # on_unmount stops the stream child
+            return False
+        if state == DORMANT:
+            if self._timer is not None:
+                self._timer.stop()
+                self._timer = None
+            return False
+        if self._timer is None and self.is_running:
+            self._timer = self.set_interval(1 / self._fps, self.tick)
+        return True
 
     def set_fps(self, fps: float) -> None:
         if fps != self._fps and self._timer is not None:
@@ -304,6 +337,7 @@ class AgentPanelApp(App):
         now = time.monotonic()
         self._dt, self._last_tick = now - self._last_tick, now
         self.frame += 1
+        self.beam.tick(self._fps)
         self.shots = advance(self.shots)
         self.flock.age()  # here only: paint also runs from poll
         self._lit = self.lightning.frame(now)
@@ -428,17 +462,19 @@ class AgentPanelApp(App):
             self.flock.clear()  # gulls and check-ins no one could see: none of them shows up later
             return
         width = self.size.width
-        self.boats, _ = layout(agents, width, rows, self.boats)
-        step(self.boats, agents, self._dt, width)
-        self.hoists.update(ranks, self.frame, good)  # a ship new to the top three, or at a new rank: its pennant runs
         lab = labelled(agents, width, rows)
+        light = lighthouse(self.snapshot, self.beam.tenths)
+        reserve = reserve_for(agents, width, rows, lab) if light is not None else None  # its strip
+        self.boats, _ = layout(agents, width, rows, self.boats, reserve)
+        step(self.boats, agents, self._dt, width, reserve)
+        self.hoists.update(ranks, self.frame, good)  # a ship new to the top three, or at a new rank: its pennant runs
         # After the boats move: launched from, and perched by, the masts as this frame draws them.
         self.flock.repoint(agents, self.boats, width, rows, lab, self.frame, self.captain)
         snap = self.snapshot
         weather = Weather(hour=local_hour(), fog=snap is not None and rex_stale(snap), lit=self._lit)
         self._show(harbor, render_harbor(agents, self.boats, width, rows, self.frame, self.shots, self.flash > 0,
                                          self.captain, coal, weather=weather, gulls=self.flock.gulls, lab=lab,
-                                         ranks=ranks, hoists=self.hoists))
+                                         ranks=ranks, hoists=self.hoists, lighthouse=light))
 
     def _show(self, widget: Static, text: Text) -> None:
         if self._shown.get(widget.id) != text:

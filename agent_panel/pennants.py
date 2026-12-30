@@ -7,8 +7,8 @@ A pennant is two small triangles pointing astern (◂◂ on a boat sailing right
 tip of its stern's upcurve: outside its stern, one row above the hull, so above the wake, which runs on the hull row.
 Every rank flies it in the same place and shape; only the colour differs. It takes no room in a boat's footprint, so
 a rank appearing, changing or leaving never moves a boat; the layout keeps lanes.WALL columns of water at each
-wall a stern can face, so a ship there still has room astern. The composer draws it last of everything in the harbor
-(after the weather and the gulls), whole or not at all, on blank cells only (weather.blank): it never covers a boat,
+wall a stern can face, so a ship there still has room astern. The composer draws it after everything in the harbor
+but the lighthouse (after the weather and the gulls), whole or not at all, on blank cells only (weather.blank): it never covers a boat,
 label, wake, signal, cloud, fog, sun, gull, shot or count, and nothing drawn before it is decided with it. Where any
 of its cells is taken (a neighbour close astern, a passing gull) or off the harbor, it is hidden that frame.
 

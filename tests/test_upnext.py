@@ -114,6 +114,11 @@ def test_available_is_seam_5s_rule():
     assert available(agents) == 1
 
 
+def test_a_ship_whose_claude_exited_is_not_available():
+    """def-10: an open, idle session whose Claude has exited can't take new work."""
+    assert available([ship("a1", "idle"), ship("a2", "idle", claude_gone=True)]) == 1
+
+
 def test_nudge_and_feed_hint_per_source():
     gh = {"type": "gh-project", "name": "GitHub Project acme/7", "project": "acme/7", "filter": "List=Focus"}
     assert nudge(view(source=ROADMAP), 2) == ("Up next is empty while 2 agents are idle · add a row near the top of "

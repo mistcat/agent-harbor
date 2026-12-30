@@ -42,9 +42,10 @@ def unknown(view: UpNextView) -> bool:
 
 
 def available(agents: list[Agent]) -> int:
-    """How many agents are idle and available for work (seam 5's whole rule)."""
+    """How many agents are idle and available for work (seam 5's whole rule, plus def-10: a session whose Claude has
+    exited can't take new work)."""
     return sum(1 for a in roots(agents) if a.rex_open is True and a.status == "idle" and a.state_from != "none"
-               and a.rex_state != "error")
+               and a.rex_state != "error" and not a.claude_gone)
 
 
 def open_items(view: UpNextView) -> list[dict]:

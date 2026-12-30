@@ -263,8 +263,8 @@ def test_weather_never_changes_a_drawn_cell_of_a_lifted_harbor():
 
 def test_the_lift_moves_only_call_outs_and_keeps_them_whole():
     """The lift changes nothing but the lifted ships' call-outs, and never clips one: every call-out the harbor shows
-    unlifted, it shows whole lifted. (It can show more: a flagship galleon's call-out, dropped where its mast top
-    takes the row, clears the mast one row up.)"""
+    unlifted, it shows whole lifted. (It can show more: a flagship galleon's call-out, cut to its flag where its mast
+    top takes the row, clears the mast one row up.)"""
     from agent_panel.vessels import FLAG_STYLE
     moved = 0
     for agents, w, h, frame in lift_scenes():

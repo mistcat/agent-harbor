@@ -1,6 +1,8 @@
 """The harbor's map, in cells: its lanes, the dock's footprint at the right end of lane 0, the label rows, and where a
 boat sits this frame. Numbers only, no drawing, so every part of the harbor (and anything drawn over it later) can
 find a boat's rows without importing the code that draws it."""
+from dataclasses import dataclass, field
+
 from agent_panel.model import Agent
 
 LANE_H = 7  # tallest sprite plus a row of clear water above it
@@ -54,9 +56,32 @@ def dock_x(width: int) -> int:
     return width - (PILE_W + PILE_STEP * (cards - 1) + 1 + pier) if cards else width
 
 
-def lane_width(lane: int, width: int) -> int:
-    """Where a lane's open water ends: lane 0 at the dock. It starts at WALL."""
-    return dock_x(width) if lane == 0 else width
+SKY_ROWS = 2  # the top rows of the harbor, which fog fills (weather)
+
+
+@dataclass(frozen=True)
+class Reserve:
+    """The lighthouse's strip (lighthouse.reserve_for): `cols` columns at the right wall, given up by `lanes`, so no
+    boat there draws past the strip's edge. `spans`: for a ship whose drawing is wider than its footprint (a blocked
+    ship's flag, from its sprite's left edge), the columns it draws from its x; in a covered lane its right limit
+    keeps that whole width clear of the strip."""
+    cols: int
+    lanes: frozenset[int]
+    spans: dict[str, int] = field(default_factory=dict)
+
+    def span(self, lane: int, agent_id: str, w: int, lane_w: int) -> int:
+        """The width boat `agent_id` (footprint `w`) keeps inside lane `lane` (open water `lane_w` wide): its drawn
+        width in a covered lane, at most the lane; its footprint elsewhere."""
+        if lane not in self.lanes:
+            return w
+        return max(w, min(self.spans.get(agent_id, w), lane_w))
+
+
+def lane_width(lane: int, width: int, reserve: Reserve | None = None) -> int:
+    """Where a lane's open water ends: lane 0 at the dock, a lane the lighthouse's strip covers (`reserve`) short of
+    it, any other at the wall. It starts at WALL. The one right limit: sailing.bounds() keeps a boat inside it."""
+    end = dock_x(width) if lane == 0 else width
+    return min(end, width - reserve.cols) if reserve is not None and lane in reserve.lanes else end
 
 
 BOB_PERIOD = 4  # frames a boat holds each bob height: every boat flips at once, every BOB_PERIOD frames

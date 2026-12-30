@@ -963,6 +963,59 @@ def test_a_blocked_flagship_keeps_its_flag_when_the_kind_does_not_fit():
     assert FLAG in text and "permission" not in text
 
 
+def galleon_call_out_frame(kind, direction, frame=0, weather=None):
+    """A blocked flagship galleon alone in a 60x14 harbor, captain at its stern: (harbor rows, its boat)."""
+    from agent_panel.harbor import compose_harbor
+    ags = [ag("main", None, 0, "main", burn=900_000, status="blocked", blocked_kind=kind)]
+    boats, _ = layout(ags, 60, 14, {})
+    boats["main"].x, boats["main"].direction = 20.0, direction
+    grid = compose_harbor(ags, boats, 60, 14, frame, flash=False, captain=True, weather=weather)
+    return ["".join(c[0] for c in row) for row in grid], boats["main"]
+
+
+def test_a_blocked_flagship_galleon_always_shows_its_flag():
+    """def-15: the call-out above the captain's hat sits in the galleon's top row, where its mast top is. Sailing
+    right, the kind runs into the mast: the call-out is cut to the flag alone rather than dropped, with no weather
+    to lift it. Sailing left, it runs away from the mast and shows whole."""
+    from agent_panel.vessels import FLAG
+    for kind in ("permission", "question", "blocked"):
+        for frame in (0, 4):
+            right, _ = galleon_call_out_frame(kind, 1, frame)
+            assert sum(line.count(FLAG) for line in right) == 1, (kind, frame, right)
+            assert "▲" in "".join(right)  # the mast top is still drawn
+            left, _ = galleon_call_out_frame(kind, -1, frame)
+            assert sum(line.count(f"{FLAG}{kind}") for line in left) == 1, (kind, frame, left)
+
+
+def test_a_blocked_flagship_galleon_call_out_is_whole_when_it_clears_the_mast():
+    """A kind short enough to stop before the mast keeps its words."""
+    from agent_panel.vessels import FLAG
+    right, _ = galleon_call_out_frame("ask", 1)
+    assert sum(line.count(f"{FLAG}ask") for line in right) == 1
+
+
+def test_a_blocked_flagship_flies_its_flag_alone_where_another_boat_takes_the_call_out_row():
+    """Anything in the way of the whole call-out (here another ship's mast tip, mid-bob, in the row above the
+    captain's hat) leaves the flag alone on its blank cell, instead of nothing."""
+    from agent_panel.harbor import compose_harbor
+    from agent_panel.vessels import FLAG, placed, signal_at
+    ags = [ag("main", None, 0, "main", burn=1, status="blocked", blocked_kind="permission"),
+           ag("w/main", None, 0, "alpha", burn=900_000, status="running", ship="w")]
+    boats, _ = layout(ags, 60, 14, {})
+    main, other = boats["main"], boats["w/main"]
+    main.x, main.direction = 30.0, -1  # sailing left: the call-out runs from the stern over open water
+    other.lane, other.direction = main.lane, 1
+    frame = 4  # the other ship's bob takes its mast tip up into the call-out's row
+    sig = signal_at(main, ags[0], 14, 60, True, frame)
+    sprite, _, top = placed(other, frame, 14, True)
+    row = sprite[sig.y - top]  # the other ship's sprite row in the call-out's row
+    col = next(i for i, ch in enumerate(row) if ch != " ")
+    other.x = float(sig.x + 4 - col)  # its first drawn cell lands under the call-out's 5th cell
+    rows = ["".join(c[0] for c in r) for r in compose_harbor(ags, boats, 60, 14, frame)]
+    assert rows[sig.y][sig.x] == FLAG and rows[sig.y][sig.x + 4] == row[col]
+    assert "permission" not in "".join(rows)
+
+
 def test_a_blocked_ship_keeps_its_flag_while_a_subagent_of_its_runs():
     from agent_panel.vessels import FLAG
     for flagship in (True, False):

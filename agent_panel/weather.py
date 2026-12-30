@@ -5,9 +5,9 @@ or moon by the clock.
 
 Pure: the caller passes the hour and which clouds are lit; nothing here reads the time. Weather is decoration, so it
 is the first thing to go: below WEATHER_MIN_ROWS rows the harbor shows none of it. Of the drawing modules it imports
-only vessels.signal_at, for where a ship's signal is drawn, and of them only gulls and pennants import from it
-(`blank`, the blank-cell test they are drawn with too). The composer (harbor) and the panel (app) import it as
-well."""
+only vessels.signal_at, for where a ship's signal is drawn, and of them only gulls, pennants and the lighthouse import
+from it (`blank`, the blank-cell test they are drawn with too). The composer (harbor) and the panel (app) import it as
+well. SKY_ROWS, the fog's rows, lives in lanes, beside the lighthouse's rows under them."""
 from dataclasses import dataclass, field
 
 from rich.cells import cell_len
@@ -15,13 +15,12 @@ from rich.cells import cell_len
 from agent_panel.band import MIN_HARBOR_ROWS
 from agent_panel.effects import FLASH_FRAMES
 from agent_panel.fleetevents import Events
-from agent_panel.lanes import BOB_PERIOD, LANE_H, hull_row, lane_count
+from agent_panel.lanes import BOB_PERIOD, LANE_H, SKY_ROWS, hull_row, lane_count
 from agent_panel.model import Agent
 from agent_panel.sailing import Boat, lane_clear
 from agent_panel.sky import WAKE
 from agent_panel.vessels import Signal, signal_at
 
-SKY_ROWS = 2  # the top rows of the harbor that fog fills
 WEATHER_MIN_ROWS = MIN_HARBOR_ROWS + SKY_ROWS  # a shorter harbor drops all weather (the composer's one gate)
 LIGHTNING_EVERY_S = 15.0  # a storm flashes again this often, as long as its ship stays blocked
 BOB_FRAMES = (0, BOB_PERIOD)  # two frames a bob apart: every boat at both its heights
@@ -143,10 +142,10 @@ def cloud_at(b: Boat, a: Agent, height: int, width: int, lab: bool, frame: int =
     as the signal does. `raised`: the signal is one row up, so the cloud is too, and its bottom row takes the
     signal's usual row."""
     sig = signal_at(b, a, height, width, lab, frame, captain, raised)
-    return _cloud_x(sig), sig.y - 1
+    return cloud_x(sig), sig.y - 1
 
 
-def _cloud_x(sig: Signal) -> int:
+def cloud_x(sig: Signal) -> int:
     """The cloud's left column: centred on what the signal flies over (the sprite, or the captain)."""
     return sig.over_x + sig.over_w // 2 - len(CLOUD) // 2
 
@@ -180,7 +179,7 @@ def raised_ids(agents: list[Agent], boats: dict[str, Boat], height: int, width: 
             out.add(a.id)
             continue
         # The flag's columns and the cloud's, padded by a wake each side: clear of every boat in the lane above?
-        x = _cloud_x(sig)
+        x = cloud_x(sig)
         left = min(x, sig.x) - len(WAKE)
         right = max(x + len(CLOUD), sig.x + len(sig.text)) + len(WAKE)
         if lane_clear(left, right - left, b.lane + 1, boats.values()):

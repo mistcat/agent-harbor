@@ -831,3 +831,281 @@ def test_the_exit_code_survives_the_snapshots_after_the_exit(tmp_path):
     clock.tick(RESNAP_MIN_S)
     a = next(a for a in fleet.poll().agents if a.label == "alpha")
     assert (a.claude_gone, a.exit_code) == (False, None)
+
+
+# ---- def-13: the panel's own session closed by hand (dormant until an undo, or until Rex closes it) ----
+
+HOME_SID, BLOCK = "session:home", "block:pane"
+
+
+class Whoami:
+    """A fake `rex whoami --json`: `answer` is the session id it reports, None for a session closed but held (Rex
+    answers without one), or False for a Rex that doesn't answer."""
+
+    def __init__(self, answer=HOME_SID):
+        self.answer, self.calls = answer, 0
+
+    def __call__(self, argv, **kw):
+        assert argv[1:] == ["--autostart=false", "whoami", "--json"] and kw["timeout"] > 0
+        self.calls += 1
+        if self.answer is False:
+            return subprocess.CompletedProcess(argv, 1, "", "no server")
+        d = {"instance_id": "i", "pid": 1}
+        if self.answer is not None:
+            d.update(session_id=self.answer, block_id=BLOCK)
+        return subprocess.CompletedProcess(argv, 0, json.dumps(d), "")
+
+
+def home_for(clock, who, env=None):
+    from agent_panel.rexstream import Home
+    return Home("/x/rex", env={"REX_BLOCK": BLOCK} if env is None else env, run=who, background=False, clock=clock)
+
+
+def live_home(tmp_path, answer=HOME_SID):
+    root, _, run, clock, live = make(tmp_path)
+    who = Whoami(answer)
+    live.home = home_for(clock, who)
+    return root, run, clock, live, who
+
+
+def test_whoami_reads_the_session_or_says_rex_holds_it_or_did_not_answer():
+    from agent_panel.rexstream import whoami
+    assert whoami("/x/rex", {}, Whoami()) == (True, HOME_SID)
+    assert whoami("/x/rex", {}, Whoami(None)) == (True, None)  # closed, held for an undo
+    assert whoami("/x/rex", {}, Whoami(False)) == (False, None)
+    for out in ("not json", "[]", '{"session_id": "s"}'):  # no instance_id: not Rex's answer
+        assert whoami("/x/rex", {}, lambda argv, **kw: subprocess.CompletedProcess(argv, 0, out, "")) == (False, None)
+
+    def boom(argv, **kw):
+        raise subprocess.TimeoutExpired(argv, 3)
+    assert whoami("/x/rex", {}, boom) == (False, None)
+
+
+def test_home_is_looked_up_off_the_first_read_and_retried_until_known(tmp_path):
+    from agent_panel.rexstream import HOME_RETRY_S
+    root, run, clock, live, who = live_home(tmp_path, answer=False)
+    live.read(root)
+    assert who.calls == 1 and live.home.sid is None
+    clock.tick(1)
+    live.read(root)
+    assert who.calls == 1  # not before HOME_RETRY_S
+    who.answer = HOME_SID
+    FakeStream.made[0].push({"t": "hello", "v": 1})
+    live.read(root)
+    assert who.calls == 2 and live.home.sid == HOME_SID  # a hello asks at once
+    for _ in range(4):
+        clock.tick(HOME_RETRY_S)
+        FakeStream.made[0].push({"t": "hb"})
+        live.read(root)
+    assert who.calls == 2  # known, and the stream is live: the stream will say
+
+
+def test_home_is_never_asked_outside_a_rex_pane(tmp_path):
+    root, _, run, clock, live = make(tmp_path)
+    who = Whoami()
+    live.home = home_for(clock, who, env={})
+    live.read(root)
+    assert who.calls == 0 and live.home_state() == "here"
+
+
+def test_the_cli_follows_its_own_session(monkeypatch):
+    from agent_panel import cli
+    from agent_panel.rexstream import Home
+    seen = {}
+
+    class App:
+        def __init__(self, watcher, *a, **kw):
+            seen["rex"] = watcher.rex
+
+        def run(self):
+            pass
+
+    monkeypatch.setattr("agent_panel.app.AgentPanelApp", App)
+    cli.main(["--no-sound"])
+    assert isinstance(seen["rex"].home, Home) and seen["rex"].home.active is False  # no rex in tests: never asked
+
+
+def test_its_own_session_closed_makes_the_panel_dormant_and_an_undo_wakes_it(tmp_path):
+    """The stream's destroyed line for its own session (another session's doesn't count): dormant, the stream child
+    is stopped and none restarts; whoami every DORMANT_CHECK_S; the session back (an undo) wakes it, with a new
+    stream at once and a fresh __ships read."""
+    from agent_panel.rexstream import DORMANT_CHECK_S
+    root, run, clock, live, who = live_home(tmp_path)
+    live.read(root)
+    stream = FakeStream.made[0]
+    stream.push({"t": "hello", "v": 1})
+    live.read(root)
+    assert live.home.sid == HOME_SID and live.mode == "stream"
+    stream.push({"t": "session", "sid": "session:other", "what": "destroyed"},
+                {"t": "session", "sid": HOME_SID, "what": "label"})
+    live.read(root)
+    assert live.home_state() == "here"
+    stream.push({"t": "session", "sid": HOME_SID, "what": "destroyed"})
+    live.read(root)
+    who.answer = None  # Rex holds the session: whoami answers without it
+    assert live.home_state() == "dormant" and stream.stopped and live.mode == "poll"
+    calls = who.calls
+    for _ in range(2):  # a whoami every DORMANT_CHECK_S, however often it is looked at
+        clock.tick(DORMANT_CHECK_S)
+        assert live.home_state() == "dormant" and live.home_state() == "dormant" and who.calls == calls + 1
+        calls = who.calls
+    assert len(FakeStream.made) == 1  # no read restarts the stream while dormant
+    who.answer = HOME_SID  # undone
+    clock.tick(DORMANT_CHECK_S)
+    assert live.home_state() == "dormant"  # this check brings it back...
+    assert live.home_state() == "here"  # ...and the next look wakes it up
+    before = ships_calls(run)
+    live.read(root)
+    assert len(FakeStream.made) == 2 and ships_calls(run) == before + 1
+
+
+def test_a_dormant_panel_ends_once_rex_held_it_longer_than_it_ever_does(tmp_path):
+    from agent_panel.rexstream import HOME_GRACE_S, MAX_HOLD_S
+    root, run, clock, live, who = live_home(tmp_path)
+    live.read(root)
+    FakeStream.made[0].push({"t": "hello", "v": 1}, {"t": "session", "sid": HOME_SID, "what": "destroyed"})
+    live.read(root)
+    who.answer = None
+    assert live.home_state() == "dormant"
+    clock.tick(MAX_HOLD_S + HOME_GRACE_S - 1)
+    assert live.home_state() == "dormant"
+    clock.tick(2)
+    assert live.home_state() == "ended"
+
+
+def test_without_a_stream_a_read_finds_its_session_gone(tmp_path):
+    """No live stream (never started, or failed): the read that checks the session (whoami, every HOME_CHECK_S)
+    sees it gone, as the destroyed line would say."""
+    from agent_panel.rexstream import HOME_CHECK_S
+    root, _, run, clock, live = make(tmp_path, rex=None)  # no stream at all: polling only
+    who = Whoami()
+    live.home = home_for(clock, who)
+    live.read(root)
+    assert live.home.sid == HOME_SID and live.mode == "poll"
+    who.answer = None
+    clock.tick(HOME_CHECK_S - 1)
+    live.read(root)
+    assert live.home_state() == "here"
+    clock.tick(1)
+    live.read(root)
+    assert live.home_state() == "dormant"
+
+
+def test_a_rex_that_does_not_answer_never_makes_it_dormant(tmp_path):
+    from agent_panel.rexstream import HOME_CHECK_S
+    root, _, run, clock, live = make(tmp_path, rex=None)
+    who = Whoami()
+    live.home = home_for(clock, who)
+    live.read(root)
+    who.answer = False
+    for _ in range(5):
+        clock.tick(HOME_CHECK_S)
+        live.read(root)
+    assert live.home_state() == "here"
+
+
+def test_an_answer_from_before_the_close_does_not_wake_it(tmp_path):
+    """A whoami that started before the destroyed line can still name the session: it doesn't undo the close."""
+    from agent_panel.rexstream import Home
+    clock = Clock()
+
+    def run(argv, **kw):
+        home.destroyed(HOME_SID)  # the close lands while this whoami runs
+        return Whoami()(argv, **kw)
+    home = Home("/x/rex", env={"REX_BLOCK": BLOCK}, run=run, background=False, clock=clock)
+    home.sid = HOME_SID
+    clock.tick(1)
+    home.ask(0)
+    assert home.state() == "dormant"
+
+
+def fleet_app(state):
+    from agent_panel.fleet import Fleet
+
+    class Rex:
+        stopped = []
+
+        def stop(self):
+            Rex.stopped.append(True)
+
+    class Panel(Fleet):  # the app's contract: Fleet.home_state and poll
+        def __init__(self):
+            self.rex, self.polls = Rex(), 0
+
+        def home_state(self):
+            return state[0]
+
+        def poll(self, now=None):
+            self.polls += 1
+            return None
+    return Panel(), Rex.stopped
+
+
+def test_the_panel_sleeps_while_its_session_is_closed_and_wakes_on_an_undo():
+    import asyncio
+    from agent_panel.app import AgentPanelApp
+    state = ["here"]
+    w, stopped = fleet_app(state)
+
+    async def go():
+        app = AgentPanelApp(w, Path("/proj/demo"))
+        async with app.run_test(size=(60, 20)) as pilot:
+            await pilot.pause(0.6)
+            assert w.polls >= 1 and app._timer is not None
+            state[0] = "dormant"
+            await pilot.pause(0.6)
+            polls, frame = w.polls, app.frame
+            await pilot.pause(1.2)
+            assert app.is_running and w.polls == polls and app.frame == frame and app._timer is None
+            state[0] = "here"
+            deadline = time.monotonic() + WAIT_S
+            while w.polls == polls and time.monotonic() < deadline:
+                await pilot.pause(0.1)
+            assert w.polls > polls and app._timer is not None
+    asyncio.run(go())
+
+
+def test_the_panel_exits_once_its_session_is_gone_for_good():
+    import asyncio
+    from agent_panel.app import AgentPanelApp
+    state = ["here"]
+    w, stopped = fleet_app(state)
+
+    async def go():
+        app = AgentPanelApp(w, Path("/proj/demo"))
+        async with app.run_test(size=(60, 20)) as pilot:
+            await pilot.pause(0.6)
+            assert app.is_running
+            state[0] = "ended"
+            deadline = time.monotonic() + WAIT_S
+            while app.is_running and time.monotonic() < deadline:
+                await pilot.pause(0.1)
+            assert not app.is_running
+    asyncio.run(go())
+    assert stopped
+
+
+def test_a_rexlive_without_home_never_looks_its_session_up(tmp_path, monkeypatch):
+    """The inbox follower's block feed (`agent-panel __blockfeed`) builds its RexLive without `home`: no `whoami`, and
+    never dormant or ended, so it doesn't pay for the lookup or inherit the panel's exit."""
+    import agent_panel.rexstream as rexstream
+
+    def no_whoami(*a, **kw):
+        raise AssertionError("whoami asked without home")
+    monkeypatch.setattr(rexstream, "whoami", no_whoami)
+    root, _, run, clock, live = make(tmp_path)
+    assert live.home is None
+    for _ in range(3):
+        live.read(root)
+        FakeStream.made[0].push({"t": "hello", "v": 1}, {"t": "session", "sid": HOME_SID, "what": "destroyed"})
+        clock.tick(20)
+    assert live.home_state() == "here"
+
+
+def test_the_block_feed_returns_before_the_panel_builds_its_home(monkeypatch):
+    from agent_panel import cli
+    import agent_panel.rexstream as rexstream
+    built = []
+    monkeypatch.setattr(rexstream, "Home", lambda *a, **kw: built.append(True))
+    monkeypatch.setattr("agent_panel.blockfeed.main", lambda argv: 0)
+    assert cli.main(["__blockfeed"]) == 0 and built == []

@@ -47,6 +47,93 @@ def find_rex() -> str | None:
     return shutil.which("rex")
 
 
+WHOAMI_TIMEOUT_S = 3.0
+HOME_RETRY_S = 5.0  # an unknown home session is asked for again this often (and at once on a stream hello)
+HOME_CHECK_S = 10.0  # without a live stream, the home session is checked this often (the stream says it at once)
+DORMANT_CHECK_S = 5.0  # a dormant panel asks this often whether its session came back
+MAX_HOLD_S = 600.0  # Rex holds a session closed by hand at most this long before closing it for good
+HOME_GRACE_S = 60.0  # dormant past MAX_HOLD_S and this, the panel ends itself (Rex normally ends it first)
+HERE, DORMANT, ENDED = "here", "dormant", "ended"
+
+
+def whoami(rex: str, env=None, run: Callable[..., subprocess.CompletedProcess] = subprocess.run
+           ) -> tuple[bool, str | None]:
+    """(whether Rex answered, the session holding this pane's block) from `rex --autostart=false whoami --json`.
+    Rex answers without a session_id while the pane's session is closed but held for an undo, and with it again
+    once the close is undone; (False, None) when it doesn't answer at all."""
+    try:
+        r = run([rex, "--autostart=false", "whoami", "--json"], stdin=subprocess.DEVNULL, capture_output=True,
+                text=True, timeout=WHOAMI_TIMEOUT_S, env=os.environ if env is None else env)
+        d = json.loads(r.stdout) if r.returncode == 0 else None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False, None
+    if not isinstance(d, dict) or "instance_id" not in d:
+        return False, None
+    sid = d.get("session_id")
+    return True, sid if isinstance(sid, str) and sid else None
+
+
+class Home:
+    """The panel's own Rex session (def-13): found with `whoami`, on a helper thread so it never waits on the
+    drawing thread, and asked again until it is known. A session closed by hand is held, hidden and still running,
+    for up to MAX_HOLD_S so the close can be undone; `session_destroyed` goes out at once, and `whoami` answers
+    without the session until an undo brings it back. `state()`: HERE, DORMANT (closed, maybe held: since when,
+    in `gone_at`) or ENDED (held longer than Rex ever holds). Only a positive answer makes it DORMANT: a Rex that
+    doesn't answer changes nothing. Outside a Rex pane (no REX_BLOCK) or without a `rex`, it is never asked."""
+
+    def __init__(self, rex: str | None, env=None, run: Callable[..., subprocess.CompletedProcess] = subprocess.run,
+                 background: bool = True, clock: Callable[[], float] = time.monotonic):
+        self.rex, self.env, self._run, self.background, self.clock = rex, env, run, background, clock
+        self.sid: str | None = None
+        self.gone_at: float | None = None
+        self._busy = False
+        self._asked_at = -math.inf
+        self._lock = threading.Lock()
+
+    @property
+    def active(self) -> bool:
+        return bool(self.rex) and bool((os.environ if self.env is None else self.env).get("REX_BLOCK"))
+
+    def ask(self, every: float, now: float | None = None) -> None:
+        """A `whoami` now, unless one runs or the last was asked for less than `every` seconds ago (0: now)."""
+        if not self.active:
+            return
+        now = self.clock() if now is None else now
+        with self._lock:
+            if self._busy or now - self._asked_at < every:
+                return
+            self._busy, self._asked_at = True, now
+        if self.background:
+            threading.Thread(target=self._probe, args=(now,), daemon=True).start()
+        else:
+            self._probe(now)
+
+    def _probe(self, started: float) -> None:
+        answered, sid = False, None
+        try:
+            answered, sid = whoami(self.rex, self.env, self._run)
+        finally:
+            with self._lock:
+                self._busy = False
+                if answered and sid is not None:
+                    if self.gone_at is None or started > self.gone_at:  # not an answer from before the close
+                        self.sid, self.gone_at = sid, None
+                elif answered and self.sid is not None and self.gone_at is None:
+                    self.gone_at = self.clock()
+
+    def destroyed(self, sid) -> None:
+        """The stream says session `sid` was destroyed."""
+        with self._lock:
+            if sid is not None and sid == self.sid and self.gone_at is None:
+                self.gone_at = self.clock()
+
+    def state(self) -> str:
+        with self._lock:
+            if self.gone_at is None:
+                return HERE
+            return ENDED if self.clock() - self.gone_at > MAX_HOLD_S + HOME_GRACE_S else DORMANT
+
+
 def watch_argv(rex: str) -> list[str]:
     return [rex, "--autostart=false", "do", "--all", os.path.realpath(WATCH_LUA)]
 
@@ -136,9 +223,13 @@ class RexLive:
     """See the module docstring. `mode` is "stream" (live), "starting" (a child that hasn't said hello) or "poll"."""
 
     def __init__(self, status: RexStatus, rex: str | None = "", stream: Callable[..., Stream] = Stream,
-                 clock: Callable[[], float] = time.monotonic):
+                 clock: Callable[[], float] = time.monotonic, home: "Home | bool | None" = None):
         self.status = status
         self.rex = find_rex() if rex == "" else rex
+        # The panel's own Rex session (def-13): True builds one on this RexLive's `rex`. While it is closed the
+        # panel is dormant: no stream child, no reads (home_state).
+        self.home = Home(self.rex, clock=clock) if home is True else home or None
+        self._dormant = False
         self._make = stream
         self.clock = clock
         self.mode = "poll"
@@ -163,6 +254,11 @@ class RexLive:
         r = self._roots.setdefault(root, _Root())
         now = self.clock()
         self._tick(now)
+        if self.home is not None:  # unknown: until it is known; else, without a live stream, now and then
+            if self.home.sid is None:
+                self.home.ask(HOME_RETRY_S)
+            elif self.mode != "stream":
+                self.home.ask(HOME_CHECK_S)
         if self.mode == "stream":
             # A fleet change re-reads at most once per RESNAP_MIN_S, and never more often than this panel would poll
             # (an agent's panel: every 10 s), so a busy Tests tab can't make the stream busier than polling.
@@ -220,6 +316,29 @@ class RexLive:
             self._stream = None
         self.mode = "poll"
         self._retry_at = math.inf
+
+    def home_state(self) -> str:
+        """HERE, DORMANT or ENDED (Home.state). Going dormant stops the stream child and takes no reads; a dormant
+        panel asks every DORMANT_CHECK_S whether its session came back, and waking up starts the stream again at
+        once, with a fresh snapshot of every root. Without a Home, always HERE."""
+        if self.home is None:
+            return HERE
+        state = self.home.state()
+        if state == HERE:
+            if self._dormant:
+                self._dormant = False
+                self._retry_at, self._backoff = self.clock(), 0
+                for root in self._roots:
+                    self.status.request(root)
+            return HERE
+        if not self._dormant:
+            self._dormant = True
+            if self._stream is not None:
+                self._stream.stop()
+                self._stream = None
+            self.mode, self._hello_at, self._retry_at = "poll", None, math.inf
+        self.home.ask(DORMANT_CHECK_S)
+        return state
 
     def retry_in(self) -> float:
         """Seconds until the next stream start is tried (0 when one runs)."""
@@ -325,11 +444,15 @@ class RexLive:
         kind = line.get("t")
         if kind == "hello":
             self.mode, self._hello_at = "stream", now
+            if self.home is not None and self.home.sid is None:
+                self.home.ask(0)  # Rex is up: a good moment to learn which session this panel is in
             for root, r in self._roots.items():
                 self._request(root, r, now)
             return
         if kind not in ("status", "status_removed", "exit", "session", "changed"):
             return  # a heartbeat, or a line type this panel doesn't know
+        if kind == "session" and line.get("what") == "destroyed" and self.home is not None:
+            self.home.destroyed(line.get("sid"))
         if kind == "exit" and isinstance(line.get("sid"), str) and isinstance(line.get("block"), str):
             for r in self._roots.values():
                 ship = _ship(r.view, line["sid"], line["block"]) if r.view is not None else None
