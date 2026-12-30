@@ -96,6 +96,17 @@ something only they can do live. Give it a short line, the detail and your recom
 Mark it done as soon as they answer: `agent-session todo done <id>`. The item shows in the Your turn box of your
 panel until then, and `agent-session todo` prints the full list.
 
+Keep the list true for the whole session:
+
+- Add the item in the same turn you ask, not later. A list of open asks kept only in chat is not enough: the user
+  reads the Your turn box, and it must show everything you are waiting on them for.
+- Add asks that may sit for a while too (a time to pick, a live walk-through, something they will do next week). Those
+  are the ones a chat scroll loses.
+- When one message answers several asks, mark each one done. When an ask changes, mark the old item done and add the
+  new one. When an ask stops applying, mark it done.
+- Run `agent-session todo` at the start of a session and after your context is summarised, and make the list match
+  what is really open.
+
 Don't add an item when you pass an agent's question on to the user. The blocked agent is already on the list.
 Agents never write todo items.
 
